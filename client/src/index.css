@@ -2,7 +2,6 @@
 @import "tw-animate-css";
 @import "./chat.css";
 
-/* ---------- Design tokens (Tailwind v4 + shadcn) ---------- */
 :root {
   --background: #f6f7f9;
   --foreground: #111827;
@@ -24,8 +23,6 @@
   --input: #e5e7eb;
   --ring: #f4755e;
   --radius: 0.75rem;
-
-  /* Custom SK tokens (referenced by chat.css and Home.tsx) */
   --white: #ffffff;
   --line: #e5e7eb;
   --ink: #111827;
@@ -44,7 +41,6 @@
   --shadow-soft: 0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.04);
 }
 
-/* Map CSS variables → Tailwind color tokens */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -71,10 +67,7 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* ---------- Base ---------- */
-* {
-  border-color: var(--border);
-}
+* { border-color: var(--border); }
 
 body {
   margin: 0;
@@ -84,11 +77,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button {
-  cursor: pointer;
-}
+button { cursor: pointer; }
 
-/* ---------- Layout ---------- */
 .page-view {
   max-width: 1200px;
   margin: 0 auto;
@@ -105,22 +95,9 @@ button {
   gap: 16px;
   flex-wrap: wrap;
 }
+.section-heading h1 { font-size: 24px; font-weight: 700; margin: 4px 0 0; }
+.eyebrow { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--coral-dark); font-weight: 600; }
 
-.section-heading h1 {
-  font-size: 24px;
-  font-weight: 700;
-  margin: 4px 0 0;
-}
-
-.eyebrow {
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--coral-dark);
-  font-weight: 600;
-}
-
-/* ---------- Panels & forms ---------- */
 .settings-panel {
   background: var(--card);
   border: 1px solid var(--line);
@@ -132,14 +109,8 @@ button {
   gap: 16px;
 }
 
-.auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.auth-form input,
-.auth-form select {
+.auth-form { display: flex; flex-direction: column; gap: 10px; }
+.auth-form input, .auth-form select {
   border: 1px solid var(--input);
   border-radius: 0.5rem;
   padding: 10px 12px;
@@ -148,20 +119,12 @@ button {
   outline: none;
   min-width: 0;
 }
-
-.auth-form input:focus,
-.auth-form select:focus {
+.auth-form input:focus, .auth-form select:focus {
   border-color: var(--coral);
   box-shadow: 0 0 0 3px rgba(244, 117, 94, 0.12);
 }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-}
-
-/* ---------- Status pill ---------- */
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -173,7 +136,6 @@ button {
   background: var(--paper-2);
   color: var(--ink-3);
 }
-
 .status-ready { background: #ecfdf5; color: #059669; }
 .status-private { background: #eef2ff; color: #4f46e5; }
 .status-disabled { background: #f3f4f6; color: #9ca3af; }
@@ -182,13 +144,7 @@ button {
 .status-pending { background: #fef9c3; color: #b45309; }
 .status-done { background: #ecfdf5; color: #059669; }
 
-/* ---------- Workspace cards ---------- */
-.workspace-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
-}
-
+.workspace-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 .workspace-card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -198,67 +154,21 @@ button {
   display: flex;
   flex-direction: column;
 }
-
-.workspace-cover {
-  height: 96px;
-  position: relative;
-  padding: 12px;
-  color: #fff;
-}
-
+.workspace-cover { height: 96px; position: relative; padding: 12px; color: #fff; }
 .workspace-cover.coral { background: linear-gradient(135deg, #f4755e, #e05a43); }
 .workspace-cover.mint { background: linear-gradient(135deg, #34d399, #059669); }
 .workspace-cover.gold { background: linear-gradient(135deg, #fbbf24, #d97706); }
 .workspace-cover.violet { background: linear-gradient(135deg, #a78bfa, #7c3aed); }
-
 .cover-grid {
-  position: absolute;
-  inset: 0;
+  position: absolute; inset: 0;
   background-image: linear-gradient(rgba(255,255,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.12) 1px, transparent 1px);
   background-size: 18px 18px;
 }
-
-.workspace-cover-top {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.workspace-tag {
-  font-size: 10px;
-  letter-spacing: .08em;
-  font-weight: 700;
-  background: rgba(255,255,255,.22);
-  padding: 3px 8px;
-  border-radius: 999px;
-}
-
-.cover-icon {
-  position: absolute;
-  bottom: 10px;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: rgba(255,255,255,.2);
-  display: grid;
-  place-items: center;
-}
-
-.workspace-card-body {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.workspace-card-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-}
-
+.workspace-cover-top { position: relative; display: flex; justify-content: space-between; align-items: center; }
+.workspace-tag { font-size: 10px; letter-spacing: .08em; font-weight: 700; background: rgba(255,255,255,.22); padding: 3px 8px; border-radius: 999px; }
+.cover-icon { position: absolute; bottom: 10px; width: 38px; height: 38px; border-radius: 10px; background: rgba(255,255,255,.2); display: grid; place-items: center; }
+.workspace-card-body { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.workspace-card-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .workspace-card-title h3 { font-size: 16px; font-weight: 700; margin: 0; }
 .workspace-card-title span { font-size: 12px; color: var(--ink-3); }
 .workspace-card-body > p { font-size: 13.5px; color: var(--ink-3); margin: 0; line-height: 1.7; }
@@ -266,13 +176,11 @@ button {
 .workspace-card-meta span { display: inline-flex; align-items: center; gap: 5px; }
 .workspace-card-foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding-top: 12px; font-size: 12px; color: var(--muted-ink); }
 
-/* ---------- Misc ---------- */
 .text-link { color: var(--coral-dark); font-weight: 600; }
 .text-coral { color: var(--coral-dark); }
 .empty-note { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px dashed var(--line); border-radius: var(--radius); padding: 16px; color: var(--ink-3); font-size: 14px; }
 .note-icon { width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; background: var(--accent); color: var(--coral-dark); display: grid; place-items: center; }
 
-/* ---------- File table ---------- */
 .file-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .search-box { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 180px; background: var(--card); border: 1px solid var(--line); border-radius: 0.5rem; padding: 9px 12px; color: var(--muted-ink); }
 .search-box input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 14px; min-width: 0; }
@@ -293,7 +201,6 @@ button {
 .storage-card strong { display: block; font-size: 16px; margin: 4px 0; }
 .storage-card p { color: var(--ink-3); font-size: 13px; margin: 0; }
 
-/* ---------- Admin / provider ---------- */
 .admin-panel { display: flex; flex-direction: column; gap: 16px; }
 .card-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .card-title-row h2 { font-size: 18px; font-weight: 700; margin: 4px 0 0; }
