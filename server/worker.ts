@@ -1,0 +1,79 @@
+import { Hono } from "hono";
+import { createClient } from "@libsql/client/web";
+import { bindEnv, type AppEnv, type Env } from "./env";
+import { allow, clientIp } from "./lib/api";
+import { registerAccountRoutes } from "./account";
+import { registerAdminRoutes, runScheduledCatalogRefresh } from "./admin";
+import { registerChatRoutes } from "./chat";
+import { registerDataRoutes } from "./data";
+import { registerJobRoutes } from "./jobs";
+import { registerFileRoutes } from "./files";
+import { registerPersonaRoutes } from "./personas";
+import { registerRouterAdminRoutes } from "./routerAdmin";
+import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
+
+/**
+ * Cloudflare Worker entry. Static files (the React app) are served by Workers Static Assets;
+ * this Worker only receives `/api/*` (see `run_worker_first` in wrangler.toml) and the cron trigger.
+ */
+// Turso over HTTP (Edge-compatible). Optional: without TURSO_* variables logging and caching are skipped.
+setTursoFactory((url, authToken) => createClient({ url, authToken }) as unknown as SqlRunner);
+
+const app = new Hono<AppEnv>();
+
+app.use("*", async (c, next) => {
+  bindEnv(c.env);
+  await next();
+});
+
+// Cheap first line of defence before any authentication. (Per Worker instance; add a Cloudflare
+// rate-limiting rule in the dashboard for a limit that is shared across all instances.)
+app.use("/api/*", async (c, next) => {
+  allow(c, `global:${clientIp(c)}`, { limit: 1200, windowMs: 60_000 });
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
+});
+
+// Any change made by an admin (providers, keys, prompts, routing, billing) drops the cached runtime config.
+app.use("/api/admin/*", async (c, next) => {
+  await next();
+  if (c.req.method !== "GET" && c.res.status < 300) c.executionCtx.waitUntil(cacheInvalidate("runtime:"));
+});
+
+app.get("/api/health", c => c.json({ status: "ok" }));
+registerAccountRoutes(app);
+registerChatRoutes(app);
+registerDataRoutes(app);
+registerAdminRoutes(app);
+registerJobRoutes(app);
+registerFileRoutes(app);
+registerPersonaRoutes(app);
+registerRouterAdminRoutes(app);
+
+// `/api/v1/<name>` is the stable path for mobile clients; it maps to the same handlers as `/api/<name>`.
+for (const name of ["profile", "workspaces", "inbox", "usage", "orders", "packages"]) {
+  app.all(`/api/v1/${name}/*`, c => app.fetch(new Request(new URL(c.req.path.replace("/api/v1/", "/api/") + new URL(c.req.url).search, c.req.url), c.req.raw), c.env, c.executionCtx));
+  app.all(`/api/v1/${name}`, c => app.fetch(new Request(new URL(`/api/${name}` + new URL(c.req.url).search, c.req.url), c.req.raw), c.env, c.executionCtx));
+}
+
+app.notFound(c => c.json({ error: "NOT_FOUND" }, 404));
+
+app.onError((error, c) => {
+  const known = error as { status?: unknown; code?: unknown; headers?: Record<string, string>; extra?: Record<string, unknown> };
+  if (typeof known.status === "number" && typeof known.code === "string") {
+    for (const [key, value] of Object.entries(known.headers ?? {})) c.header(key, value);
+    return c.json({ error: known.code, ...(known.extra ?? {}) }, known.status as 400);
+  }
+  console.error("[Worker] Unhandled error:", error instanceof Error ? error.message : "unknown error");
+  return c.json({ error: "INTERNAL_ERROR" }, 500);
+});
+
+export default {
+  fetch: app.fetch,
+  // Cron Trigger (every 30 minutes): refresh the AI model catalog when the admin's schedule says it is due.
+  async scheduled(_event: unknown, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }) {
+    bindEnv(env);
+    ctx.waitUntil(runScheduledCatalogRefresh());
+  },
+};

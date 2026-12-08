@@ -1,0 +1,9 @@
+# Copy to .dev.vars for `pnpm dev:worker` (wrangler dev). This file is git-ignored.
+SUPABASE_URL=https://ujyschsuiuamzicixhgd.supabase.co
+SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+SK_PROVIDER_ENCRYPTION_KEY=
+SK_REQUIRE_ADMIN_MFA=false
+# SK_RUNNER_SECRET=
+TURSO_DATABASE_URL=
+TURSO_AUTH_TOKEN=

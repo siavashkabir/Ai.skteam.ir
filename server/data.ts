@@ -1,0 +1,103 @@
+import type { Hono } from "hono";
+import type { AppEnv } from "./env";
+import { readBody, requireMember } from "./lib/api";
+import { createServiceRoleClient } from "./supabase";
+
+export function registerDataRoutes(app: Hono<AppEnv>) {
+  app.get("/api/profile", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("profiles").select("id,display_name,preferred_language,role,email_verified_at,suspended_at").eq("id", session.user.id).maybeSingle();
+    if (error) return c.json({ error: "PROFILE_READ_FAILED" }, 502);
+    return c.json({ profile: data });
+  });
+
+  app.patch("/api/profile", async c => {
+    const reqBody = await readBody(c);
+    const session = await requireMember(c);
+    const update: Record<string, string> = {};
+    if (typeof reqBody?.displayName === "string") update.display_name = reqBody.displayName.trim().slice(0, 120);
+    if (["fa", "en", "tr"].includes(reqBody?.preferredLanguage)) update.preferred_language = reqBody.preferredLanguage;
+    if (Object.keys(update).length === 0) return c.json({ error: "INVALID_PROFILE_UPDATE" }, 400);
+    const { data, error } = await session.client.from("profiles").update(update).eq("id", session.user.id).select("id,display_name,preferred_language,role").single();
+    if (error || !data) return c.json({ error: "PROFILE_UPDATE_FAILED" }, 502);
+    return c.json({ profile: data });
+  });
+
+  app.get("/api/workspaces", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("workspaces").select("id,name,slug,description,policy,created_at,updated_at").order("updated_at", { ascending: false }).limit(100);
+    if (error) return c.json({ error: "WORKSPACE_READ_FAILED" }, 502);
+    return c.json({ workspaces: data ?? [] });
+  });
+
+  app.post("/api/workspaces", async c => {
+    const reqBody = await readBody(c);
+    const session = await requireMember(c);
+    const name = typeof reqBody?.name === "string" ? reqBody.name.trim() : "";
+    const slug = typeof reqBody?.slug === "string" ? reqBody.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") : "";
+    const description = typeof reqBody?.description === "string" ? reqBody.description.trim() : null;
+    if (!name || !slug) return c.json({ error: "INVALID_WORKSPACE" }, 400);
+    const { data, error } = await session.client.from("workspaces").insert({ owner_id: session.user.id, name, slug, description }).select("id,name,slug,description,policy,created_at,updated_at").single();
+    if (error) return c.json({ error: "WORKSPACE_CREATE_FAILED" }, 409);
+    return c.json({ workspace: data }, 201);
+  });
+
+  app.get("/api/inbox", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("inbox_messages").select("id,sender_id,sender_kind,title,body,read_at,created_at").order("created_at", { ascending: false }).limit(100);
+    if (error) return c.json({ error: "INBOX_READ_FAILED" }, 502);
+    return c.json({ messages: data ?? [] });
+  });
+
+  app.post("/api/inbox/:id/read", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("inbox_messages").update({ read_at: new Date().toISOString() }).eq("id", c.req.param("id")).select("id,read_at").maybeSingle();
+    if (error || !data) return c.json({ error: "INBOX_MESSAGE_NOT_FOUND" }, 404);
+    return c.json({ message: data });
+  });
+
+  app.get("/api/usage", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("credits_ledger").select("id,kind,amount,note,created_at,job_id,order_id").order("created_at", { ascending: false }).limit(200);
+    if (error) return c.json({ error: "LEDGER_READ_FAILED" }, 502);
+    const entries = data ?? [];
+    // The balance covers the whole ledger, not just the 200 most recent entries shown here.
+    const svc = createServiceRoleClient();
+    const { data: total } = svc ? await svc.rpc("credit_balance", { p_owner: session.user.id }) : { data: null };
+    const balance = total !== null && total !== undefined ? Number(total) : entries.reduce((sum, entry) => sum + Number(entry.amount), 0);
+    return c.json({ balance, entries });
+  });
+
+  app.get("/api/orders", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("orders").select("id,status,package_code,credits,amount_minor,currency,receipt_object_key,approved_at,created_at").order("created_at", { ascending: false }).limit(100);
+    if (error) return c.json({ error: "ORDERS_READ_FAILED" }, 502);
+    return c.json({ orders: data ?? [] });
+  });
+
+  app.get("/api/packages", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("credit_packages").select("code,title,credits,amount_minor,currency,sort_order").eq("active", true).order("sort_order", { ascending: true }).limit(50);
+    if (error) return c.json({ error: "PACKAGES_READ_FAILED" }, 502);
+    return c.json({ packages: data ?? [] });
+  });
+
+  // Price and credits come from the package the owner configured, never from the browser.
+  app.post("/api/orders", async c => {
+    const reqBody = await readBody(c);
+    const session = await requireMember(c);
+    const packageCode = typeof reqBody?.packageCode === "string" ? reqBody.packageCode.trim() : "";
+    const receiptObjectKey = typeof reqBody?.receiptObjectKey === "string" && reqBody.receiptObjectKey.trim() ? reqBody.receiptObjectKey.trim() : null;
+    if (!packageCode) return c.json({ error: "INVALID_ORDER" }, 400);
+    if (receiptObjectKey && (receiptObjectKey.length > 300 || !receiptObjectKey.startsWith(`${session.user.id}/`))) return c.json({ error: "INVALID_RECEIPT" }, 400);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: pack } = await svc.from("credit_packages").select("code,credits,amount_minor,currency").eq("code", packageCode).eq("active", true).maybeSingle();
+    if (!pack) return c.json({ error: "PACKAGE_NOT_FOUND" }, 404);
+    const { count } = await svc.from("orders").select("id", { count: "exact", head: true }).eq("owner_id", session.user.id).eq("status", "pending");
+    if ((count ?? 0) >= 5) return c.json({ error: "TOO_MANY_PENDING_ORDERS" }, 409);
+    const { data, error } = await svc.from("orders").insert({ owner_id: session.user.id, status: "pending", package_code: pack.code, credits: pack.credits, amount_minor: pack.amount_minor, currency: pack.currency, receipt_object_key: receiptObjectKey }).select("id,status,package_code,credits,amount_minor,currency,receipt_object_key,created_at").single();
+    if (error || !data) return c.json({ error: "ORDER_CREATE_FAILED" }, 409);
+    return c.json({ order: data }, 201);
+  });
+}

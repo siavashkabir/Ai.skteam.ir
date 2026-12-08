@@ -1,0 +1,101 @@
+import { buildModelMessages, makeTitle, type ModelMessage } from "./lib/chatContext";
+import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing";
+import type { Target } from "./lib/providers";
+
+/** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
+export class ChatError extends Error {
+  constructor(public status: number, public code: string) { super(code); }
+}
+
+export type Completed = { text: string; usage: UsageNumbers; aborted: boolean };
+/** Result of the AI router: the answer plus which model/key produced it. */
+export type Routed = Completed & { target: Target; keyId: string | null; attempts: number };
+/** Sends the conversation to the best available model (key rotation and fallback happen inside). */
+export type Router = (messages: ModelMessage[], signal: AbortSignal, onDelta?: (text: string) => void) => Promise<Routed>;
+
+/** Everything the chat flow needs from the database, so it can be tested without one. */
+export interface ChatStore {
+  balance(): Promise<number>;
+  conversationExists(id: string): Promise<boolean>;
+  conversationPersona(conversationId: string): Promise<string | null>;
+  personaPrompt(personaId: string): Promise<string | null>;
+  createConversation(title: string, personaId?: string | null): Promise<string>;
+  lastMessage(conversationId: string): Promise<{ id: string; actor: string } | null>;
+  insertMemberMessage(conversationId: string, body: string): Promise<void>;
+  recentMessages(conversationId: string, limit: number): Promise<Array<{ id: string; actor: string; body: string }>>;
+  saveAssistantMessage(conversationId: string, body: string, metadata: Record<string, unknown>): Promise<string>;
+  deleteMessage(id: string): Promise<void>;
+  touchConversation(id: string): Promise<void>;
+  settleUsage(input: { messageId: string; providerId: string; tokens: number; credits: number }): Promise<void>;
+}
+
+export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number };
+export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string };
+export type ChatResult = {
+  conversationId: string; messageId: string | null; text: string; tokens: number; partial: boolean;
+  usage: UsageNumbers; credits: number; provider: string; model: string; keyId: string | null; attempts: number;
+};
+
+export type Prepared = {
+  conversationId: string;
+  messages: ModelMessage[];
+  replacedMessageId: string | null;
+  store: ChatStore;
+  runtime: Runtime;
+  router: Router;
+};
+
+/** Checks, conversation setup and history. Any error here happens BEFORE anything is streamed. */
+export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtime; router: Router; body: ChatInput }): Promise<Prepared> {
+  const { store, runtime, body } = input;
+  if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
+  if (!canStartChat(await store.balance(), runtime.minBalance)) throw new ChatError(402, "INSUFFICIENT_CREDITS");
+
+  let conversationId = body.conversationId;
+  let personaId: string | null = null;
+  if (conversationId) {
+    if (!(await store.conversationExists(conversationId))) throw new ChatError(404, "CONVERSATION_NOT_FOUND");
+    personaId = await store.conversationPersona(conversationId);
+  } else {
+    if (body.regenerate) throw new ChatError(400, "INVALID_CONVERSATION");
+    personaId = body.personaId ?? null;
+  }
+  const personaText = personaId ? await store.personaPrompt(personaId) : null;
+  if (!conversationId) {
+    if (personaId && !personaText) throw new ChatError(404, "PERSONA_NOT_FOUND");
+    conversationId = await store.createConversation(makeTitle(body.message ?? ""), personaId);
+  }
+
+  let replacedMessageId: string | null = null;
+  if (body.regenerate) {
+    // The previous answer is only removed after the new one has been saved.
+    const last = await store.lastMessage(conversationId);
+    if (last?.actor === "assistant") replacedMessageId = last.id;
+  } else {
+    await store.insertMemberMessage(conversationId, body.message ?? "");
+  }
+  const recent = (await store.recentMessages(conversationId, 61)).filter(row => row.id !== replacedMessageId);
+  const systemPrompt = [runtime.systemPrompt, personaText].map(part => part?.trim()).filter(Boolean).join("\n\n");
+  const messages = buildModelMessages(recent, { systemPrompt });
+  if (!messages.some(m => m.role === "user")) throw new ChatError(400, "NOTHING_TO_ANSWER");
+  return { conversationId, messages, replacedMessageId, store, runtime, router: input.router };
+}
+
+/** Routes the request, saves the answer, and charges the member. */
+export async function executeChatTurn(prepared: Prepared, options: { signal: AbortSignal; onDelta?: (text: string) => void }): Promise<ChatResult> {
+  const { store, runtime, conversationId, messages } = prepared;
+  const routed = await prepared.router(messages, options.signal, options.onDelta);
+  const credits = tokensToCredits(routed.usage.totalTokens, runtime.creditsPer1k);
+
+  let messageId: string | null = null;
+  if (routed.text.trim()) {
+    messageId = await store.saveAssistantMessage(conversationId, routed.text, { model: routed.target.model, provider: routed.target.provider, tokens: routed.usage.totalTokens, partial: routed.aborted, attempts: routed.attempts });
+    if (prepared.replacedMessageId) await store.deleteMessage(prepared.replacedMessageId);
+    await store.touchConversation(conversationId);
+    await store.settleUsage({ messageId, providerId: routed.target.providerId, tokens: routed.usage.totalTokens, credits });
+  }
+  return {
+    conversationId, messageId, text: routed.text, tokens: routed.usage.totalTokens, partial: routed.aborted,
+    usage: routed.usage, credits: messageId ? credits : 0, provider: routed.target.provider, model: routed.target.model, keyId: routed.keyId, attempts: routed.attempts,
+  };
+}

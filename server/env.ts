@@ -1,0 +1,32 @@
+/** Runtime configuration. On Cloudflare these come from `wrangler.toml` [vars] and dashboard secrets. */
+export interface Env {
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+  SUPABASE_URL?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
+  /** Server-only. Never expose to the browser bundle. */
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+  SK_PROVIDER_ENCRYPTION_KEY?: string;
+  SK_RUNNER_SECRET?: string;
+  SK_REQUIRE_ADMIN_MFA?: string;
+  SK_MAX_OUTPUT_TOKENS?: string;
+  /** Turso (libSQL) for usage logs and the model/config cache. Optional: without it logging and caching are skipped. */
+  TURSO_DATABASE_URL?: string;
+  TURSO_AUTH_TOKEN?: string;
+  /** Optional master keys for rotation: SK_ENCRYPTION_KEY_V2, V3, ... (version 1 is SK_PROVIDER_ENCRYPTION_KEY). */
+  SK_ENCRYPTION_KEY_V2?: string;
+  SK_ENCRYPTION_KEY_V3?: string;
+  SK_AI_PROVIDER?: string;
+  SK_AI_MODEL?: string;
+  SK_AI_BASE_URL?: string;
+  SK_AI_API_KEY?: string;
+}
+
+/** Filled once per isolate by the worker entry; values never change between requests. */
+export const env: Env = {};
+
+export function bindEnv(source: Env): void {
+  Object.assign(env, source);
+}
+
+/** Hono generic: `c.env` is the Cloudflare bindings object. */
+export type AppEnv = { Bindings: Env };

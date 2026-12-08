@@ -1,0 +1,281 @@
+import type { Context, Hono } from "hono";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AppEnv } from "./env";
+import { allow, isUuid, readBody, requireMember, type Session } from "./lib/api";
+import { createServiceRoleClient } from "./supabase";
+import { makeTitle } from "./lib/chatContext";
+import { sseMessage } from "./lib/sse";
+import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
+import { CODING_PROMPT } from "./lib/prompts";
+import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime } from "./chatCore";
+import { createRouter, type KeyClaim, type RouterDeps } from "./router";
+import { callOnce } from "./provider";
+import { decryptSecret, providerKeyAad } from "./providerSecrets";
+import { cacheGet, cacheSet, logUsage } from "./turso";
+
+const MAX_MESSAGE_LENGTH = 50_000;
+const FLUSH_INTERVAL_MS = 50;
+
+const RUNTIME_TTL_SECONDS = 60;
+type Category = "chat" | "coding";
+
+/** Fallback chain + prompts + billing settings. No secrets in it, so it may live in the Turso cache for a minute. */
+async function loadRuntime(svc: SupabaseClient, category: Category): Promise<Runtime> {
+  const cacheKey = `runtime:${category}`;
+  const cached = await cacheGet<Runtime>(cacheKey);
+  if (cached) return cached;
+  const [chainRows, profile, billing] = await Promise.all([
+    svc.rpc("get_route_chain", { p_category: category }),
+    svc.from("admin_ai_profiles").select("system_prompt").eq("id", true).maybeSingle(),
+    svc.from("billing_settings").select("credits_per_1k_tokens,min_balance_to_chat").eq("id", true).maybeSingle(),
+  ]);
+  let chain = chainFromRows((chainRows.data ?? []) as ChainRow[]);
+  if (chain.length === 0) {
+    // Nothing configured in the fallback chain yet: use every enabled provider's default model.
+    const { data: providers } = await svc.from("provider_connections").select("id,provider_name,endpoint,default_model,enabled").eq("enabled", true).order("created_at", { ascending: true }).limit(50);
+    chain = chainFromDefaults((providers ?? []) as ProviderRow[]);
+  }
+  const base = typeof profile.data?.system_prompt === "string" ? profile.data.system_prompt : "";
+  const runtime: Runtime = {
+    chain,
+    systemPrompt: category === "coding" ? [base, CODING_PROMPT].filter(part => part.trim()).join("\n\n") : base,
+    creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
+    minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
+  };
+  if (chain.length > 0) await cacheSet(cacheKey, runtime, RUNTIME_TTL_SECONDS);
+  return runtime;
+}
+
+/** Round-robin key pool in Postgres + one HTTP call to the chosen provider. */
+function routerDeps(svc: SupabaseClient): RouterDeps {
+  return {
+    async claimKey(providerId, exclude): Promise<KeyClaim | null> {
+      const { data, error } = await svc.rpc("claim_provider_key", { p_provider_id: providerId, p_exclude: exclude });
+      const row = !error && Array.isArray(data) ? data[0] : null;
+      return row ? { id: row.r_id, ciphertext: row.r_ciphertext, keyVersion: Number(row.r_key_version), label: row.r_label } : null;
+    },
+    async reportResult(keyId, result) {
+      await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: result.status, p_tokens: result.tokens ?? 0, p_retry_after_seconds: result.retryAfterSec ?? null, p_error: result.error ?? null });
+    },
+    decrypt: (claim, providerId) => decryptSecret(claim.ciphertext, providerKeyAad(claim.id, providerId)),
+    callOnce,
+  };
+}
+
+function supabaseStore(session: Session, svc: SupabaseClient): ChatStore {
+  const owner = session.user.id;
+  return {
+    async balance() { const { data } = await svc.rpc("credit_balance", { p_owner: owner }); return Number(data ?? 0); },
+    async conversationExists(id) { const { data } = await session.client.from("conversations").select("id").eq("id", id).maybeSingle(); return Boolean(data); },
+    async conversationPersona(id) {
+      const { data } = await session.client.from("conversations").select("persona_id").eq("id", id).maybeSingle();
+      return (data?.persona_id as string | null | undefined) ?? null;
+    },
+    async personaPrompt(personaId) {
+      // RLS: the member's own personas and the public ones the admin published.
+      const { data } = await session.client.from("personas").select("system_prompt").eq("id", personaId).maybeSingle();
+      return typeof data?.system_prompt === "string" ? data.system_prompt : null;
+    },
+    async createConversation(title, personaId) {
+      const { data, error } = await session.client.from("conversations").insert({ owner_id: owner, title, ...(personaId ? { persona_id: personaId } : {}) }).select("id").single();
+      if (error || !data) throw new ChatError(502, "CONVERSATION_CREATE_FAILED");
+      return data.id as string;
+    },
+    async lastMessage(conversationId) {
+      const { data } = await session.client.from("messages").select("id,actor").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      return data ? { id: data.id as string, actor: data.actor as string } : null;
+    },
+    async insertMemberMessage(conversationId, body) {
+      const { error } = await session.client.from("messages").insert({ conversation_id: conversationId, author_id: owner, actor: "member", body });
+      if (error) throw new ChatError(502, "MESSAGE_SAVE_FAILED");
+    },
+    async recentMessages(conversationId, limit) {
+      const { data } = await session.client.from("messages").select("id,actor,body").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(limit);
+      return (data ?? []) as Array<{ id: string; actor: string; body: string }>;
+    },
+    async saveAssistantMessage(conversationId, body, metadata) {
+      // Assistant rows can only be written with the server key, never by the member's own session.
+      const { data, error } = await svc.from("messages").insert({ conversation_id: conversationId, actor: "assistant", body, metadata }).select("id").single();
+      if (error || !data) throw new ChatError(502, "MESSAGE_SAVE_FAILED");
+      return data.id as string;
+    },
+    async deleteMessage(id) { await svc.from("messages").delete().eq("id", id); },
+    async touchConversation(id) { await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", id); },
+    async settleUsage({ messageId, providerId, tokens, credits }) {
+      await svc.rpc("add_provider_usage", { p_provider_id: providerId, p_tokens: tokens });
+      if (credits > 0) {
+        await svc.from("credits_ledger").upsert(
+          { owner_id: owner, kind: "usage", amount: -credits, idempotency_key: `usage:${messageId}`, note: `usage ${tokens} tokens` },
+          { onConflict: "idempotency_key", ignoreDuplicates: true }
+        );
+      }
+    },
+  };
+}
+
+const sseHeaders = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" };
+
+function logOutcome(c: Context<AppEnv>, userId: string, category: Category, startedAt: number, result: ChatResult | null, errorCode?: string) {
+  const work = logUsage({
+    userId, category, conversationId: result?.conversationId ?? null, messageId: result?.messageId ?? null,
+    providerName: result?.provider ?? null, model: result?.model ?? null, keyId: result?.keyId ?? null,
+    promptTokens: result?.usage.promptTokens, completionTokens: result?.usage.completionTokens, totalTokens: result?.usage.totalTokens, credits: result?.credits,
+    latencyMs: Date.now() - startedAt, attempts: result?.attempts ?? null,
+    status: errorCode ? "error" : result?.partial ? "partial" : "ok", errorCode: errorCode ?? null,
+  });
+  try { c.executionCtx.waitUntil(work); } catch { /* no execution context (tests) */ }
+}
+
+async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Response> {
+  const startedAt = Date.now();
+  const session = await requireMember(c);
+  allow(c, `chat:${session.user.id}`, { limit: 20, windowMs: 60_000 });
+  const body = await readBody(c);
+  const regenerate = body.regenerate === true;
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!regenerate && (!message || message.length > MAX_MESSAGE_LENGTH)) throw new ChatError(400, "INVALID_MESSAGE");
+  if (body.conversationId !== undefined && !isUuid(body.conversationId)) throw new ChatError(400, "INVALID_CONVERSATION");
+  if (body.personaId !== undefined && !isUuid(body.personaId)) throw new ChatError(400, "INVALID_PERSONA");
+  const category: Category = body.category === "coding" ? "coding" : "chat";
+  const wantsStream = force ?? body.stream === true;
+
+  const svc = createServiceRoleClient();
+  if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
+  const runtime = await loadRuntime(svc, category);
+  const router = createRouter(routerDeps(svc), runtime.chain);
+  const prepared = await prepareChatTurn({ store: supabaseStore(session, svc), runtime, router, body: { conversationId: body.conversationId, message, regenerate, personaId: body.personaId } });
+
+  if (!wantsStream) {
+    try {
+      const result = await executeChatTurn(prepared, { signal: c.req.raw.signal });
+      logOutcome(c, session.user.id, category, startedAt, result);
+      return c.json({ conversationId: result.conversationId, messageId: result.messageId, message: result.text, tokens: result.tokens });
+    } catch (error) {
+      logOutcome(c, session.user.id, category, startedAt, null, error instanceof ChatError ? error.code : "AI_REQUEST_FAILED");
+      throw error;
+    }
+  }
+
+  // Streaming: the work keeps running (and is saved) even if the connection closes, via waitUntil.
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const abort = new AbortController();
+  let clientGone = false;
+  const stop = () => { clientGone = true; abort.abort(); };
+  c.req.raw.signal.addEventListener("abort", stop, { once: true });
+  writer.closed.catch(stop);
+  const send = (event: string, data: unknown) => { if (!clientGone) writer.write(encoder.encode(sseMessage(event, data))).catch(stop); };
+
+  // Batch text so a long answer costs few writes (Worker CPU time is limited on the free plan).
+  let pending = "";
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastFlush = 0;
+  const flush = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (!pending) return;
+    const text = pending;
+    pending = "";
+    lastFlush = Date.now();
+    send("delta", { text });
+  };
+  const onDelta = (text: string) => {
+    pending += text;
+    if (Date.now() - lastFlush >= FLUSH_INTERVAL_MS) flush();
+    else if (!timer) timer = setTimeout(flush, FLUSH_INTERVAL_MS);
+  };
+
+  const work = (async () => {
+    send("start", { conversationId: prepared.conversationId });
+    try {
+      const result = await executeChatTurn(prepared, { signal: abort.signal, onDelta });
+      flush();
+      send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens });
+      logOutcome(c, session.user.id, category, startedAt, result);
+    } catch (error) {
+      flush();
+      const code = error instanceof ChatError ? error.code : "AI_REQUEST_FAILED";
+      if (!(error instanceof ChatError) && !abort.signal.aborted) console.error("[Chat] stream failed:", error instanceof Error ? error.message : "unknown error");
+      send("error", { error: code });
+      logOutcome(c, session.user.id, category, startedAt, null, code);
+    } finally {
+      try { await writer.close(); } catch { /* already closed */ }
+    }
+  })();
+  c.executionCtx.waitUntil(work);
+  return new Response(readable, { status: 200, headers: sseHeaders });
+}
+
+export function registerChatRoutes(app: Hono<AppEnv>) {
+  // Streaming (Server-Sent Events) and plain JSON share one implementation.
+  app.post("/api/v1/chat/stream", c => handleChat(c, true));
+  app.post("/api/v1/chat", c => handleChat(c, null));
+  // Kept for the first web client.
+  app.post("/api/ai/chat", c => handleChat(c, false));
+
+  app.get("/api/v1/conversations", async c => {
+    const session = await requireMember(c);
+    const archived = c.req.query("archived") === "true";
+    const limit = Math.min(Math.max(Number(c.req.query("limit")) || 50, 1), 100);
+    const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+    const search = (c.req.query("search") ?? "").trim().slice(0, 100);
+    if (search) {
+      const { data, error } = await session.client.rpc("search_conversations", { p_query: search, p_limit: limit });
+      if (error) return c.json({ error: "CONVERSATIONS_READ_FAILED" }, 502);
+      return c.json({ conversations: data ?? [], limit, offset: 0 });
+    }
+    let query = session.client.from("conversations").select("id,title,workspace_id,created_at,updated_at,archived_at").eq("owner_id", session.user.id);
+    query = archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
+    const { data, error } = await query.order("updated_at", { ascending: false }).range(offset, offset + limit - 1);
+    if (error) return c.json({ error: "CONVERSATIONS_READ_FAILED" }, 502);
+    return c.json({ conversations: data ?? [], limit, offset });
+  });
+
+  app.post("/api/v1/conversations", async c => {
+    const session = await requireMember(c);
+    const body = await readBody(c);
+    const title = typeof body.title === "string" && body.title.trim() ? makeTitle(body.title, 120) : undefined;
+    const { data, error } = await session.client.from("conversations").insert({ owner_id: session.user.id, ...(title ? { title } : {}) }).select("id,title,created_at,updated_at").single();
+    if (error || !data) return c.json({ error: "CONVERSATION_CREATE_FAILED" }, 502);
+    return c.json({ conversation: data }, 201);
+  });
+
+  app.patch("/api/v1/conversations/:id", async c => {
+    const session = await requireMember(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_CONVERSATION" }, 400);
+    const body = await readBody(c);
+    const patch: Record<string, unknown> = {};
+    if (typeof body.title === "string" && body.title.trim()) patch.title = makeTitle(body.title, 120);
+    if (typeof body.archived === "boolean") patch.archived_at = body.archived ? new Date().toISOString() : null;
+    if (!Object.keys(patch).length) return c.json({ error: "NO_CHANGES" }, 400);
+    const { data, error } = await session.client.from("conversations").update(patch).eq("id", id).eq("owner_id", session.user.id).select("id,title,archived_at,updated_at").maybeSingle();
+    if (error) return c.json({ error: "CONVERSATION_UPDATE_FAILED" }, 502);
+    if (!data) return c.json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+    return c.json({ conversation: data });
+  });
+
+  app.delete("/api/v1/conversations/:id", async c => {
+    const session = await requireMember(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_CONVERSATION" }, 400);
+    const { data, error } = await session.client.from("conversations").delete().eq("id", id).eq("owner_id", session.user.id).select("id").maybeSingle();
+    if (error) return c.json({ error: "CONVERSATION_DELETE_FAILED" }, 502);
+    if (!data) return c.json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+    return c.body(null, 204);
+  });
+
+  app.get("/api/v1/conversations/:id/messages", async c => {
+    const session = await requireMember(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_CONVERSATION" }, 400);
+    const limit = Math.min(Math.max(Number(c.req.query("limit")) || 100, 1), 200);
+    const beforeRaw = c.req.query("before");
+    const before = beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
+    let query = session.client.from("messages").select("id,actor,body,metadata,created_at").eq("conversation_id", id);
+    if (before) query = query.lt("created_at", before);
+    const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
+    if (error) return c.json({ error: "MESSAGES_READ_FAILED" }, 502);
+    return c.json({ messages: (data ?? []).reverse(), limit });
+  });
+}
