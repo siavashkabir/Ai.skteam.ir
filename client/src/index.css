@@ -1,8 +1,7 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
 body {
   margin: 0;
-  padding: 0;
-  background-color: #0d1117;
-  color: #c9d1d9;
-  font-family: Tahoma, sans-serif;
-  direction: rtl;
+  font-family: sans-serif;
 }
