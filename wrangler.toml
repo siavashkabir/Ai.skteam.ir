@@ -1,6 +1,4 @@
 #:schema node_modules/wrangler/config-schema.json
-# SK Intelligent Assistant: ONE Cloudflare Worker serves both the React app (static assets)
-# and the API (Hono). No Docker, no separate server.
 name = "ai-skteamir-cloud"
 main = "server/worker.ts"
 compatibility_date = "2026-11-01"
@@ -8,35 +6,22 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [assets]
-# `pnpm build` writes the React app here.
 directory = "./dist/public"
 binding = "ASSETS"
-# Any page URL that is not a file returns index.html (client-side routing).
 not_found_handling = "single-page-application"
-# Only /api/* wakes the Worker; pages and files are served by Cloudflare directly (free and unlimited).
 run_worker_first = ["/api/*"]
 
 [triggers]
-# Every 30 minutes: refresh the AI model catalog when the admin's schedule says it is due.
 crons = ["*/30 * * * *"]
 
 [observability]
 enabled = true
 
-# ---- Public values (safe to keep in git) ------------------------------------------------------
 [vars]
+# آدرس سوپابیس خودت (نه اون آدرسی که آبجی گذاشته بود)
 SUPABASE_URL = "https://zasqolekyoysocfbgtqe.supabase.co"
-# Supabase "publishable" (anon) key. It is public by design; Row Level Security protects the data.
+# کلید Anon (همونی که با eyJ شروع میشه رو اینجا بذار)
 SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inphc3FvbGVreW95c29jZmJndHFlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1Nzk1MjYsImV4cCI6MjExMjE1NTUyNn0.PsilJKg-9BLiOj2vbd_yMAgOD7xEcuhBrc768kbZS8A"
 SK_REQUIRE_ADMIN_MFA = "false"
 SK_MAX_OUTPUT_TOKENS = "2048"
-# Turso (usage logs + cache). The URL is not secret; the auth token IS (see below). Leave empty to disable.
 TURSO_DATABASE_URL = ""
-
-# ---- Private values: NEVER put these in this file --------------------------------------------
-# Add them in the Cloudflare dashboard (Settings > Variables and Secrets > type "Secret"), or run:
-#   pnpm exec wrangler secret put SUPABASE_SERVICE_ROLE_KEY
-#   pnpm exec wrangler secret put SK_PROVIDER_ENCRYPTION_KEY     (openssl rand -hex 32)
-#   pnpm exec wrangler secret put SK_RUNNER_SECRET               (optional, openssl rand -hex 32)
-#   pnpm exec wrangler secret put TURSO_AUTH_TOKEN               (only if you use Turso)
-# The service-role key stays on the server only; it must never be used in the browser code.
