@@ -1,2 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+
+body {
+  margin: 0;
+  font-family: sans-serif;
+}
