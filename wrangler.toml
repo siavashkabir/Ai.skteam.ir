@@ -1,7 +1,7 @@
 #:schema node_modules/wrangler/config-schema.json
 # SK Intelligent Assistant: ONE Cloudflare Worker serves both the React app (static assets)
 # and the API (Hono). No Docker, no separate server.
-name = "sk-assistant"
+name = "ai-skteamir-cloud"
 main = "server/worker.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
@@ -25,9 +25,9 @@ enabled = true
 
 # ---- Public values (safe to keep in git) ------------------------------------------------------
 [vars]
-SUPABASE_URL = "https://ujyschsuiuamzicixhgd.supabase.co"
+SUPABASE_URL = "https://zasqolekyoysocfbgtqe.supabase.co"
 # Supabase "publishable" (anon) key. It is public by design; Row Level Security protects the data.
-SUPABASE_PUBLISHABLE_KEY = "PASTE_YOUR_PUBLISHABLE_KEY_HERE"
+SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inphc3FvbGVreW95c29jZmJndHFlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1Nzk1MjYsImV4cCI6MjExMjE1NTUyNn0.PsilJKg-9BLiOj2vbd_yMAgOD7xEcuhBrc768kbZS8A"
 SK_REQUIRE_ADMIN_MFA = "false"
 SK_MAX_OUTPUT_TOKENS = "2048"
 # Turso (usage logs + cache). The URL is not secret; the auth token IS (see below). Leave empty to disable.
