@@ -1,7 +1,5 @@
 import Home from "./pages/Home.tsx";
 
-export function App() {
-  return <Home />;
+export default function App() {
+  return <Home onSignOut={() => { window.location.href = "/"; }} />;
 }
-
-export default App;
