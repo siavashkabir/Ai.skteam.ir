@@ -4,7 +4,6 @@ import { Streamdown } from "streamdown";
 import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
 import { ChatApiError, streamChat } from "@/lib/chatStream";
-import JobStatusCard from "@/components/JobStatusCard";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null };
@@ -17,7 +16,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "پیام خود را بنویسید…", send: "ارسال", stop: "توقف", regenerate: "تولید دوباره", copy: "کپی", copied: "کپی شد",
     rename: "تغییر نام", archive: "بایگانی", unarchive: "خارج‌کردن از بایگانی", remove: "حذف", removeConfirm: "این گفت‌وگو برای همیشه حذف شود؟",
     credits: "اعتبار", thinking: "در حال نوشتن…", partial: "پاسخ ناتمام (متوقف شد)", menu: "فهرست گفت‌وگوها", close: "بستن", loading: "در حال بارگذاری…",
-    AI_NOT_CONFIGURED: "اتصال هوش مصنوعی هنوز توسط مدیر تنظیم نشده است. پیام شما ذخیره شد.",
+    AI_NOT_CONFIGURED: "اتصال هوش مصنوعی هنوز آماده نیست. مدیر باید Provider را فعال کند و مدل پیش‌فرض آن را ثبت کند. پیام شما ذخیره شد.",
     INSUFFICIENT_CREDITS: "اعتبار شما کافی نیست. برای ادامه اعتبار تهیه کنید.",
     RATE_LIMITED: "درخواست‌ها زیاد است؛ کمی صبر کنید و دوباره امتحان کنید.",
     ACCOUNT_SUSPENDED: "حساب شما به‌صورت موقت محدود شده است.",
@@ -31,7 +30,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Write your message…", send: "Send", stop: "Stop", regenerate: "Regenerate", copy: "Copy", copied: "Copied",
     rename: "Rename", archive: "Archive", unarchive: "Unarchive", remove: "Delete", removeConfirm: "Delete this conversation permanently?",
     credits: "Credits", thinking: "Writing…", partial: "Incomplete answer (stopped)", menu: "Conversations", close: "Close", loading: "Loading…",
-    AI_NOT_CONFIGURED: "The AI connection has not been set up by the admin yet. Your message was saved.",
+    AI_NOT_CONFIGURED: "The AI connection is not ready yet. An admin must enable a Provider and set its default model. Your message was saved.",
     INSUFFICIENT_CREDITS: "You do not have enough credits. Get more credits to continue.",
     RATE_LIMITED: "Too many requests. Wait a moment and try again.",
     ACCOUNT_SUSPENDED: "Your account is temporarily restricted.",
@@ -45,7 +44,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Mesajınızı yazın…", send: "Gönder", stop: "Durdur", regenerate: "Yeniden üret", copy: "Kopyala", copied: "Kopyalandı",
     rename: "Yeniden adlandır", archive: "Arşivle", unarchive: "Arşivden çıkar", remove: "Sil", removeConfirm: "Bu sohbet kalıcı olarak silinsin mi?",
     credits: "Kredi", thinking: "Yazıyor…", partial: "Yarım cevap (durduruldu)", menu: "Sohbetler", close: "Kapat", loading: "Yükleniyor…",
-    AI_NOT_CONFIGURED: "Yapay zekâ bağlantısı henüz yönetici tarafından ayarlanmadı. Mesajınız kaydedildi.",
+    AI_NOT_CONFIGURED: "Yapay zekâ bağlantısı henüz hazır değil. Yönetici bir sağlayıcıyı etkinleştirip varsayılan modelini ayarlamalı. Mesajınız kaydedildi.",
     INSUFFICIENT_CREDITS: "Krediniz yetersiz. Devam etmek için kredi alın.",
     RATE_LIMITED: "Çok fazla istek. Biraz bekleyip tekrar deneyin.",
     ACCOUNT_SUSPENDED: "Hesabınız geçici olarak kısıtlandı.",
@@ -278,7 +277,6 @@ export default function ChatWorkspace({ language }: { language: Language }) {
             ))}
             <div ref={bottomRef} />
           </div>
-          <JobStatusCard />
         </div>
         <div className="skc-composer">
           <textarea value={draft} rows={2} dir="auto" placeholder={t("placeholder")} onChange={event => setDraft(event.target.value)}

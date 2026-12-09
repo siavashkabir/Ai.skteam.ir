@@ -56,3 +56,22 @@
   .skc-item-actions { display: flex; }
   .skc-send span, .skc-send { padding: 11px 13px; }
 }
+
+
+/* Neon-blue chat theme, matched to the SK Team dashboard. */
+.neon-dashboard .skc-side, .neon-dashboard .skc-main { color: #e5f7ff; background: linear-gradient(145deg, rgba(9, 31, 49, .98), rgba(5, 19, 33, .98)); border-color: rgba(78, 210, 255, .22); box-shadow: 0 14px 42px rgba(0, 0, 0, .24), 0 0 24px rgba(40, 157, 255, .06); }
+.neon-dashboard .skc-top, .neon-dashboard .skc-composer, .neon-dashboard .skc-credits { border-color: rgba(91, 194, 235, .18); color: #dff6ff; }
+.neon-dashboard .skc-side-top, .neon-dashboard .skc-list, .neon-dashboard .skc-search, .neon-dashboard .skc-item-main, .neon-dashboard .skc-icon { color: #b8d9e8; }
+.neon-dashboard .skc-search, .neon-dashboard .skc-search input, .neon-dashboard .skc-composer textarea { color: #eaf9ff; background: rgba(3, 15, 27, .88); border-color: rgba(91, 194, 235, .28); }
+.neon-dashboard .skc-search input::placeholder, .neon-dashboard .skc-composer textarea::placeholder { color: #91adbd; opacity: 1; }
+.neon-dashboard .skc-item:hover, .neon-dashboard .skc-item.is-active, .neon-dashboard .skc-actions button:hover { background: rgba(27, 117, 180, .2); }
+.neon-dashboard .skc-tabs button { color: #a8c7d5; background: rgba(14, 43, 64, .82); }
+.neon-dashboard .skc-tabs button.is-active { color: #061724; background: linear-gradient(135deg, #60efff, #398cff); }
+.neon-dashboard .skc-hero h2, .neon-dashboard .skc-answer { color: #e8f8ff; }
+.neon-dashboard .skc-hero p, .neon-dashboard .skc-muted, .neon-dashboard .skc-actions button, .neon-dashboard .skc-credits { color: #a8c6d4; }
+.neon-dashboard .skc-bubble { color: #eafaff; background: linear-gradient(135deg, rgba(22, 91, 133, .85), rgba(15, 54, 89, .95)); border: 1px solid rgba(80, 208, 255, .23); }
+.neon-dashboard .skc-error { color: #ffd9d2; background: rgba(119, 42, 52, .42); border-color: rgba(255, 122, 127, .5); }
+.neon-dashboard .skc-composer textarea:focus { border-color: #53e5ff; box-shadow: 0 0 0 3px rgba(48, 190, 255, .16), 0 0 18px rgba(48, 190, 255, .1); }
+.neon-dashboard .skc-send { color: #031522; background: linear-gradient(135deg, #60efff, #398cff); box-shadow: 0 6px 22px rgba(42, 146, 255, .24); }
+.neon-dashboard .skc-send:hover:not(:disabled) { background: linear-gradient(135deg, #8af5ff, #63a4ff); }
+.neon-dashboard .skc-send.is-stop { color: #dff7ff; background: rgba(25, 86, 123, .85); border: 1px solid rgba(78, 210, 255, .3); }
