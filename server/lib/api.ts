@@ -14,6 +14,9 @@ const MAX_BODY_BYTES = 1_000_000;
 
 export type Session = NonNullable<Awaited<ReturnType<typeof authenticateSupabaseRequest>>>;
 
+/** Alias for any signed-in member; used by the agent and integration routes. */
+export const requireUser = requireMember;
+
 /** Cloudflare sets this header itself; a client cannot forge it when traffic goes through Cloudflare. */
 export function clientIp(c: Context): string {
   return c.req.header("cf-connecting-ip") ?? "local";
