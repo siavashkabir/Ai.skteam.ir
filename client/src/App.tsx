@@ -38,7 +38,7 @@ function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider
-        defaultTheme="light"
+        defaultTheme="dark"
         // switchable
       >
         <TooltipProvider>
@@ -65,7 +65,7 @@ function AuthGate() {
         return;
       }
       const { data: profile } = await client.from("profiles").select("role").eq("id", currentSession.user.id).maybeSingle();
-      if (mounted) setIsAdmin(profile?.role === "admin");
+      if (mounted) setIsAdmin(profile?.role === "admin" || profile?.role === "super_admin");
     };
     void client.auth.getSession().then(async ({ data }) => {
       if (!mounted) return;

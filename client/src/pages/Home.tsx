@@ -1,176 +1,73 @@
-import { Button } from "@/components/ui/button";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  Archive,
-  ArrowUpRight,
-  Bot,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  CircleDot,
-  Clock3,
-  Code2,
-  Copy,
-  CreditCard,
-  Database,
-  Download,
-  FileArchive,
-  FileText,
-  Files,
-  FolderKanban,
-  GitBranch,
-  Image as ImageIcon,
-  Inbox,
-  KeyRound,
-  Languages,
-  LayoutDashboard,
-  LockKeyhole,
-  LogOut,
-  Menu,
-  MessageSquare,
-  Mic,
-  Music2,
-  Wand2,
-  Volume2,
-  MoreHorizontal,
-  Paperclip,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Search,
-  Save,
-  Send,
-  ServerCog,
-  Settings2,
-  Shield,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  TerminalSquare,
-  Trash2,
-  UploadCloud,
-  UserRound,
-  Users,
-  Video,
-  WalletCards,
-  X,
-  Zap,
+  FolderKanban, Files, Inbox, WalletCards, MessageSquare,
+  Settings2, LogOut, LayoutDashboard, ChevronDown, Menu, X,
+  Languages, CircleDot, ArrowUpRight, MoreHorizontal,
 } from "lucide-react";
+<<<<<<< HEAD
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
 import ChatWorkspace from "@/components/chat/ChatWorkspace";
+=======
+import { LanguageContext } from "@/contexts/LanguageContext";
+import { tr, languageLabels, type Language } from "@/lib/i18n";
+import UnifiedStudio from "@/components/studio/UnifiedStudio";
+>>>>>>> 9081800 (Apply Unified Studio, Dark Theme, and Views)
 
-type ViewKey = "chat" | "workspaces" | "files" | "inbox" | "usage" | "admin" | "settings";
-type Language = "fa" | "en" | "tr";
-type JobStatus = "queued" | "running" | "waiting" | "done";
+// ──────────────────────────────────────────────────────────────────────────────
+// VIEW IMPORTS — کامپوننت‌های زیر را از Home.tsx قدیمی به این مسیرها cut کن.
+// تا زمان انتقال، stub موقت نمایش می‌دهد.
+// ──────────────────────────────────────────────────────────────────────────────
+let WorkspacesView: React.ComponentType, FilesView: React.ComponentType,
+    InboxView: React.ComponentType, UsageView: React.ComponentType,
+    AdminView: React.ComponentType,
+    SettingsView: React.ComponentType<{ language: Language; onLanguageChange: (l: Language) => void }>;
 
-const LanguageContext = createContext<Language>("fa");
-const labels: Record<Language, Record<string, string>> = {
-  fa: {
-    workspaceActive: "فضای کاری فعال", workspaces: "فضاهای کاری", workArea: "فضای کار", ownerPreview: "پیش‌نمایش مالک", admin: "مدیریت", private: "خصوصی", unconfigured: "تنظیم نشده", quotaNotConfigured: "سهمیه تا تنظیم مدیر نمایش داده نمی‌شود", settings: "تنظیمات", help: "راهنمای استفاده", signOut: "خروج از حساب", privateEnvironment: "محیط خصوصی", language: "زبان", closeMenu: "بستن منو", ownerAccount: "حساب مالک · پیش‌نمایش", active: "فعال", ready: "آماده", queued: "در صف", running: "در حال اجرا", waitingApproval: "نیازمند تأیید", completed: "انجام شد", copy: "کپی", continue: "ادامه", user: "شما", executionGuard: "حفاظت اجرا", assistant: "دستیار هوشمند SK", verifyPermissions: "بررسی مجوزها", personalRoom: "اتاق فرمان شخصی", privateWorkspace: "خصوصی · فضای کاری: اتاق فرمان SK", startClearly: "کار را روشن شروع کن.", chatIntro: "از ایده تا فایل و گزارش؛ هر تغییر حساس پیش از اجرا در یک کارت تأیید خلاصه می‌شود.", loadingChat: "در حال بارگذاری گفت‌وگو…", emptyChat: "هنوز گفت‌وگویی ذخیره نشده است. اولین پیام خود را بنویسید.", chatPlaceholder: "پیامتان را برای دستیار بنویسید…", attach: "پیوست", upload: "آپلود", microphone: "میکروفون", send: "ارسال", enterHint: "Enter برای ارسال · Shift + Enter برای خط جدید", handsFreeUnavailable: "مکالمهٔ hands-free آماده نیست؛ دسترسی میکروفون و ارائه‌دهندهٔ صوتی هنوز فعال نشده است.", privateRoom: "داده‌های این اتاق خصوصی است.", tokenUsage: "۰ توکن مصرف‌شده در این پیام", todayGuide: "راهنمای امروز", stepBack: "پیش از عمل، یک قدم عقب‌تر.", setupNote: "اتصال مدل، sandbox و storage از پنل مدیر فعال می‌شوند. تا آن زمان هیچ کلید یا فایل واقعی جایی ارسال نمی‌شود.", viewSettings: "مشاهدهٔ وضعیت تنظیمات", activeWorkspace: "فضای کاری فعال", local: "محلی", pending: "در انتظار", githubConnection: "اتصال GitHub", permissionRequired: "مجوز لازم دارد", adminMessage: "پیام مدیر", unreadMessage: "۱ پیام نخوانده", approvalCard: "کارت تأیید", connectGithub: "اتصال این فضای کاری به GitHub", scope: "محدوده", impact: "اثر احتمالی", currentStatus: "وضعیت فعلی", noCredential: "credential انتخاب نشده", later: "بعداً", approveContinue: "تأیید و ادامه", personalSpace: "فضای شخصی", projectIsolation: "هر پروژه، فایل و دستور پایدار خودش را دارد؛ خروجی‌ها بین اعضا و پروژه‌ها نشت نمی‌کنند.", newWorkspace: "workspace جدید", workspaceHint: "نام و توضیح پروژه را وارد کنید. مالکیت آن به حساب فعلی محدود می‌شود.", workspaceName: "نام فضای کاری", shortDescription: "توضیح کوتاه", createWorkspace: "ساخت فضای کاری", open: "باز کردن", currentOwner: "مالک فعلی", noDescription: "بدون توضیح", privateApiFiles: "فایل‌ها از API خصوصی", noRemote: "بدون remote", noWorkspace: "هنوز فضای کاری ساخته نشده است", workspaceStored: "با ساخت اولین workspace، رکورد آن در Supabase با RLS مالکیت‌محور ذخیره می‌شود.", privateContent: "محتوای خصوصی", filesMedia: "فایل‌ها و رسانه‌ها", filesHint: "فایل‌ها در bucket خصوصی Supabase و با مسیر مالک ذخیره می‌شوند. ZIP ناشناخته در backend اصلی extract یا اجرا نمی‌شود.", uploading: "در حال بارگذاری…", uploadFile: "بارگذاری فایل", searchFiles: "جست‌وجو در فایل‌های همین فضای کاری", allTypes: "همهٔ نوع‌ها", storage: "فضای ذخیره‌سازی", fileName: "نام فایل", type: "نوع", size: "حجم", lastChange: "آخرین تغییر", download: "دریافت", options: "گزینه‌ها", noFiles: "هنوز فایلی بارگذاری نشده است", storageHint: "fileHint", directContact: "ارتباط مستقیم", inbox: "صندوق پیام", inboxHint: "پیام‌های مدیر از پاسخ‌های دستیار جدا هستند و وضعیت خوانده‌شدنشان ثبت می‌شود.", archived: "بایگانی‌شده‌ها", emptyInbox: "صندوق پیام خالی است", emptyInboxHint: "پیام‌های مدیریتی واقعی پس از ارسال در اینجا نمایش داده می‌شوند.", system: "سیستم", read: "خوانده شده", unread: "خوانده نشده", privateMessage: "این پیام فقط برای حساب شماست. پاسخ‌ها در همین thread ذخیره خواهند شد.", replyDisabled: "پاسخ عضو در مرحلهٔ بعدی اتصال thread فعال می‌شود…", reply: "پاسخ", transparentLedger: "دفترکل شفاف", usage: "اعتبار و مصرف", usageHint: "مقدار سهمیه تا تعیین مدیر حدس زده نمی‌شود؛ این صفحه فقط وضعیت ثبت‌شده را نشان می‌دهد.", cart: "سبد خرید", availableCredit: "اعتبار قابل استفاده", usageRecords: "رکوردهای مصرف", pendingOrders: "سفارش‌های در انتظار", manualApproval: "تأیید دستی مدیر", ledger: "دفترکل", creditHistory: "تاریخچهٔ اعتبار", noLedger: "هنوز رکوردی وجود ندارد", ledgerHint: "اعطا، مصرف، خرید و تعدیل مدیر بعد از فعال‌سازی اعتبار در اینجا به‌صورت جدا ثبت می‌شوند.", orders: "سفارش‌های ثبت‌شده", noOrders: "هنوز سفارشی ثبت نشده است.", paymentNotConfigured: "قیمت بسته‌ها و مقصد پرداخت تا انتخاب مالک فعال نمی‌شوند.", ownerRoom: "اتاق فرمان مالک", adminPanel: "پنل مدیریت", adminHint: "پیش‌نمایش رابط مدیریت؛ کنترل‌های حساس پس از احراز هویت مستقل و اتصال backend فعال می‌شوند.", privateSignature: "امضای خصوصی", overview: "نمای کلی", modelsProviders: "مدل‌ها و ارائه‌دهنده‌ها", membersQuota: "اعضا و سهمیه", securityAudit: "امنیت و audit", activeMembers: "اعضای فعال", requests: "درخواست‌ها", securityWarning: "هشدار امنیتی", realAuthData: "دادهٔ واقعی پس از auth مستقل", noAiRequests: "بدون اجرای AI ثبت‌شده", noPayment: "درگاه پرداخت فعال نیست", afterAudit: "بعد از audit واقعی محاسبه می‌شود", systemStatus: "وضعیت سامانه", activationBoundaries: "سه مرز قبل از فعال‌سازی", sensitiveEvents: "رویداد حساس ثبت نشده", auditHint: "ثبت audit بدون مقدار secret، بعد از فعال‌سازی backend انجام می‌شود.", aiProviders: "Providerهای هوش مصنوعی", providerNew: "ارائه‌دهندهٔ جدید", modelPrivacy: "نام دقیق مدل برای عضو نمایش داده نمی‌شود. کلید خام فقط در runtime سرور استفاده می‌شود و هرگز به bundle، چت یا log عضو نمی‌رود.", allowedModels: "مدل‌های مجاز", refresh: "تازه‌سازی", catalogEmpty: "فهرست مدل‌ها هنوز sync نشده", catalogHint: "تا endpoint رسمی یا مدل دستی ثبت نشود، هیچ گزینه‌ای برای اجرای واقعی فعال نیست.", members: "اعضا", noMembers: "عضوی برای نمایش وجود ندارد", membersHint: "عضوهای واقعی پس از ثبت‌نام و تأیید ایمیل از Supabase خوانده می‌شوند.", defaultQuota: "سهمیهٔ پیش‌فرض", notSet: "تعیین نشده", initialAmount: "مقدار اولیه", renewalCycle: "چرخهٔ تمدید", warningThreshold: "آستانهٔ هشدار", manualCreditHint: "شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.", securityPosture: "امنیت حساب و نشست", auditBoundary: "آخرین رویدادها", languageSettings: "ترجیحات و اتصال‌ها", settingsHint: "زبان، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند.", interfaceLanguage: "زبان رابط", languageHint: "انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.", modelNamePrivacy: "حریم نام مدل", modelPrivacyHint: "در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.", externalConnections: "اتصال‌های بیرونی", externalHint: "GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.", addConnection: "افزودن اتصال", noRemoteLabel: "بدون remote", accountOwner: "حساب مالک · پیش‌نمایش"
-  },
-  en: {},
-  tr: {}
-};
-labels.en = Object.fromEntries(Object.entries(labels.fa).map(([key, value]) => [key, value])) as Record<string, string>;
-labels.tr = Object.fromEntries(Object.entries(labels.fa).map(([key, value]) => [key, value])) as Record<string, string>;
-
-const enOverrides: Record<string, string> = { workspaceActive: "Active workspace", workspaces: "Workspaces", workArea: "Workspace", ownerPreview: "Owner preview", admin: "Admin", private: "Private", unconfigured: "Not configured", quotaNotConfigured: "Quota is hidden until configured by the owner", settings: "Settings", help: "Help", signOut: "Sign out", privateEnvironment: "Private environment", language: "Language", closeMenu: "Close menu", ownerAccount: "Owner account · Preview", ready: "Ready", queued: "Queued", running: "Running", waitingApproval: "Needs approval", completed: "Completed", copy: "Copy", continue: "Continue", user: "You", executionGuard: "Execution guard", assistant: "SK intelligent assistant", verifyPermissions: "Review permissions", personalRoom: "Personal control room", privateWorkspace: "Private · فضای کاری: اتاق فرمان SK", startClearly: "Start with clarity.", chatIntro: "From ideas to files and reports; every sensitive change is summarized in an approval card before execution.", loadingChat: "Loading conversation…", emptyChat: "No conversation saved yet. Write your first message.", chatPlaceholder: "Write a message for the assistant…", attach: "Attach", upload: "Upload", microphone: "Microphone", send: "Send", enterHint: "Enter to send · Shift + Enter for a new line", handsFreeUnavailable: "Hands-free conversation is not ready; microphone access and an audio provider are not configured.", privateRoom: "This room is private.", tokenUsage: "0 tokens used in this message", todayGuide: "Today’s guide", stepBack: "Take one step back before acting.", viewSettings: "View configuration status", activeWorkspace: "Active workspace", local: "Local", pending: "Pending", githubConnection: "GitHub connection", permissionRequired: "Permission required", adminMessage: "Admin message", unreadMessage: "1 unread message", approvalCard: "Approval card", connectGithub: "Connect this workspace to GitHub", scope: "Scope", impact: "Potential impact", currentStatus: "Current status", noCredential: "No credential selected", later: "Later", approveContinue: "Approve and continue", personalSpace: "Personal space", projectIsolation: "Each project has its own files and persistent instructions; outputs never leak between members or projects.", newWorkspace: "New workspace", workspaceHint: "Enter a project name and description. Ownership is limited to this account.", workspaceName: "Workspace name", shortDescription: "Short description", createWorkspace: "Create workspace", open: "Open", currentOwner: "Current owner", noDescription: "No description", privateApiFiles: "Files from private API", noRemote: "No remote", noWorkspace: "No workspace has been created yet", workspaceStored: "Your first workspace will be stored in Supabase with owner-scoped RLS.", privateContent: "Private content", filesMedia: "Files and media", filesHint: "Files are stored in a private Supabase bucket under the owner path. Unknown ZIP files are never extracted or executed in the main backend.", uploading: "Uploading…", uploadFile: "Upload file", searchFiles: "Search files in this workspace", allTypes: "All types", storage: "Storage", fileName: "File name", type: "Type", size: "Size", lastChange: "Last changed", download: "Download", options: "Options", noFiles: "No files uploaded yet", storageHint: "The private bucket limit is 50 MB per file and ownership is recorded in the database.", directContact: "Direct contact", inbox: "Inbox", inboxHint: "Admin messages are separate from assistant replies and read status is recorded.", archived: "Archived", emptyInbox: "Your inbox is empty", emptyInboxHint: "Real admin messages will appear here after they are sent.", system: "System", read: "Read", unread: "Unread", privateMessage: "This message is only for your account. Replies will be stored in the same thread.", replyDisabled: "Member replies will be enabled when thread connection is added…", reply: "Reply", transparentLedger: "Transparent ledger", usage: "Usage and credits", usageHint: "Quota is never guessed; this page shows only recorded status.", cart: "Cart", availableCredit: "Available credit", usageRecords: "Usage records", pendingOrders: "Pending orders", manualApproval: "Manual admin approval", ledger: "Ledger", creditHistory: "Credit history", noLedger: "No records yet", ledgerHint: "Grants, usage, purchases and admin adjustments will be shown separately after credits are enabled.", orders: "Orders", noOrders: "No order has been created yet.", paymentNotConfigured: "Package prices and payment destination remain disabled until selected by the owner.", ownerRoom: "Owner control room", adminPanel: "Admin panel", adminHint: "Admin interface preview; sensitive controls activate after independent authentication and backend connection.", privateSignature: "Private signature", overview: "Overview", modelsProviders: "Models and providers", membersQuota: "Members and quota", securityAudit: "Security and audit", activeMembers: "Active members", requests: "Requests", securityWarning: "Security warnings", realAuthData: "Real data after independent auth", noAiRequests: "No AI execution recorded", noPayment: "Payment gateway is not active", afterAudit: "Calculated after real audit", systemStatus: "System status", activationBoundaries: "Three boundaries before activation", sensitiveEvents: "No sensitive events", auditHint: "Audit without secrets will appear after backend activation.", aiProviders: "AI providers", providerNew: "New provider", modelPrivacy: "Exact model names are hidden from members. Raw keys are used only at server runtime and never enter the bundle, chat or member-visible logs.", allowedModels: "Allowed models", refresh: "Refresh", catalogEmpty: "Model catalog is not synced yet", catalogHint: "No real execution option is enabled until an official endpoint or manual model is registered.", members: "Members", noMembers: "No members to display", membersHint: "Real members appear from Supabase after signup and email verification.", defaultQuota: "Default quota", notSet: "Not set", initialAmount: "Initial amount", renewalCycle: "Renewal cycle", warningThreshold: "Warning threshold", manualCreditHint: "Manual credits require an integer amount and a note, and are recorded in the ledger and audit log.", securityPosture: "Account and session security", auditBoundary: "Recent events", languageSettings: "Preferences and connections", settingsHint: "Control language, model-name privacy and personal connections here.", interfaceLanguage: "Interface language", languageHint: "Your language choice is stored on the account and restored on later sign-ins.", modelNamePrivacy: "Model-name privacy", modelPrivacyHint: "Members see only “SK intelligent assistant” and general work status.", externalConnections: "External connections", externalHint: "GitHub, Cloudflare, Turso and Supabase connect only through OAuth or encrypted credentials with limited scope.", addConnection: "Add connection" };
-Object.assign(labels.en, enOverrides);
-const trOverrides: Record<string, string> = { workspaceActive: "Aktif çalışma alanı", workspaces: "Çalışma alanları", workArea: "Çalışma alanı", ownerPreview: "Sahip önizlemesi", admin: "Yönetim", private: "Özel", unconfigured: "Yapılandırılmadı", settings: "Ayarlar", help: "Yardım", signOut: "Çıkış yap", privateEnvironment: "Özel ortam", language: "Dil", closeMenu: "Menüyü kapat", ready: "Hazır", queued: "Sırada", running: "Çalışıyor", waitingApproval: "Onay gerekli", completed: "Tamamlandı", copy: "Kopyala", continue: "Devam", user: "Siz", executionGuard: "Çalıştırma koruması", assistant: "SK akıllı asistanı", verifyPermissions: "İzinleri incele", personalRoom: "Kişisel kontrol odası", startClearly: "Net başlayın.", loadingChat: "Konuşma yükleniyor…", emptyChat: "Henüz kayıtlı konuşma yok. İlk mesajınızı yazın.", chatPlaceholder: "Asistana mesaj yazın…", attach: "Ekle", upload: "Yükle", microphone: "Mikrofon", send: "Gönder", privateRoom: "Bu oda özeldir.", todayGuide: "Bugünün rehberi", stepBack: "İşlemden önce bir adım geri çekilin.", viewSettings: "Yapılandırma durumunu gör", activeWorkspace: "Aktif çalışma alanı", local: "Yerel", pending: "Bekliyor", githubConnection: "GitHub bağlantısı", permissionRequired: "İzin gerekli", adminMessage: "Yönetici mesajı", approvalCard: "Onay kartı", scope: "Kapsam", impact: "Olası etki", currentStatus: "Mevcut durum", noCredential: "Kimlik bilgisi seçilmedi", later: "Daha sonra", approveContinue: "Onayla ve devam et", personalSpace: "Kişisel alan", newWorkspace: "Yeni çalışma alanı", workspaceName: "Çalışma alanı adı", shortDescription: "Kısa açıklama", createWorkspace: "Çalışma alanı oluştur", open: "Aç", currentOwner: "Mevcut sahip", noDescription: "Açıklama yok", privateContent: "Özel içerik", filesMedia: "Dosyalar ve medya", uploading: "Yükleniyor…", uploadFile: "Dosya yükle", searchFiles: "Bu çalışma alanında dosya ara", allTypes: "Tüm türler", storage: "Depolama", fileName: "Dosya adı", type: "Tür", size: "Boyut", lastChange: "Son değişiklik", download: "İndir", options: "Seçenekler", noFiles: "Henüz dosya yüklenmedi", directContact: "Doğrudan iletişim", inbox: "Gelen kutusu", archived: "Arşivlendi", emptyInbox: "Gelen kutunuz boş", system: "Sistem", read: "Okundu", unread: "Okunmadı", reply: "Yanıtla", transparentLedger: "Şeffaf defter", usage: "Kullanım ve krediler", cart: "Sepet", availableCredit: "Kullanılabilir kredi", usageRecords: "Kullanım kayıtları", pendingOrders: "Bekleyen siparişler", manualApproval: "Yönetici manuel onayı", ledger: "Defter", creditHistory: "Kredi geçmişi", noLedger: "Henüz kayıt yok", orders: "Siparişler", noOrders: "Henüz sipariş oluşturulmadı.", ownerRoom: "Sahip kontrol odası", adminPanel: "Yönetim paneli", privateSignature: "Özel imza", overview: "Genel bakış", modelsProviders: "Modeller ve sağlayıcılar", membersQuota: "Üyeler ve kota", securityAudit: "Güvenlik ve denetim", activeMembers: "Aktif üyeler", requests: "İstekler", securityWarning: "Güvenlik uyarıları", systemStatus: "Sistem durumu", aiProviders: "Yapay zeka sağlayıcıları", providerNew: "Yeni sağlayıcı", allowedModels: "İzin verilen modeller", refresh: "Yenile", members: "Üyeler", noMembers: "Gösterilecek üye yok", defaultQuota: "Varsayılan kota", notSet: "Ayarlanmadı", initialAmount: "Başlangıç miktarı", renewalCycle: "Yenileme döngüsü", warningThreshold: "Uyarı eşiği", securityPosture: "Hesap ve oturum güvenliği", auditBoundary: "Son olaylar", languageSettings: "Tercihler ve bağlantılar", interfaceLanguage: "Arayüz dili", modelNamePrivacy: "Model adı gizliliği", externalConnections: "Harici bağlantılar", addConnection: "Bağlantı ekle" };
-Object.assign(labels.tr, trOverrides);
-Object.assign(labels.fa, { rejected: "ردشده", chatErrorUnconfigured: "اتصال ارائه‌دهندهٔ هوش مصنوعی هنوز توسط مدیر تنظیم نشده است؛ پیام ذخیره شد اما اجرا نشد و هزینه‌ای ثبت نشد.", chatErrorGeneric: "اجرای درخواست انجام نشد؛ پیام شما ذخیره شده و پس از رفع اتصال می‌توان دوباره تلاش کرد.", fileHint: "سقف این bucket خصوصی ۵۰ مگابایت برای هر فایل است و رکورد مالکیت در دیتابیس ثبت می‌شود.", settingsDescription: "زبان، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند.", languageDescription: "انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.", modelDescription: "در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.", externalDescription: "GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند." });
-Object.assign(labels.en, { rejected: "Rejected", chatErrorUnconfigured: "The AI provider is not configured by the owner yet; your message was saved but not executed and no usage was recorded.", chatErrorGeneric: "The request was not executed; your message was saved and can be retried after the connection is fixed.", fileHint: "The private bucket limit is 50 MB per file and ownership is recorded in the database.", settingsDescription: "Control language, model-name privacy and personal connections here.", languageDescription: "Your language choice is stored on the account and restored on later sign-ins.", modelDescription: "Members see only “SK intelligent assistant” and general work status.", externalDescription: "GitHub, Cloudflare, Turso and Supabase connect only through OAuth or encrypted credentials with limited scope." });
-Object.assign(labels.tr, { rejected: "Reddedildi", chatErrorUnconfigured: "Yapay zeka sağlayıcısı henüz yönetici tarafından yapılandırılmadı; mesajınız kaydedildi ancak çalıştırılmadı ve kullanım yazılmadı.", chatErrorGeneric: "İstek çalıştırılmadı; mesajınız kaydedildi ve bağlantı düzeltildikten sonra yeniden denenebilir.", fileHint: "Özel bucket dosya başına 50 MB ile sınırlıdır ve sahiplik veritabanına kaydedilir.", settingsDescription: "Dil, model adı gizliliği ve kişisel bağlantıları buradan yönetin.", languageDescription: "Dil seçiminiz hesaba kaydedilir ve sonraki girişlerde geri yüklenir.", modelDescription: "Üyeler yalnızca “SK akıllı asistanı” ve genel çalışma durumunu görür.", externalDescription: "GitHub, Cloudflare, Turso ve Supabase yalnızca OAuth veya sınırlı kapsamlı şifreli kimlik bilgileriyle bağlanır." });
-function useUiLanguage() { return useContext(LanguageContext); }
-function tr(key: string, language: Language) { return labels[language][key] ?? labels.fa[key] ?? key; }
-
-type Message = {
-  id: number | string;
-  role: "user" | "assistant" | "system";
-  text: string;
-  time: string;
-  status?: string;
-};
-
-const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en: string; tr: string }> = [
-  { key: "chat", icon: MessageSquare, fa: "گفت‌وگو", en: "Chat", tr: "Sohbet" },
-  { key: "workspaces", icon: FolderKanban, fa: "workspaceها", en: "Workspaces", tr: "Çalışma alanları" },
-  { key: "files", icon: Files, fa: "فایل‌ها", en: "Files", tr: "Dosyalar" },
-  { key: "inbox", icon: Inbox, fa: "صندوق پیام", en: "Inbox", tr: "Gelen kutusu" },
-  { key: "usage", icon: WalletCards, fa: "اعتبار و مصرف", en: "Usage", tr: "Kullanım" },
-];
-
-const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
-
-const messagesSeed: Message[] = [
-  {
-    id: 1,
-    role: "assistant",
-    text: "سلام سیاوش. من برای کارهای حساس، قبل از اجرا محدوده و اثر را شفاف می‌کنم. از کدام workspace شروع کنیم؟",
-    time: "امروز، ۱۰:۴۲",
-  },
-  {
-    id: 2,
-    role: "user",
-    text: "وضعیت پروژهٔ SK را بررسی کن و یک خلاصهٔ کوتاه از فایل‌های تغییرکرده بده.",
-    time: "امروز، ۱۰:۴۳",
-  },
-  {
-    id: 3,
-    role: "assistant",
-    text: "برای خواندن workspace باید اتصال اجرای ایزوله و مجوز این پروژه فعال باشد. فعلاً این اقدام اجرا نشده است؛ می‌توانم بعد از تنظیم سرویس، فایل‌ها، diff و تست‌ها را در همین timeline گزارش کنم.",
-    time: "امروز، ۱۰:۴۳",
-    status: "نیازمند تنظیم",
-  },
-];
-
-const workspaceSeed = [
-  { name: "SK Control Room", slug: "sk-control", description: "هستهٔ پلتفرم و داشبورد مدیریت", files: 24, state: "آمادهٔ اتصال", accent: "coral" },
-  { name: "Landing / SEO", slug: "public-pages", description: "صفحات عمومی و محتوای قابل crawl", files: 8, state: "محلی", accent: "mint" },
-  { name: "Android API", slug: "mobile-api", description: "قراردادهای نسخه‌بندی‌شدهٔ اپ آینده", files: 12, state: "در برنامه", accent: "gold" },
-];
-
-const fileSeed = [
-  { name: "plan.md", type: "متن", size: "۸٫۴ KB", updated: "امروز، ۱۰:۳۸", icon: FileText, color: "coral" },
-  { name: "TODO.md", type: "متن", size: "۶٫۱ KB", updated: "امروز، ۱۰:۳۹", icon: FileText, color: "gold" },
-  { name: "skassistant.zip", type: "ZIP", size: "—", updated: "در انتظار اتصال storage", icon: FileArchive, color: "mint" },
-  { name: "preview-assets", type: "پوشه", size: "—", updated: "خصوصی", icon: ImageIcon, color: "violet" },
-];
-
-function getLabel(item: (typeof navItems)[number], language: Language) {
-  return item[language];
-}
-
-function StatusPill({ status, label }: { status: JobStatus | "private" | "disabled" | "ready"; label?: string }) {
-  const language = useUiLanguage();
-  const meta = {
-    queued: { icon: Clock3, text: tr("queued", language), className: "status-queued" },
-    running: { icon: Activity, text: tr("running", language), className: "status-running" },
-    waiting: { icon: ShieldCheck, text: tr("waitingApproval", language), className: "status-waiting" },
-    done: { icon: CheckCircle2, text: tr("completed", language), className: "status-done" },
-    private: { icon: LockKeyhole, text: tr("private", language), className: "status-private" },
-    disabled: { icon: Pause, text: tr("unconfigured", language), className: "status-disabled" },
-    ready: { icon: CircleDot, text: tr("ready", language), className: "status-done" },
-  }[status];
-  const Icon = meta.icon;
-  return <span className={`status-pill ${meta.className}`}><Icon size={13} />{label || meta.text}</span>;
-}
-
-function SectionHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: React.ReactNode }) {
+function Stub({ name }: { name: string }) {
   return (
-    <div className="section-heading">
-      <div>
-        {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-        <h1>{title}</h1>
-        {description && <p>{description}</p>}
-      </div>
-      {action}
+    <div className="sk-empty" style={{ marginTop: 40 }}>
+      <span style={{ fontSize: 13 }}>
+        کامپوننت <code>{name}</code> را از <code>Home.tsx</code> قدیمی به{" "}
+        <code>client/src/components/views/{name}.tsx</code> منتقل کن.
+      </span>
     </div>
   );
+}
+
+try { WorkspacesView = require("@/components/views/WorkspacesView").default; } catch { WorkspacesView = () => <Stub name="WorkspacesView" />; }
+try { FilesView      = require("@/components/views/FilesView").default;      } catch { FilesView      = () => <Stub name="FilesView" />; }
+try { InboxView      = require("@/components/views/InboxView").default;      } catch { InboxView      = () => <Stub name="InboxView" />; }
+try { UsageView      = require("@/components/views/UsageView").default;      } catch { UsageView      = () => <Stub name="UsageView" />; }
+try { AdminView      = require("@/components/views/AdminView").default;      } catch { AdminView      = () => <Stub name="AdminView" />; }
+try { SettingsView   = require("@/components/views/SettingsView").default;   } catch { SettingsView   = ({ language }) => <Stub name={`SettingsView (${language})`} />; }
+
+// ──────────────────────────────────────────────────────────────────────────────
+type ViewKey = "studio" | "workspaces" | "files" | "inbox" | "usage" | "admin" | "settings";
+
+const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en: string; tr: string }> = [
+  { key: "studio",     icon: MessageSquare, fa: "استودیو",       en: "Studio",   tr: "Stüdyo" },
+  { key: "workspaces", icon: FolderKanban,  fa: "پروژه‌ها",      en: "Projects", tr: "Projeler" },
+  { key: "files",      icon: Files,         fa: "فایل‌ها",       en: "Files",    tr: "Dosyalar" },
+  { key: "inbox",      icon: Inbox,         fa: "صندوق پیام",    en: "Inbox",    tr: "Gelen kutusu" },
+  { key: "usage",      icon: WalletCards,   fa: "اعتبار و مصرف", en: "Usage",    tr: "Kullanım" },
+];
+
+function getLabel(item: { fa: string; en: string; tr: string }, language: Language) {
+  return language === "en" ? item.en : language === "tr" ? item.tr : item.fa;
+}
+
+export default function Home({
+  isAdmin = false,
+  onSignOut,
+}: {
+  isAdmin?: boolean;
+  onSignOut: () => void;
+}) {
+  const [language, setLanguage] = useState<Language>(
+    () => (localStorage.getItem("sk-language") as Language) || "fa"
+  );
+<<<<<<< HEAD
 }
 
 function MetricCard({ label, value, detail, tone = "neutral", icon: Icon }: { label: string; value: string; detail: string; tone?: string; icon: typeof Activity }) {
@@ -428,23 +325,30 @@ function SettingsView({ language, onLanguageChange }: { language: Language; onLa
 export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
   const [language, setLanguage] = useState<Language>(() => (localStorage.getItem("sk-language") as Language) || "fa");
   const [activeView, setActiveView] = useState<ViewKey>("chat");
+=======
+  const [activeView, setActiveView] = useState<ViewKey>("studio");
+>>>>>>> 9081800 (Apply Unified Studio, Dark Theme, and Views)
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const isAdmin = adminAccess;
 
   useEffect(() => {
     localStorage.setItem("sk-language", language);
     document.documentElement.lang = language;
     document.documentElement.dir = language === "fa" ? "rtl" : "ltr";
+    document.documentElement.classList.add("sk-dark");
   }, [language]);
 
   const pageTitle = useMemo(() => {
-    if (activeView === "admin") return tr("adminPanel", language);
+    if (activeView === "admin")    return tr("adminPanel", language);
     if (activeView === "settings") return tr("settings", language);
-    return getLabel(navItems.find((item) => item.key === activeView) || navItems[0], language);
+    return getLabel(navItems.find((i) => i.key === activeView) ?? navItems[0], language);
   }, [activeView, language]);
 
-  const navigate = (view: ViewKey) => { setActiveView(view); setSidebarOpen(false); };
+  const navigate = (view: ViewKey) => {
+    setActiveView(view);
+    setSidebarOpen(false);
+  };
 
+<<<<<<< HEAD
   return <LanguageContext.Provider value={language}><div className="app-shell neon-dashboard">
     <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
       <div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><div><strong>ai.skteam</strong><small>{language === "en" ? "فضای کار هوشمند" : language === "tr" ? "akıllı çalışma alanı" : "فضای کار هوشمند"}</small></div><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button></div>
@@ -459,4 +363,145 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
       <div className="page-content">{activeView === "chat" && <ChatView language={language} onOpenSettings={() => navigate("admin")} />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FilesView />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}</div>
     </main>
   </div></LanguageContext.Provider>;
+=======
+  return (
+    <LanguageContext.Provider value={language}>
+      <div className="app-shell sk-dark">
+
+        {/* ── Sidebar ── */}
+        <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+          <div className="brand">
+            <div className="brand-mark"><span>S</span><span>K</span></div>
+            <div>
+              <strong>ai.skteam</strong>
+              <small>
+                {language === "en" ? "intelligent workspace"
+                  : language === "tr" ? "akıllı çalışma alanı"
+                  : "فضای کار هوشمند"}
+              </small>
+            </div>
+            <button className="sidebar-close" aria-label="close" onClick={() => setSidebarOpen(false)}>
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="workspace-switcher">
+            <div className="workspace-switcher-icon"><FolderKanban size={16} /></div>
+            <div>
+              <small>{tr("activeWorkspace", language)}</small>
+              <strong>
+                {language === "en" ? "SK Control Room"
+                  : language === "tr" ? "SK Kontrol Odası"
+                  : "اتاق فرمان SK"}
+              </strong>
+            </div>
+            <ChevronDown size={15} />
+          </div>
+
+          <nav className="main-nav">
+            <span className="nav-label">{tr("workArea", language)}</span>
+            {navItems.map((item) => (
+              <button
+                key={item.key}
+                className={activeView === item.key ? "active" : ""}
+                onClick={() => navigate(item.key)}
+              >
+                <item.icon size={17} />
+                <span>{getLabel(item, language)}</span>
+                {item.key === "inbox" && <em>۱</em>}
+              </button>
+            ))}
+            {isAdmin && (
+              <>
+                <span className="nav-label nav-admin-label">{tr("ownerPreview", language)}</span>
+                <button
+                  className={activeView === "admin" ? "active" : ""}
+                  onClick={() => navigate("admin")}
+                >
+                  <LayoutDashboard size={17} />
+                  <span>{tr("admin", language)}</span>
+                </button>
+              </>
+            )}
+          </nav>
+
+          <div className="sidebar-bottom">
+            <button className="sidebar-link" onClick={() => navigate("settings")}>
+              <Settings2 size={16} /> {tr("settings", language)}
+            </button>
+            <button className="sidebar-link">
+              <CircleDot size={16} /> {tr("help", language)} <ArrowUpRight size={13} />
+            </button>
+            <button className="sidebar-link" onClick={onSignOut}>
+              <LogOut size={16} /> {tr("signOut", language)}
+            </button>
+          </div>
+
+          <div className="profile-chip">
+            <div className="profile-avatar">س</div>
+            <div>
+              <strong>سیاوش</strong>
+              <small>{tr("ownerAccount", language)}</small>
+            </div>
+            <MoreHorizontal size={16} />
+          </div>
+        </aside>
+
+        {sidebarOpen && (
+          <button
+            className="sidebar-overlay"
+            aria-label={tr("closeMenu", language)}
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
+
+        {/* ── Main ── */}
+        <main className="main-area">
+          <header className="topbar">
+            <div className="topbar-left">
+              <button className="mobile-menu" onClick={() => setSidebarOpen(true)}>
+                <Menu size={20} />
+              </button>
+              <div className="breadcrumb">
+                <span>SK</span><span>/</span><strong>{pageTitle}</strong>
+              </div>
+            </div>
+            <div className="topbar-actions">
+              <div className="secure-status">
+                <span className="secure-dot" /> {tr("privateEnvironment", language)}
+              </div>
+              <div className="language-select">
+                <Languages size={15} />
+                <select
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value as Language)}
+                  aria-label={tr("language", language)}
+                >
+                  <option value="fa">{languageLabels.fa}</option>
+                  <option value="en">{languageLabels.en}</option>
+                  <option value="tr">{languageLabels.tr}</option>
+                </select>
+                <ChevronDown size={13} />
+              </div>
+              <button className="top-avatar">س</button>
+            </div>
+          </header>
+
+          <div className="page-content">
+            {activeView === "studio"     && <UnifiedStudio language={language} />}
+            {activeView === "workspaces" && <WorkspacesView />}
+            {activeView === "files"      && <FilesView />}
+            {activeView === "inbox"      && <InboxView />}
+            {activeView === "usage"      && <UsageView />}
+            {activeView === "admin"      && <AdminView />}
+            {activeView === "settings"   && (
+              <SettingsView language={language} onLanguageChange={setLanguage} />
+            )}
+          </div>
+        </main>
+
+      </div>
+    </LanguageContext.Provider>
+  );
+>>>>>>> 9081800 (Apply Unified Studio, Dark Theme, and Views)
 }
