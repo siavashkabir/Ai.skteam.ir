@@ -1,45 +1,43 @@
-import { createClient, type SupportedStorage } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
+import { env } from "./env";
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
-
-export const isSupabaseConfigured = Boolean(url && publishableKey);
-
-const memory = new Map<string, string>();
-const sessionStorage: SupportedStorage = {
-  getItem: (key) => memory.get(key) ?? null,
-  setItem: (key, value) => { memory.set(key, value); },
-  removeItem: (key) => { memory.delete(key); },
-};
-
-const browserStorage: SupportedStorage = {
-  getItem: (key) => window.localStorage.getItem(key),
-  setItem: (key, value) => window.localStorage.setItem(key, value),
-  removeItem: (key) => window.localStorage.removeItem(key),
-};
-
-function authStorage(): SupportedStorage {
-  const selected = () => {
-    try {
-      return window.localStorage.getItem("sk_remember_login") === "false" ? sessionStorage : browserStorage;
-    } catch {
-      return sessionStorage;
-    }
-  };
-  return {
-    getItem: (key) => selected().getItem(key),
-    setItem: (key, value) => selected().setItem(key, value),
-    removeItem: (key) => { browserStorage.removeItem(key); sessionStorage.removeItem(key); },
-  };
+function requiredConfig(name: "SUPABASE_URL" | "SUPABASE_PUBLISHABLE_KEY" | "SUPABASE_SERVICE_ROLE_KEY"): string {
+  const value = env[name]?.trim();
+  if (!value) throw new Error(`Missing required Worker setting: ${name}`);
+  return value;
 }
 
-export const supabase = isSupabaseConfigured
-  ? createClient(url!, publishableKey!, {
-      auth: {
-        storage: authStorage(),
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-      },
-    })
-  : null;
+/** Server-only client for trusted database operations. Never return this client to the browser. */
+export function createServiceRoleClient() {
+  return createClient(requiredConfig("SUPABASE_URL"), requiredConfig("SUPABASE_SERVICE_ROLE_KEY"), {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
+
+/** Validate a bearer token with Supabase Auth and return an RLS-scoped client for that user. */
+export async function authenticateSupabaseRequest(authorization?: string | null) {
+  const match = authorization?.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+
+  const token = match[1].trim();
+  if (!token) return null;
+
+  const url = requiredConfig("SUPABASE_URL");
+  const publishableKey = requiredConfig("SUPABASE_PUBLISHABLE_KEY");
+  const client = createClient(url, publishableKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { data, error } = await client.auth.getUser(token);
+  if (error || !data.user) return null;
+  return { user: data.user, client };
+}

@@ -21,12 +21,13 @@
 
 ## ۳) Cloudflare (داشبورد)
 1. Workers & Pages ← Create ← **Import a repository** (اتصال به GitHub) ← مخزن را انتخاب کنید.
-2. نام Worker باید همان `name` داخل `wrangler.toml` باشد: `sk-assistant`.
+2. نام Worker باید همان `name` داخل `wrangler.toml` باشد: `ai-skteamir-cloud`.
 3. Build command: `pnpm build`  —  Deploy command: `pnpm exec wrangler deploy`  (نام فیلدها ممکن است کمی فرق کند).
 4. **Build variables** (جدا از متغیرهای اجرا): `VITE_SUPABASE_URL` و `VITE_SUPABASE_PUBLISHABLE_KEY`. بدون این دو ساخت عمداً متوقف می‌شود و پیام روشن می‌دهد.
-5. بعد از اولین دیپلوی، در Settings ← Variables and Secrets این‌ها را با نوع **Secret** اضافه کنید:
-   `SUPABASE_SERVICE_ROLE_KEY`، `SK_PROVIDER_ENCRYPTION_KEY` (۶۴ کاراکتر هگز)، و اختیاری `SK_RUNNER_SECRET`.
-   کلید service_role هرگز در کد مرورگر یا مخزن نمی‌رود.
+5. آدرس و کلید Supabase در Build variables (`VITE_SUPABASE_URL` و `VITE_SUPABASE_PUBLISHABLE_KEY`) و در Worker runtime (`SUPABASE_URL` و `SUPABASE_PUBLISHABLE_KEY`) باید متعلق به یک پروژه باشند.
+6. در Settings ← Variables and Secrets این‌ها را با نوع **Secret** اضافه کنید:
+   `SUPABASE_SERVICE_ROLE_KEY` و `SK_PROVIDER_ENCRYPTION_KEY` (۶۴ کاراکتر هگز)، و اختیاری `SK_RUNNER_SECRET`.
+   بدون دو Secret اول، ثبت امن کلید Provider و برخی عملیات سرور کار نمی‌کنند. کلید service_role هرگز در کد مرورگر یا مخزن نمی‌رود.
 
 ## ۳٫۵) Turso (اختیاری؛ لاگ مصرف توکن و کش)
 1. در Turso یک دیتابیس بسازید (مثلاً `sk-logs`) و آدرس آن (`libsql://…`) و یک توکن دسترسی بگیرید.
