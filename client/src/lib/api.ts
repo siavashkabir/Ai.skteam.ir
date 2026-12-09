@@ -3,6 +3,12 @@ import { supabase } from "./supabase";
 
 const BASE_URL = '/api/v1';
 
+/** Preserve explicit API paths; prefix only short version-relative paths. */
+export function resolveApiPath(endpoint: string): string {
+  if (endpoint === '/api' || endpoint.startsWith('/api/')) return endpoint;
+  return `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+}
+
 /**
  * Authenticated fetch wrapper used across the client.
  * Attaches the Supabase session token + JSON content type,
@@ -19,12 +25,12 @@ export async function authenticatedFetch(
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
-  return fetch(`${BASE_URL}${endpoint}`, { ...options, headers });
+  return fetch(resolveApiPath(endpoint), { ...options, headers });
 }
 
 export const api = {
   get: async (endpoint: string, options?: RequestInit) => {
-    const response = await fetch(`${BASE_URL}${endpoint}`, {
+    const response = await fetch(resolveApiPath(endpoint), {
       ...options,
       headers: { 'Content-Type': 'application/json', ...options?.headers },
     });
@@ -33,7 +39,7 @@ export const api = {
   },
 
   post: async (endpoint: string, data?: any, options?: RequestInit) => {
-    const response = await fetch(`${BASE_URL}${endpoint}`, {
+    const response = await fetch(resolveApiPath(endpoint), {
       method: 'POST',
       ...options,
       headers: { 'Content-Type': 'application/json', ...options?.headers },
