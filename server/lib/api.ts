@@ -71,7 +71,7 @@ export async function requireAdmin(c: Context, allowWithoutMfa = false): Promise
   const auth = await authenticateSupabaseRequest(c.req.header("authorization"));
   if (!auth) throw new ApiError(401, "UNAUTHORIZED");
   const { data: profile } = await auth.client.from("profiles").select("role,suspended_at").eq("id", auth.user.id).maybeSingle();
-  if (profile?.role !== "admin" || profile.suspended_at) throw new ApiError(403, "FORBIDDEN");
+  if (!["admin", "super_admin"].includes(String(profile?.role)) || profile?.suspended_at) throw new ApiError(403, "FORBIDDEN");
   if (!allowWithoutMfa && env.SK_REQUIRE_ADMIN_MFA === "true" && tokenAssuranceLevel(c.req.header("authorization")) !== "aal2") throw new ApiError(403, "MFA_REQUIRED");
   return auth;
 }

@@ -46,10 +46,10 @@ export type Prepared = {
 };
 
 /** Checks, conversation setup and history. Any error here happens BEFORE anything is streamed. */
-export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtime; router: Router; body: ChatInput }): Promise<Prepared> {
+export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtime; router: Router; body: ChatInput; bypassBilling?: boolean }): Promise<Prepared> {
   const { store, runtime, body } = input;
   if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
-  if (!canStartChat(await store.balance(), runtime.minBalance)) throw new ChatError(402, "INSUFFICIENT_CREDITS");
+  if (!input.bypassBilling && !canStartChat(await store.balance(), runtime.minBalance)) throw new ChatError(402, "INSUFFICIENT_CREDITS");
 
   let conversationId = body.conversationId;
   let personaId: string | null = null;

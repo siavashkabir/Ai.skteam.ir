@@ -10,6 +10,7 @@ import { registerJobRoutes } from "./jobs";
 import { registerFileRoutes } from "./files";
 import { registerPersonaRoutes } from "./personas";
 import { registerRouterAdminRoutes } from "./routerAdmin";
+import { registerAdminEnhancementRoutes } from "./adminEnhancements";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 
 /**
@@ -50,6 +51,7 @@ registerJobRoutes(app);
 registerFileRoutes(app);
 registerPersonaRoutes(app);
 registerRouterAdminRoutes(app);
+registerAdminEnhancementRoutes(app);
 
 // `/api/v1/<name>` is the stable path for mobile clients; it maps to the same handlers as `/api/<name>`.
 for (const name of ["profile", "workspaces", "inbox", "usage", "orders", "packages"]) {

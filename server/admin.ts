@@ -7,6 +7,7 @@ import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
 import { cacheSet } from "./turso";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
+import { classifyModel } from "./providerDiscovery";
 
 const BUILTIN_PROVIDERS = [
   "Cloudflare", "DeepSeek", "Gemini", "Groq", "HuggingFace", "Mistral", "OpenRouter", "SambaNova", "xAI/Grok", "Apinex",
@@ -69,8 +70,7 @@ export async function refreshProviderCatalogs() {
       for (const model of (payload.data ?? []).slice(0, 500)) {
         const catalogKey = model.id || model.name;
         if (!catalogKey) continue;
-        const lower = catalogKey.toLowerCase();
-        const category = lower.includes("image") || lower.includes("vision") ? "image-media" : lower.includes("audio") || lower.includes("music") || lower.includes("tts") ? "voice-music" : lower.includes("code") || lower.includes("coder") || lower.includes("dev") ? "coding" : "chat";
+        const category = classifyModel(catalogKey);
         rows.push({ provider_connection_id: provider.id, catalog_key: catalogKey, capabilities: model.capabilities ?? {}, category, availability_status: "available", source: "provider-catalog", discovered_at: new Date().toISOString(), description: model.description ?? null });
       }
       // One request per provider (a Worker may only make a limited number of subrequests).

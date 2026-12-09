@@ -102,7 +102,24 @@ function supabaseStore(session: Session, svc: SupabaseClient): ChatStore {
     async deleteMessage(id) { await svc.from("messages").delete().eq("id", id); },
     async touchConversation(id) { await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", id); },
     async settleUsage({ messageId, providerId, tokens, credits }) {
-      await svc.rpc("add_provider_usage", { p_provider_id: providerId, p_tokens: tokens });
+      await svc.rpc("add_provider_usage", {
+        p_provider_id: providerId,
+        p_tokens: tokens,
+      });
+      const { data: quotaRows, error: quotaError } = await svc.rpc(
+        "consume_user_quota",
+        { p_owner: owner, p_tokens: tokens, p_credits: credits },
+      );
+      if (quotaError) {
+        throw new ChatError(503, "QUOTA_SETTLEMENT_FAILED");
+      }
+      const quota = Array.isArray(quotaRows) ? quotaRows[0] : quotaRows;
+      if (quota && quota.allowed === false) {
+        throw new ChatError(
+          429,
+          String(quota.reason ?? "QUOTA_EXCEEDED").toUpperCase(),
+        );
+      }
       if (credits > 0) {
         await svc.from("credits_ledger").upsert(
           { owner_id: owner, kind: "usage", amount: -credits, idempotency_key: `usage:${messageId}`, note: `usage ${tokens} tokens` },
@@ -143,7 +160,40 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
   const runtime = await loadRuntime(svc, category);
   const router = createRouter(routerDeps(svc), runtime.chain);
-  const prepared = await prepareChatTurn({ store: supabaseStore(session, svc), runtime, router, body: { conversationId: body.conversationId, message, regenerate, personaId: body.personaId } });
+  const { data: memberProfile } = await svc
+    .from("profiles")
+    .select("role")
+    .eq("id", session.user.id)
+    .maybeSingle();
+  const isSuperAdmin = memberProfile?.role === "super_admin";
+  if (!isSuperAdmin) {
+    const { data: quotaRows, error: quotaError } = await svc.rpc(
+      "check_user_quota",
+      { p_owner: session.user.id },
+    );
+    if (quotaError) {
+      throw new ChatError(503, "QUOTA_CHECK_FAILED");
+    }
+    const quota = Array.isArray(quotaRows) ? quotaRows[0] : quotaRows;
+    if (quota && quota.allowed === false) {
+      throw new ChatError(
+        429,
+        String(quota.reason ?? "QUOTA_EXCEEDED").toUpperCase(),
+      );
+    }
+  }
+  const prepared = await prepareChatTurn({
+    store: supabaseStore(session, svc),
+    runtime,
+    router,
+    bypassBilling: isSuperAdmin,
+    body: {
+      conversationId: body.conversationId,
+      message,
+      regenerate,
+      personaId: body.personaId,
+    },
+  });
 
   if (!wantsStream) {
     try {
