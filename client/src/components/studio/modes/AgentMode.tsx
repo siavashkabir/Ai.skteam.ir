@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Code2, GitBranch, Play, RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
 import RunTimeline from "@/components/studio/timeline/RunTimeline";
+import PatchList from "@/components/studio/agent/PatchList";
 import type { StudioModeProps } from "@/types/studio";
 
 export default function AgentMode({ language }: StudioModeProps) {
@@ -96,6 +97,8 @@ export default function AgentMode({ language }: StudioModeProps) {
       </section>
 
       <RunTimeline runId={runId} language={language} />
+
+      <PatchList runId={runId} language={language} />
     </div>
   );
 }
