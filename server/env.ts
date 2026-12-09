@@ -19,6 +19,11 @@ export interface Env {
   SK_AI_MODEL?: string;
   SK_AI_BASE_URL?: string;
   SK_AI_API_KEY?: string;
+  SK_PUBLIC_APP_URL?: string;
+  SK_ZARINPAL_MERCHANT_ID?: string;
+  SK_ZARINPAL_SANDBOX?: string;
+  SK_MANUAL_PAYMENT_ENABLED?: string;
+  SK_MEDIA_RUNNER_SECRET?: string;
 }
 
 /** Filled once per isolate by the worker entry; values never change between requests. */

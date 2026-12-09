@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, Clock3, RefreshCw, Sparkles, XCircle } from "lucide-react";
+import { authenticatedFetch } from "@/lib/api";
 import type { JobState } from "@/types/studio";
 
 export interface MediaField {
@@ -19,67 +20,150 @@ interface Props {
   disabledNote: string;
 }
 
-export function MediaModeBase({ title, intro, fields, submitLabel, endpoint, disabledNote }: Props) {
+type MediaJob = {
+  id: string;
+  status: string;
+  progress: number;
+  error: string | null;
+};
+
+export function MediaModeBase({
+  title,
+  intro,
+  fields,
+  submitLabel,
+  endpoint,
+  disabledNote,
+}: Props) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [state, setState] = useState<JobState>("idle");
   const [note, setNote] = useState("");
+  const [job, setJob] = useState<MediaJob | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!job?.id) return;
+    const response = await authenticatedFetch(`/api/media/jobs/${job.id}`);
+    if (!response.ok) return;
+    const payload = (await response.json()) as { job: MediaJob };
+    setJob(payload.job);
+
+    if (payload.job.status === "succeeded") {
+      setState("succeeded");
+    } else if (["failed", "cancelled"].includes(payload.job.status)) {
+      setState("failed");
+      setNote(payload.job.error ?? payload.job.status);
+    } else if (payload.job.status === "running") {
+      setState("running");
+    } else {
+      setState("queued");
+    }
+  }, [job?.id]);
+
+  useEffect(() => {
+    if (!job?.id) return;
+    if (["succeeded", "failed", "cancelled"].includes(job.status)) return;
+    const timer = window.setInterval(() => void refresh(), 2500);
+    return () => window.clearInterval(timer);
+  }, [job?.id, job?.status, refresh]);
 
   const submit = async () => {
     setState("queued");
     setNote("");
     try {
-      const res = await fetch(endpoint, {
+      const response = await authenticatedFetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
-        credentials: "include",
+        body: JSON.stringify({ ...values, idempotencyKey: crypto.randomUUID() }),
       });
-      if (res.status === 501 || res.status === 503) {
+      const payload = (await response.json().catch(() => ({}))) as {
+        job?: MediaJob;
+        error?: string;
+      };
+
+      if (response.status === 501 || response.status === 503) {
         setState("idle");
         setNote(disabledNote);
         return;
       }
-      setState(res.ok ? "running" : "failed");
+      if (!response.ok || !payload.job) {
+        setState("failed");
+        setNote(payload.error ?? "MEDIA_JOB_CREATE_FAILED");
+        return;
+      }
+
+      setJob(payload.job);
+      setState("queued");
     } catch {
       setState("failed");
+      setNote("NETWORK_ERROR");
     }
   };
 
+  const StateIcon =
+    state === "succeeded" ? CheckCircle2 : state === "failed" ? XCircle : state === "running" ? RefreshCw : Clock3;
+
   return (
-    <div style={{ padding: "8px 0" }}>
-      <div style={{ marginBottom: 20 }}>
-        <strong style={{ color: "var(--sk-text)", fontSize: 16 }}>{title}</strong>
-        <p style={{ color: "var(--sk-text-dim)", fontSize: 13, marginTop: 6 }}>{intro}</p>
+    <div className="sk-media-mode">
+      <div className="sk-media-mode-head">
+        <strong>{title}</strong>
+        <p>{intro}</p>
       </div>
-      <div style={{ display: "grid", gap: 12, maxWidth: 560 }}>
-        {fields.map((f) => (
-          <div className="sk-studio-field" key={f.name}>
-            <label>{f.label}</label>
-            {f.type === "textarea" ? (
-              <textarea rows={3} placeholder={f.placeholder ?? ""} value={values[f.name] ?? ""}
-                onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} />
-            ) : f.type === "select" ? (
-              <select value={values[f.name] ?? ""}
-                onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>
+
+      <div className="sk-media-mode-form">
+        {fields.map((field) => (
+          <div className="sk-studio-field" key={field.name}>
+            <label>{field.label}</label>
+            {field.type === "textarea" ? (
+              <textarea
+                rows={4}
+                placeholder={field.placeholder ?? ""}
+                value={values[field.name] ?? ""}
+                onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+              />
+            ) : field.type === "select" ? (
+              <select
+                value={values[field.name] ?? ""}
+                onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+              >
                 <option value="">—</option>
-                {f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {field.options?.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             ) : (
-              <input type={f.type} placeholder={f.placeholder ?? ""} value={values[f.name] ?? ""}
-                onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} />
+              <input
+                type={field.type}
+                placeholder={field.placeholder ?? ""}
+                value={values[field.name] ?? ""}
+                onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+              />
             )}
           </div>
         ))}
-        <button className="sk-primary" data-sk-primary style={{ padding: "10px 20px", width: "fit-content" }}
-          onClick={() => void submit()}>
-          <Sparkles size={15} style={{ verticalAlign: "-2px", marginInlineEnd: 6 }} />
+
+        <button
+          className="sk-primary"
+          disabled={state === "queued" || state === "running"}
+          onClick={() => void submit()}
+        >
+          <Sparkles size={15} />
           {submitLabel}
         </button>
+
         {state !== "idle" && (
-          <div className="sk-job-row">
-            <span style={{ fontSize: 13 }}>وضعیت: {state}</span>
+          <div className={`sk-media-progress is-${state}`}>
+            <StateIcon size={15} className={state === "running" ? "spin" : ""} />
+            <span>{state}</span>
+            <progress max={100} value={job?.progress ?? 0} />
+            {job && (
+              <button onClick={() => void refresh()}>
+                <RefreshCw size={13} />
+              </button>
+            )}
           </div>
         )}
+
         {note && <div className="sk-badge-pending">{note}</div>}
       </div>
     </div>
