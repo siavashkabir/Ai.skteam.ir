@@ -14,6 +14,8 @@ import { registerAdminEnhancementRoutes } from "./adminEnhancements";
 import { registerRunRoutes } from "./runRoutes";
 import { registerAgentRoutes } from "./agent/agentRoutes";
 import { registerBillingRoutes } from "./billing/billingRoutes";
+import { registerVoiceRoutes } from "./voice/voiceRoutes";
+import { registerMediaRoutes } from "./media/mediaRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 
 /**
@@ -58,6 +60,8 @@ registerAdminEnhancementRoutes(app);
 registerRunRoutes(app);
 registerAgentRoutes(app);
 registerBillingRoutes(app);
+registerVoiceRoutes(app);
+registerMediaRoutes(app);
 
 // `/api/v1/<name>` is the stable path for mobile clients; it maps to the same handlers as `/api/<name>`.
 for (const name of ["profile", "workspaces", "inbox", "usage", "orders", "packages"]) {
