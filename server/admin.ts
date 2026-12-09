@@ -125,16 +125,21 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     if (!providerName) return c.json({ error: "PROVIDER_NAME_REQUIRED" }, 400);
     // The base URL is whatever the admin enters (any OpenAI-compatible service, e.g. Apinex); only https on public hosts.
     if (!endpoint) return c.json({ error: "INVALID_ENDPOINT" }, 400);
+    if (apiKey && (!env.SUPABASE_URL?.trim() || !env.SUPABASE_SERVICE_ROLE_KEY?.trim())) return c.json({ error: "SERVICE_ROLE_NOT_CONFIGURED" }, 503);
+    if (apiKey && !env.SK_PROVIDER_ENCRYPTION_KEY?.trim()) return c.json({ error: "PROVIDER_ENCRYPTION_NOT_CONFIGURED" }, 503);
+    const keyService = apiKey ? createServiceRoleClient() : null;
     const monthlyLimitTokens = safeLimit(body.monthlyLimitTokens);
     const monthlyLimitUsd = typeof body.monthlyLimitUsd === "number" && Number.isFinite(body.monthlyLimitUsd) && body.monthlyLimitUsd >= 0 ? body.monthlyLimitUsd : null;
     const { data, error } = await auth.client.from("provider_connections").insert({ provider_name: providerName, display_name: text(body.displayName, providerName), endpoint, api_type: text(body.apiType, "openai-compatible"), default_model: text(body.defaultModel) || null, enabled: body.enabled === true, health_status: "configured", metadata: { monthlyLimitTokens, monthlyLimitUsd }, created_by: auth.user.id }).select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").limit(1).single();
     if (error || !data) return c.json({ error: "PROVIDER_CREATE_FAILED" }, 409);
-    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.provider.create", metadata: { provider_id: data.id, provider_name: data.provider_name } });
     if (apiKey) {
-      const svc = createServiceRoleClient();
-      const added = svc ? await addProviderKey(svc, { providerId: data.id as string, label: "primary", apiKey, createdBy: auth.user.id }) : { error: "SERVICE_ROLE_NOT_CONFIGURED" };
-      if ("error" in added) return c.json({ provider: publicProvider(data, new Map()), keyError: added.error }, 201);
+      const added = await addProviderKey(keyService!, { providerId: data.id as string, label: "primary", apiKey, createdBy: auth.user.id });
+      if ("error" in added) {
+        await keyService!.from("provider_connections").delete().eq("id", data.id);
+        return c.json({ error: added.error }, 502);
+      }
     }
+    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.provider.create", metadata: { provider_id: data.id, provider_name: data.provider_name } });
     return c.json({ provider: publicProvider(data, await keyCounts(auth.client)) }, 201);
   });
 
@@ -149,15 +154,17 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     if (typeof body.defaultModel === "string") patch.default_model = body.defaultModel.trim() || null;
     if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
     const newApiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+    if (newApiKey && (!env.SUPABASE_URL?.trim() || !env.SUPABASE_SERVICE_ROLE_KEY?.trim())) return c.json({ error: "SERVICE_ROLE_NOT_CONFIGURED" }, 503);
+    if (newApiKey && !env.SK_PROVIDER_ENCRYPTION_KEY?.trim()) return c.json({ error: "PROVIDER_ENCRYPTION_NOT_CONFIGURED" }, 503);
+    const keyService = newApiKey ? createServiceRoleClient() : null;
     if (body.monthlyLimitTokens !== undefined || body.monthlyLimitUsd !== undefined) patch.metadata = { monthlyLimitTokens: safeLimit(body.monthlyLimitTokens), monthlyLimitUsd: typeof body.monthlyLimitUsd === "number" && body.monthlyLimitUsd >= 0 ? body.monthlyLimitUsd : null };
     if (!Object.keys(patch).length && !newApiKey) return c.json({ error: "NO_PROVIDER_CHANGES" }, 400);
     const { data, error } = await auth.client.from("provider_connections").update(Object.keys(patch).length ? patch : { health_status: "configured" }).eq("id", c.req.param("id")).select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").limit(1).single();
     if (error || !data) return c.json({ error: "PROVIDER_UPDATE_FAILED" }, 404);
     if (newApiKey) {
       // A key sent here is ADDED to the provider's key pool (use /api/admin/provider-keys to manage the pool).
-      const svc = createServiceRoleClient();
-      const added = svc ? await addProviderKey(svc, { providerId: data.id as string, label: `key-${Date.now().toString(36)}`, apiKey: newApiKey, createdBy: auth.user.id }) : { error: "SERVICE_ROLE_NOT_CONFIGURED" };
-      if ("error" in added) return c.json({ error: added.error }, added.error === "PROVIDER_ENCRYPTION_NOT_CONFIGURED" ? 503 : 502);
+      const added = await addProviderKey(keyService!, { providerId: data.id as string, label: `key-${Date.now().toString(36)}`, apiKey: newApiKey, createdBy: auth.user.id });
+      if ("error" in added) return c.json({ error: added.error }, 502);
     }
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.provider.update", metadata: { provider_id: data.id, changed: [...Object.keys(patch), ...(newApiKey ? ["api_key_added"] : [])] } });
     return c.json({ provider: publicProvider(data, await keyCounts(auth.client)) });
