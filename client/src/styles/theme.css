@@ -63,3 +63,11 @@
   .sk-studio { grid-template-columns: 1fr; }
   .sk-studio-inspector { position: static; }
 }
+
+@keyframes sk-spin {
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: sk-spin .8s linear infinite;
+  display: inline-block;
+}
