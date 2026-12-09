@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ChevronRight, RefreshCw, ServerCog, Zap } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
 
@@ -36,7 +36,13 @@ interface Props {
 
 export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Props) {
   const [step, setStep] = useState<Step>("form");
-  const [form, setForm] = useState<ProviderForm>(empty);
+  const [form, setForm] = useState<ProviderForm>(() => {
+    try {
+      const saved = sessionStorage.getItem("sk-provider-wizard-draft");
+      if (!saved) return empty;
+      return { ...empty, ...(JSON.parse(saved) as Partial<ProviderForm>), apiKey: "" };
+    } catch { return empty; }
+  });
   const [providerId, setProviderId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +52,11 @@ export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Pr
 
   const t = (fa: string, en: string, tr: string) =>
     language === "en" ? en : language === "tr" ? tr : fa;
+
+  // Keep the wizard draft across a reload; the API key is never stored.
+  useEffect(() => {
+    sessionStorage.setItem("sk-provider-wizard-draft", JSON.stringify({ providerName: form.providerName, displayName: form.displayName, endpoint: form.endpoint, apiType: form.apiType }));
+  }, [form]);
 
   const field = (
     key: keyof ProviderForm,
@@ -96,6 +107,7 @@ export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Pr
         return;
       }
       const data = (await res.json()) as { provider: { id: string } };
+      sessionStorage.removeItem("sk-provider-wizard-draft");
       setProviderId(data.provider.id);
       setStep("test");
     } finally {

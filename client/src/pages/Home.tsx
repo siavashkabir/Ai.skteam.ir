@@ -114,6 +114,16 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
 
 const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
 
+const viewKeys: ViewKey[] = ["studio", "chat", "workspaces", "files", "inbox", "usage", "admin", "settings"];
+
+// Restore the page the owner was on, so a reload or a copy/paste trip does not drop them into chat.
+function initialView(): ViewKey {
+  const fromHash = window.location.hash.replace(/^#\/?/, "").split("/")[0] as ViewKey;
+  if (viewKeys.includes(fromHash)) return fromHash;
+  const saved = localStorage.getItem("sk-active-view") as ViewKey | null;
+  return saved && viewKeys.includes(saved) ? saved : "chat";
+}
+
 const messagesSeed: Message[] = [
   {
     id: 1,
@@ -345,10 +355,14 @@ function AdminCapabilities() {
 
 function AdminView() {
   const language = useUiLanguage();
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(() => {
+    const saved = localStorage.getItem("sk-admin-tab");
+    const ids = ["overview", "models", "catalog", "routing", "capabilities", "workbench", "personality", "media", "members", "security"];
+    return saved && ids.includes(saved) ? saved : "overview";
+  });
   const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "personality", icon: Wand2 }, { id: "media", icon: Music2 }, { id: "members", icon: Users }, { id: "security", icon: ShieldCheck }];
   const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, personality: { fa: "شخصیت هوش مصنوعی", en: "AI personality", tr: "Yapay zeka kişiliği" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" } };
-  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="ai.skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>{language === "en" ? "Siavash's virtual spouse" : language === "tr" ? "Siavash'ın sanal eşi" : "همسر مجازی سیاوش"}</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => setTab(item.id)} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "personality" && <AdminAiProfile />}{tab === "media" && <AdminMediaStudio />}{tab === "members" && <AdminMembers />}{tab === "security" && <AdminSecurity />}</div>;
+  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="ai.skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>{language === "en" ? "Siavash's virtual spouse" : language === "tr" ? "Siavash'ın sanal eşi" : "همسر مجازی سیاوش"}</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "personality" && <AdminAiProfile />}{tab === "media" && <AdminMediaStudio />}{tab === "members" && <AdminMembers />}{tab === "security" && <AdminSecurity />}</div>;
 }
 
 function AdminOverview() {
@@ -363,7 +377,14 @@ function AdminModels() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [supported, setSupported] = useState<string[]>([]);
   const [backups, setBackups] = useState<Backup[]>([]);
-  const [form, setForm] = useState({ providerName: "Cloudflare", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", apiKey: "", monthlyLimitTokens: "", monthlyLimitUsd: "" });
+  const [form, setForm] = useState(() => {
+    const emptyForm = { providerName: "Cloudflare", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", apiKey: "", monthlyLimitTokens: "", monthlyLimitUsd: "" };
+    try {
+      const saved = sessionStorage.getItem("sk-provider-draft");
+      if (!saved) return emptyForm;
+      return { ...emptyForm, ...(JSON.parse(saved) as Partial<typeof emptyForm>), apiKey: "" };
+    } catch { return emptyForm; }
+  });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
@@ -378,6 +399,10 @@ function AdminModels() {
     if (backupResponse.ok) { const payload = await backupResponse.json() as { backups: Backup[] }; setBackups(payload.backups); }
   };
   useEffect(() => { void load(); }, []);
+  // Save the provider draft, never the API key: the secret stays in memory only.
+  useEffect(() => {
+    sessionStorage.setItem("sk-provider-draft", JSON.stringify({ providerName: form.providerName, displayName: form.displayName, endpoint: form.endpoint, apiType: form.apiType, defaultModel: form.defaultModel, monthlyLimitTokens: form.monthlyLimitTokens, monthlyLimitUsd: form.monthlyLimitUsd }));
+  }, [form]);
   const saveProvider = async () => {
     setBusy(true); setNotice("");
     const response = await authenticatedFetch("/api/admin/providers", { method: "POST", body: JSON.stringify({ ...form, monthlyLimitTokens: form.monthlyLimitTokens ? Number(form.monthlyLimitTokens) : undefined, monthlyLimitUsd: form.monthlyLimitUsd ? Number(form.monthlyLimitUsd) : undefined, enabled: true }) });
@@ -386,7 +411,7 @@ function AdminModels() {
     const saved = response.ok && !error;
     const errorText = error === "SERVICE_ROLE_NOT_CONFIGURED" ? "کلید دسترسی سرور Supabase در Cloudflare تنظیم نشده است." : error === "PROVIDER_ENCRYPTION_NOT_CONFIGURED" ? "کلید رمزنگاری Provider در Cloudflare تنظیم نشده است." : error || "خطا در ذخیره provider";
     setNotice(saved ? (language === "en" ? "Provider and API key saved securely." : language === "tr" ? "Sağlayıcı ve API anahtarı güvenli şekilde kaydedildi." : "Provider و کلید API با موفقیت ذخیره شدند.") : errorText);
-    if (saved) { setForm({ providerName: "Cloudflare", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", apiKey: "", monthlyLimitTokens: "", monthlyLimitUsd: "" }); await load(); }
+    if (saved) { sessionStorage.removeItem("sk-provider-draft"); setForm({ providerName: "Cloudflare", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", apiKey: "", monthlyLimitTokens: "", monthlyLimitUsd: "" }); await load(); }
     setBusy(false);
   };
   const saveProviderKey = async (provider: Provider) => {
@@ -455,7 +480,7 @@ function SettingsView({ language, onLanguageChange }: { language: Language; onLa
 
 export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
   const [language, setLanguage] = useState<Language>(() => (localStorage.getItem("sk-language") as Language) || "fa");
-  const [activeView, setActiveView] = useState<ViewKey>("chat");
+  const [activeView, setActiveView] = useState<ViewKey>(initialView);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isAdmin = adminAccess;
 
@@ -464,6 +489,13 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
     document.documentElement.lang = language;
     document.documentElement.dir = language === "fa" ? "rtl" : "ltr";
   }, [language]);
+
+  // Keep the current page after a reload, a tab switch or a copy/paste trip.
+  useEffect(() => {
+    if (!isAdmin && activeView === "admin") { setActiveView("chat"); return; }
+    localStorage.setItem("sk-active-view", activeView);
+    if (window.location.hash !== `#${activeView}`) window.history.replaceState(null, "", `#${activeView}`);
+  }, [activeView, isAdmin]);
 
   const pageTitle = useMemo(() => {
     if (activeView === "admin") return tr("adminPanel", language);
