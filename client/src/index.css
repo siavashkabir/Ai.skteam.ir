@@ -396,3 +396,40 @@ button { cursor: pointer; }
 .auth-card .eyebrow { color: #59dfff; }
 .auth-brand-logo { display: block; width: 118px; height: 118px; margin: 0 auto 16px; object-fit: contain; border-radius: 50%; filter: drop-shadow(0 0 20px rgba(47,174,255,.22)); }
 .auth-card .btn-outline { color: #bdefff; border-color: rgba(78,210,255,.35); background: rgba(22,104,151,.12); }
+
+/* Layout fix: every menu item and every admin tab must stay visible.
+   The sidebar now scrolls on short screens, and the admin tabs wrap instead
+   of hiding their last items behind a horizontal scrollbar. */
+html, body { height: 100%; }
+.app-shell { min-height: 100vh; align-items: stretch; }
+.sidebar { overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; }
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 99px; }
+.main-nav, .sidebar-bottom, .quota-mini { flex: 0 0 auto; }
+
+.nav-label { font-size: 11px; padding-bottom: 9px; }
+.main-nav button, .sidebar-link { height: auto; min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
+.main-nav button span:not(.admin-badge) { font-size: 13px; line-height: 1.5; }
+.sidebar-link { min-height: 38px; font-size: 12px; }
+.admin-badge { font-size: 9px; padding: 4px 6px; }
+.quota-head { font-size: 11px; }
+.quota-mini small { font-size: 11px; }
+
+@media (min-width: 851px) {
+  .sidebar { position: sticky; top: 0; height: 100vh; align-self: flex-start; }
+}
+
+.page-view .admin-tabs, .admin-tabs { flex-wrap: wrap; overflow: visible; gap: 6px; }
+.page-view .admin-tabs button, .admin-tabs button { flex: 0 0 auto; white-space: normal; font-size: 12px; line-height: 1.5; padding: 10px 14px; min-height: 40px; }
+.admin-panel .panel-lead { font-size: 12px; }
+.admin-check strong, .admin-check small { font-size: 12px; }
+.admin-check small { font-size: 11px; }
+.admin-metrics { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.page-view { max-width: 1280px; }
+.settings-grid { max-width: 100%; }
+.status-pill { font-size: 10px; }
+
+@media (max-width: 850px) {
+  .sidebar { overflow-y: auto; }
+  .page-view .admin-tabs, .admin-tabs { flex-wrap: wrap; overflow: visible; }
+}
