@@ -1,3 +1,13 @@
+import { supabase } from "./supabase";
+
+export async function authenticatedFetch(path: string, init?: RequestInit) {
+  const client = supabase;
+  const { data } = client ? await client.auth.getSession() : { data: { session: null } };
+  const headers = new Headers(init?.headers);
+  headers.set("Content-Type", "application/json");
+  if (data.session) headers.set("Authorization", `Bearer ${data.session.access_token}`);
+  return fetch(path, { ...init, headers });
+}
 import type { Context } from "hono";
 import { env } from "../env";
 import { authenticateSupabaseRequest } from "../supabase";
