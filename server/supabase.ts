@@ -1,28 +1,45 @@
-import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
-import { env } from "./env";
+import { createClient, type SupportedStorage } from "@supabase/supabase-js";
 
-const clientOptions = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } } as const;
+const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 
-export function isSupabaseServerConfigured(): boolean {
-  return Boolean(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
+export const isSupabaseConfigured = Boolean(url && publishableKey);
+
+const memory = new Map<string, string>();
+const sessionStorage: SupportedStorage = {
+  getItem: (key) => memory.get(key) ?? null,
+  setItem: (key, value) => { memory.set(key, value); },
+  removeItem: (key) => { memory.delete(key); },
+};
+
+const browserStorage: SupportedStorage = {
+  getItem: (key) => window.localStorage.getItem(key),
+  setItem: (key, value) => window.localStorage.setItem(key, value),
+  removeItem: (key) => window.localStorage.removeItem(key),
+};
+
+function authStorage(): SupportedStorage {
+  const selected = () => {
+    try {
+      return window.localStorage.getItem("sk_remember_login") === "false" ? sessionStorage : browserStorage;
+    } catch {
+      return sessionStorage;
+    }
+  };
+  return {
+    getItem: (key) => selected().getItem(key),
+    setItem: (key, value) => selected().setItem(key, value),
+    removeItem: (key) => { browserStorage.removeItem(key); sessionStorage.removeItem(key); },
+  };
 }
 
-export function createUserClient(accessToken: string): SupabaseClient {
-  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) throw new Error("Supabase runtime is not configured");
-  return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, { ...clientOptions, global: { headers: { Authorization: `Bearer ${accessToken}` } } });
-}
-
-export function createServiceRoleClient(): SupabaseClient | null {
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!env.SUPABASE_URL || !serviceRoleKey) return null;
-  return createClient(env.SUPABASE_URL, serviceRoleKey, clientOptions);
-}
-
-export async function authenticateSupabaseRequest(authorization?: string | null): Promise<{ client: SupabaseClient; user: User } | null> {
-  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
-  if (!token || !isSupabaseServerConfigured()) return null;
-  const client = createUserClient(token);
-  const { data, error } = await client.auth.getUser(token);
-  if (error || !data.user) return null;
-  return { client, user: data.user };
-}
+export const supabase = isSupabaseConfigured
+  ? createClient(url!, publishableKey!, {
+      auth: {
+        storage: authStorage(),
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    })
+  : null;
