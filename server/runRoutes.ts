@@ -75,22 +75,11 @@ async function appendEvent(
   client: Awaited<ReturnType<typeof requireUser>>["client"],
   input: { runId: string; ownerId: string; type: string; payload?: Record<string, unknown> },
 ) {
-  const { data: sequenceData, error: sequenceError } = await client.rpc("next_run_event_sequence", {
+  const { data, error } = await client.rpc("append_run_event", {
     p_run_id: input.runId,
+    p_event_type: input.type,
+    p_payload: input.payload ?? {},
   });
-  if (sequenceError) throw new ApiError(502, "RUN_EVENT_SEQUENCE_FAILED");
-
-  const { data, error } = await client
-    .from("run_events")
-    .insert({
-      run_id: input.runId,
-      owner_id: input.ownerId,
-      sequence: Number(sequenceData ?? 1),
-      event_type: input.type,
-      payload: input.payload ?? {},
-    })
-    .select("*")
-    .single();
 
   if (error || !data) throw new ApiError(502, "RUN_EVENT_CREATE_FAILED");
   return mapEvent(data as Record<string, unknown>);

@@ -203,13 +203,10 @@ export function registerAgentRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "PATCH_CREATE_FAILED" }, 502);
     }
 
-    const sequence = Date.now();
-    await auth.client.from("run_events").insert({
-      run_id: runId,
-      owner_id: auth.user.id,
-      sequence,
-      event_type: "artifact.created",
-      payload: {
+    await auth.client.rpc("append_run_event", {
+      p_run_id: runId,
+      p_event_type: "artifact.created",
+      p_payload: {
         artifactId: patch.id,
         artifactName: patch.title,
         metadata: {
