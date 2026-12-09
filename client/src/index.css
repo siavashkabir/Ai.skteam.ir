@@ -433,3 +433,46 @@ html, body { height: 100%; }
   .sidebar { overflow-y: auto; }
   .page-view .admin-tabs, .admin-tabs { flex-wrap: wrap; overflow: visible; }
 }
+
+/* Mobile: compact admin tab menu and provider cards that fit the screen. */
+@media (max-width: 780px) {
+  .neon-dashboard .admin-tabs, .page-view .admin-tabs, .admin-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    overflow: visible;
+    border-bottom: 0;
+    margin-bottom: 14px;
+    padding-bottom: 0;
+  }
+  .neon-dashboard .admin-tabs button, .page-view .admin-tabs button, .admin-tabs button {
+    width: 100%;
+    justify-content: flex-start;
+    font-size: 11px;
+    line-height: 1.45;
+    padding: 8px 10px;
+    min-height: 36px;
+    white-space: normal;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: rgba(9, 31, 47, .45);
+  }
+  .neon-dashboard .admin-tabs button.active, .page-view .admin-tabs button.active, .admin-tabs button.active {
+    border-color: rgba(78, 220, 255, .55);
+  }
+}
+
+@media (max-width: 620px) {
+  .admin-grid, .admin-grid.single-wide { grid-template-columns: 1fr; }
+  .provider-grid { grid-template-columns: 1fr; }
+  .provider-card { width: 100%; }
+  .provider-card strong, .provider-card small { white-space: normal; overflow-wrap: anywhere; }
+  .provider-model-edit { flex-wrap: wrap; }
+  .provider-model-edit input { flex: 1 1 100%; }
+  .provider-model-edit button { width: 100%; }
+  .admin-panel .form-grid { grid-template-columns: 1fr; }
+  .admin-panel .auth-form, .admin-panel .settings-panel .auth-form { width: 100%; min-width: 0; }
+  .admin-panel .card-title-row { flex-wrap: wrap; }
+  .admin-panel .card-title-row h2 { font-size: 14px; }
+  .admin-panel .panel-lead { max-width: 100%; }
+}
