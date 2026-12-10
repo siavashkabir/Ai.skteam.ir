@@ -115,3 +115,13 @@ client/public/__manus__/version.json
 # Cloudflare
 .dev.vars
 .wrangler/
+# Android app
+android/local.properties
+android/*.jks
+android/keystore.properties
+*.keystore
+google-services.json
+android/app/google-services.json
+android/.gradle/
+android/build/
+android/app/build/

@@ -5,7 +5,11 @@ import { defineConfig } from "vite";
 
 // Local development: run `pnpm dev:worker` (wrangler dev, port 8787) next to `pnpm dev`.
 // Vite then proxies /api to the Worker, exactly like Cloudflare does in production.
+// The Android bundle is loaded from https://localhost, so its asset URLs must be relative.
+const isAndroidBuild = process.env.VITE_PLATFORM === "android";
+
 export default defineConfig({
+  base: isAndroidBuild ? "./" : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "client", "src") },

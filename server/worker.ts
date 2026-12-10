@@ -20,6 +20,7 @@ import { registerMediaWorkerRoutes } from "./media/mediaWorkerRoutes";
 import { registerPaymentRoutes } from "./payments/paymentRoutes";
 import { registerTeamRoutes } from "./teams/teamRoutes";
 import { registerMonitoringRoutes } from "./monitoring/monitoringRoutes";
+import { registerPushRoutes } from "./push/pushRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 
 /**
@@ -33,6 +34,27 @@ const app = new Hono<AppEnv>();
 
 app.use("*", async (c, next) => {
   bindEnv(c.env);
+  await next();
+});
+
+// The Android app calls this Worker from https://localhost, so those origins need CORS.
+// No wildcard, no credentials (the token travels in the Authorization header).
+const CORS_ORIGINS = new Set(["https://ai.skteam.ir", "https://localhost", "capacitor://localhost"]);
+app.use("*", async (c, next) => {
+  const origin = c.req.header("origin");
+  const path = new URL(c.req.url).pathname;
+  const allowed = typeof origin === "string"
+    && CORS_ORIGINS.has(origin)
+    && !path.startsWith("/api/internal/")
+    && !path.startsWith("/api/payments/callback");
+  if (allowed) {
+    c.header("Access-Control-Allow-Origin", origin);
+    c.header("Vary", "Origin");
+    c.header("Access-Control-Allow-Headers", "authorization,content-type");
+    c.header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    c.header("Access-Control-Max-Age", "600");
+  }
+  if (allowed && c.req.method === "OPTIONS") return c.body(null, 204);
   await next();
 });
 
@@ -70,6 +92,7 @@ registerMediaWorkerRoutes(app);
 registerPaymentRoutes(app);
 registerTeamRoutes(app);
 registerMonitoringRoutes(app);
+registerPushRoutes(app);
 
 // `/api/v1/<name>` is the stable path for mobile clients; it maps to the same handlers as `/api/<name>`.
 for (const name of ["profile", "workspaces", "inbox", "usage", "orders", "packages"]) {

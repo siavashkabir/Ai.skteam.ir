@@ -10,9 +10,27 @@
     "deploy": "wrangler deploy",
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json",
     "test": "vitest run",
-    "typegen": "wrangler types"
+    "typegen": "wrangler types",
+    "mobile:sync": "node scripts/mobile-build.mjs && npx cap sync android",
+    "mobile:open": "npx cap open android",
+    "mobile:apk": "pnpm mobile:sync && cd android && ./gradlew assembleRelease",
+    "mobile:aab": "pnpm mobile:sync && cd android && ./gradlew bundleRelease",
+    "mobile:check": "node scripts/mobile-check.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/browser": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/keyboard": "^9.0.0",
+    "@capacitor/network": "^9.0.2",
+    "@capacitor/preferences": "^9.0.2",
+    "@capacitor/push-notifications": "^9.0.2",
+    "@capacitor/share": "^9.0.2",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@hookform/resolvers": "^5.2.2",
     "@libsql/client": ">=0.14.0 <1.0.0",
     "@monaco-editor/react": "^4.7.0",
@@ -69,6 +87,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
     "@cloudflare/workers-types": "^4.20250101.0",
     "@tailwindcss/typography": "^0.5.15",
     "@tailwindcss/vite": "^4.1.3",

@@ -67,6 +67,9 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useBackButton } from "../hooks/useBackButton";
+import { isNativeApp } from "../lib/platform";
+import { initPushRegistration } from "../lib/native/push";
 import { authenticatedFetch } from "@/lib/api";
 import ChatWorkspace from "@/components/chat/ChatWorkspace";
 
@@ -483,6 +486,27 @@ function SettingsView({ language, onLanguageChange }: { language: Language; onLa
 }
 
 export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
+  useBackButton();
+
+  // Android shell: hide the native splash screen and register for push once.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    void (async () => {
+      try {
+        const { SplashScreen } = await import("@capacitor/splash-screen");
+        await SplashScreen.hide();
+      } catch {
+        /* not available on the web */
+      }
+      let deviceId = localStorage.getItem("sk.device.id");
+      if (!deviceId) {
+        deviceId = crypto.randomUUID();
+        localStorage.setItem("sk.device.id", deviceId);
+      }
+      await initPushRegistration(deviceId);
+    })();
+  }, []);
+
   const [language, setLanguage] = useState<Language>(() => (localStorage.getItem("sk-language") as Language) || "fa");
   const [activeView, setActiveView] = useState<ViewKey>(initialView);
   const [sidebarOpen, setSidebarOpen] = useState(false);

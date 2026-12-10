@@ -10,6 +10,10 @@ const required = [
   "server/media/mediaWorkerRoutes.ts",
   "server/teams/teamRoutes.ts",
   "server/monitoring/monitoringRoutes.ts",
+  "server/push/pushRoutes.ts",
+  "capacitor.config.ts",
+  "client/src/lib/platform.ts",
+  "supabase/migrations/20261210_0160_push_devices.sql",
   "client/src/components/studio/UnifiedStudio.tsx",
   "supabase/migrations/20261210_0100_teams_monitoring_release.sql",
 ];
@@ -56,9 +60,33 @@ for (const registration of [
   "registerMediaWorkerRoutes(app)",
   "registerTeamRoutes(app)",
   "registerMonitoringRoutes(app)",
+  "registerPushRoutes(app)",
 ]) {
   if (!worker.includes(registration)) {
     console.error(`✗ Missing route registration: ${registration}`);
+    failed = true;
+  }
+}
+
+// Android app: no signing material or Firebase file in git, no service role key in the app.
+if (!existsSync("android")) {
+  console.error("✗ Missing: android/ (run npx cap add android)");
+  failed = true;
+}
+
+const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n").filter(Boolean);
+for (const path of tracked) {
+  if (/\.(jks|keystore)$/.test(path) || /(^|\/)keystore\.properties$/.test(path) || /(^|\/)google-services\.json$/.test(path) || /(^|\/)local\.properties$/.test(path)) {
+    console.error(`✗ Secret file tracked in git: ${path}`);
+    failed = true;
+  }
+}
+
+for (const path of tracked.filter((item) => /^(client|android)\//.test(item) && /\.(ts|tsx|js|jsx|kt|java|xml|json|gradle)$/.test(item))) {
+  const source = readFileSync(path, "utf8");
+  // An error code name is fine; an assigned service-role key is not.
+  if (/SUPABASE_SERVICE_ROLE_KEY\s*[=:]\s*["'][^"']+/i.test(source) || /SERVICE_ROLE_KEY\s*[=:]\s*["'][^"']+/i.test(source)) {
+    console.error(`✗ Service role reference in app code: ${path}`);
     failed = true;
   }
 }

@@ -3,10 +3,19 @@ import { supabase } from "./supabase";
 
 const BASE_URL = '/api/v1';
 
+/**
+ * The Android app runs on https://localhost, so a relative /api path would hit
+ * the WebView. In app builds the absolute API origin is prepended instead.
+ */
+export const API_ORIGIN =
+  import.meta.env.VITE_PLATFORM === 'android'
+    ? (import.meta.env.VITE_API_BASE_URL || 'https://ai.skteam.ir')
+    : '';
+
 /** Preserve explicit API paths; prefix only short version-relative paths. */
 export function resolveApiPath(endpoint: string): string {
-  if (endpoint === '/api' || endpoint.startsWith('/api/')) return endpoint;
-  return `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  if (endpoint === '/api' || endpoint.startsWith('/api/')) return `${API_ORIGIN}${endpoint}`;
+  return `${API_ORIGIN}${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 }
 
 /**
