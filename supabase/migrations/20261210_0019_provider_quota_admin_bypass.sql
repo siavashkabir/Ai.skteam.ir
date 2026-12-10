@@ -1,36 +1,15 @@
--- SK Team: provider categories, user quotas, super-admin bypass.
+-- SK Team: user quotas, super-admin bypass, category normalisation.
 -- Safe to run after 20261207_0018_personas_and_signed_uploads.sql.
+-- The live database stores profiles.role as the enum public.user_role, so every
+-- role comparison casts to text and the enum gets the new label first.
 
 begin;
 
 -- ---------------------------------------------------------------------------
 -- A) Roles
 -- ---------------------------------------------------------------------------
--- Some older profiles tables use a different role constraint.
--- Find the role constraint and replace it with the new one.
 
-do $$
-declare
-  constraint_row record;
-begin
-  for constraint_row in
-    select conname
-    from pg_constraint
-    where conrelid = 'public.profiles'::regclass
-      and contype = 'c'
-      and pg_get_constraintdef(oid) ilike '%role%'
-  loop
-    execute format(
-      'alter table public.profiles drop constraint if exists %I',
-      constraint_row.conname
-    );
-  end loop;
-end
-$$;
-
-alter table public.profiles
-  add constraint profiles_role_check
-  check (role in ('member', 'admin', 'super_admin'));
+alter type public.user_role add value if not exists 'super_admin';
 
 create or replace function private.is_admin()
 returns boolean
@@ -43,7 +22,7 @@ as $$
     select 1
     from public.profiles
     where id = (select auth.uid())
-      and role in ('admin', 'super_admin')
+      and role::text in ('admin', 'super_admin')
       and suspended_at is null
   );
 $$;
@@ -62,7 +41,7 @@ as $$
     select 1
     from public.profiles
     where id = (select auth.uid())
-      and role = 'super_admin'
+      and role::text = 'super_admin'
       and suspended_at is null
   );
 $$;
@@ -163,7 +142,7 @@ declare
   local_day date;
   local_month date;
 begin
-  select role
+  select role::text
   into profile_role
   from public.profiles
   where id = p_owner
@@ -311,7 +290,7 @@ declare
   next_daily_credits numeric;
   next_monthly_credits numeric;
 begin
-  select role
+  select role::text
   into profile_role
   from public.profiles
   where id = p_owner

@@ -233,12 +233,14 @@ function FilesView() {
   const language = useUiLanguage();
   const [files, setFiles] = useState<Array<{ id: string; object_key: string; original_name: string; mime_type: string; size_bytes: number; created_at: string }>>([]);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const load = async () => { if (!supabase) return; const { data } = await supabase.from("files").select("id,object_key,original_name,mime_type,size_bytes,created_at").order("created_at", { ascending: false }).limit(100); setFiles(data ?? []); };
   useEffect(() => { void load(); }, []);
   const upload = async (file?: File) => {
     if (!file || !supabase) return;
     setBusy(true);
+    setError(null);
     try {
       // 1) ask the server for a one-time signed upload URL (it checks size, type and quota)
       const type = file.type || "application/octet-stream";
@@ -252,6 +254,8 @@ function FilesView() {
       const recorded = await authenticatedFetch("/api/v1/files", { method: "POST", body: JSON.stringify({ path: ticket.path, name: file.name, type, size: file.size }) });
       if (!recorded.ok) throw new Error(((await recorded.json().catch(() => ({}))) as { error?: string }).error ?? "FILE_RECORD_FAILED");
       await load();
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : "UPLOAD_FAILED");
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -259,7 +263,7 @@ function FilesView() {
   };
 
   const download = async (objectKey: string) => { if (!supabase) return; const { data } = await supabase.storage.from("sk-private-files").createSignedUrl(objectKey, 300); if (data?.signedUrl) window.open(data.signedUrl, "_blank", "noopener,noreferrer"); };
-  return <div className="page-view"><input ref={inputRef} type="file" hidden onChange={(event) => void upload(event.target.files?.[0])} /><SectionHeading eyebrow="محتوای خصوصی" title="فایل‌ها و رسانه‌ها" description="فایل‌ها در bucket خصوصی Supabase و با مسیر مالک ذخیره می‌شوند. ZIP ناشناخته در backend اصلی extract یا اجرا نمی‌شود." action={<Button onClick={() => inputRef.current?.click()} disabled={busy}><UploadCloud size={16} /> {busy ? "در حال بارگذاری…" : "بارگذاری فایل"}</Button>} /><div className="file-toolbar"><div className="search-box"><Search size={16} /><input placeholder={tr("searchFiles", language)} /></div><div className="filter-chip"><SlidersHorizontal size={15} /> {tr("allTypes", language)} <ChevronDown size={14} /></div><StatusPill status="private" label={tr("privateContent", language)} /></div><div className="file-table"><div className="file-row file-header"><span>{tr("fileName", language)}</span><span>{tr("type", language)}</span><span>{tr("size", language)}</span><span>{tr("lastChange", language)}</span><span /></div>{files.map((file) => <div className="file-row" key={file.id}><div className="file-name"><span className="file-icon mint"><FileText size={17} /></span><div><strong>{file.original_name}</strong><small>{file.mime_type}</small></div></div><span>{file.mime_type.split("/")[0]}</span><span>{(Number(file.size_bytes) / 1024).toFixed(1)} KB</span><span>{new Date(file.created_at).toLocaleDateString("fa-IR")}</span><div className="row-actions"><button onClick={() => void download(file.object_key)} aria-label={tr("download", language)}><Download size={15} /></button><button aria-label={tr("options", language)}><MoreHorizontal size={15} /></button></div></div>)}</div>{files.length === 0 && <div className="storage-card"><div><span className="eyebrow">{tr("storage", language)}</span><strong>{tr("noFiles", language)}</strong><p>{tr("fileHint", language)}</p></div><Database size={30} /></div>}</div>;
+  return <div className="page-view"><input ref={inputRef} type="file" hidden onChange={(event) => void upload(event.target.files?.[0])} />{error && <div className="save-notice" role="alert">{error}</div>}<SectionHeading eyebrow="محتوای خصوصی" title="فایل‌ها و رسانه‌ها" description="فایل‌ها در bucket خصوصی Supabase و با مسیر مالک ذخیره می‌شوند. ZIP ناشناخته در backend اصلی extract یا اجرا نمی‌شود." action={<Button onClick={() => inputRef.current?.click()} disabled={busy}><UploadCloud size={16} /> {busy ? "در حال بارگذاری…" : "بارگذاری فایل"}</Button>} /><div className="file-toolbar"><div className="search-box"><Search size={16} /><input placeholder={tr("searchFiles", language)} /></div><div className="filter-chip"><SlidersHorizontal size={15} /> {tr("allTypes", language)} <ChevronDown size={14} /></div><StatusPill status="private" label={tr("privateContent", language)} /></div><div className="file-table"><div className="file-row file-header"><span>{tr("fileName", language)}</span><span>{tr("type", language)}</span><span>{tr("size", language)}</span><span>{tr("lastChange", language)}</span><span /></div>{files.map((file) => <div className="file-row" key={file.id}><div className="file-name"><span className="file-icon mint"><FileText size={17} /></span><div><strong>{file.original_name}</strong><small>{file.mime_type}</small></div></div><span>{file.mime_type.split("/")[0]}</span><span>{(Number(file.size_bytes) / 1024).toFixed(1)} KB</span><span>{new Date(file.created_at).toLocaleDateString("fa-IR")}</span><div className="row-actions"><button onClick={() => void download(file.object_key)} aria-label={tr("download", language)}><Download size={15} /></button><button aria-label={tr("options", language)}><MoreHorizontal size={15} /></button></div></div>)}</div>{files.length === 0 && <div className="storage-card"><div><span className="eyebrow">{tr("storage", language)}</span><strong>{tr("noFiles", language)}</strong><p>{tr("fileHint", language)}</p></div><Database size={30} /></div>}</div>;
 }
 
 function InboxView() {
