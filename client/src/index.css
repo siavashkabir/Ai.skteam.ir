@@ -488,3 +488,9 @@ html, body { height: 100%; }
   .admin-grid, .admin-grid.single-wide { grid-template-columns: minmax(0, 1fr); }
   .page-content, .page-view { width: 100%; max-width: 100%; }
 }
+
+/* The add-provider form sat in a flex row, so its inputs grew past the card. */
+.admin-panel .settings-panel { display: block; }
+.admin-panel .settings-panel .card-title-row { margin-bottom: 12px; }
+.admin-panel .auth-form { width: 100%; min-width: 0; }
+.admin-panel .auth-form input, .admin-panel .auth-form select { width: 100%; min-width: 0; box-sizing: border-box; }
