@@ -99,7 +99,7 @@ export function registerAdminEnhancementRoutes(app: Hono<AppEnv>): void {
       .maybeSingle();
 
     if (error) {
-      return c.json({ error: "QUOTA_READ_FAILED" }, 502);
+      return c.json({ error: "QUOTA_READ_FAILED", detail: error.message }, 502);
     }
 
     return c.json({ quota: data ?? null });
@@ -136,7 +136,8 @@ export function registerAdminEnhancementRoutes(app: Hono<AppEnv>): void {
       .upsert(row, { onConflict: "owner_id" });
 
     if (error) {
-      return c.json({ error: "QUOTA_SAVE_FAILED" }, 502);
+      // The database message helps the owner fix a missing table or policy.
+      return c.json({ error: "QUOTA_SAVE_FAILED", detail: error.message }, 502);
     }
 
     await auth.client.from("audit_logs").insert({

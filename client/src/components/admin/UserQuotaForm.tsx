@@ -82,11 +82,12 @@ export default function UserQuotaForm({ memberId, language = "fa", onSaved }: Pr
           bypass: quota.bypass,
         }),
       });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
       setNotice({
         ok: res.ok,
         msg: res.ok
           ? t("سهمیه ذخیره شد.", "Quota saved.", "Kota kaydedildi.")
-          : t("ذخیره ناموفق بود.", "Save failed.", "Kaydetme başarısız."),
+          : `${t("ذخیره ناموفق بود.", "Save failed.", "Kaydetme başarısız.")} ${payload.detail || payload.error || ""}`.trim(),
       });
       if (res.ok && onSaved) onSaved();
     } finally {
@@ -176,14 +177,14 @@ export default function UserQuotaForm({ memberId, language = "fa", onSaved }: Pr
         ))}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 12, marginBottom: 16 }}>
         {numField(t("توکن روزانه", "Daily tokens", "Günlük token"), "daily_token_limit")}
         {numField(t("توکن ماهانه", "Monthly tokens", "Aylık token"), "monthly_token_limit")}
         {numField(t("اعتبار روزانه", "Daily credits", "Günlük kredi"), "daily_credit_limit")}
         {numField(t("اعتبار ماهانه", "Monthly credits", "Aylık kredi"), "monthly_credit_limit")}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 12, marginBottom: 16 }}>
         <div className="sk-studio-field">
           <label>{t("ساعت ریست (۰–۲۳)", "Reset hour (0–23)", "Sıfırlama saati (0–23)")}</label>
           <input

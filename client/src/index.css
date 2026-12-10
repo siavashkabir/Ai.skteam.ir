@@ -476,3 +476,15 @@ html, body { height: 100%; }
   .admin-panel .card-title-row h2 { font-size: 14px; }
   .admin-panel .panel-lead { max-width: 100%; }
 }
+
+/* Mobile: stop wide admin rows from pushing the page past the screen. */
+.admin-grid.single-wide { grid-template-columns: minmax(0, 1fr); }
+.admin-grid > *, .admin-panel, .provider-card, .provider-card > div { min-width: 0; }
+.provider-model-edit { flex-wrap: wrap; }
+.provider-model-edit input { min-width: 0; }
+.provider-model-edit button { white-space: nowrap; }
+.sk-studio-field input, .sk-studio-field select { min-width: 0; width: 100%; box-sizing: border-box; }
+@media (max-width: 850px) {
+  .admin-grid, .admin-grid.single-wide { grid-template-columns: minmax(0, 1fr); }
+  .page-content, .page-view { width: 100%; max-width: 100%; }
+}
