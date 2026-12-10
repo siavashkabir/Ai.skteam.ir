@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "./env";
 import { readBody, requireMember } from "./lib/api";
+import { makeWorkspaceSlug } from "./lib/slug";
 import { createServiceRoleClient } from "./supabase";
 
 export function registerDataRoutes(app: Hono<AppEnv>) {
@@ -34,12 +35,21 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
     const reqBody = await readBody(c);
     const session = await requireMember(c);
     const name = typeof reqBody?.name === "string" ? reqBody.name.trim() : "";
-    const slug = typeof reqBody?.slug === "string" ? reqBody.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") : "";
+    const requested = typeof reqBody?.slug === "string" && reqBody.slug.trim() ? reqBody.slug : name;
     const description = typeof reqBody?.description === "string" ? reqBody.description.trim() : null;
-    if (!name || !slug) return c.json({ error: "INVALID_WORKSPACE" }, 400);
-    const { data, error } = await session.client.from("workspaces").insert({ owner_id: session.user.id, name, slug, description }).select("id,name,slug,description,policy,created_at,updated_at").single();
-    if (error) return c.json({ error: "WORKSPACE_CREATE_FAILED" }, 409);
-    return c.json({ workspace: data }, 201);
+    if (!name) return c.json({ error: "INVALID_WORKSPACE" }, 400);
+    // A Persian-only name has no ASCII letters, so the slug would be empty. The helper always returns one.
+    let slug = makeWorkspaceSlug(requested);
+    let created = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { data, error } = await session.client.from("workspaces").insert({ owner_id: session.user.id, name, slug, description }).select("id,name,slug,description,policy,created_at,updated_at").single();
+      if (!error && data) { created = data; break; }
+      // 23505 = the owner already has this slug. Try again with a new tail.
+      if (error?.code !== "23505") return c.json({ error: "WORKSPACE_CREATE_FAILED", detail: error?.code ?? null }, 409);
+      slug = makeWorkspaceSlug(requested);
+    }
+    if (!created) return c.json({ error: "WORKSPACE_CREATE_FAILED" }, 409);
+    return c.json({ workspace: created }, 201);
   });
 
   app.get("/api/inbox", async c => {

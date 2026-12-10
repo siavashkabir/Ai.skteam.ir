@@ -226,10 +226,33 @@ function WorkspacesView() {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const load = async () => { const response = await authenticatedFetch("/api/workspaces"); if (response.ok) { const payload = await response.json() as { workspaces: typeof workspaces }; setWorkspaces(payload.workspaces); } };
   useEffect(() => { void load(); }, []);
-  const create = async () => { const trimmed = name.trim(); if (!trimmed) return; const response = await authenticatedFetch("/api/workspaces", { method: "POST", body: JSON.stringify({ name: trimmed, slug: trimmed, description }) }); if (response.ok) { setName(""); setDescription(""); setShowCreate(false); await load(); } };
-  return <div className="page-view"><SectionHeading eyebrow="فضای شخصی" title="workspaceها" description="هر پروژه، فایل و دستور پایدار خودش را دارد؛ خروجی‌ها بین اعضا و پروژه‌ها نشت نمی‌کنند." action={<Button onClick={() => setShowCreate((value) => !value)}><Plus size={16} /> {tr("newWorkspace", language)}</Button>} />{showCreate && <div className="settings-panel"><div><h2>{tr("newWorkspace", language)}</h2><p>{tr("workspaceHint", language)}</p></div><div className="auth-form"><input placeholder={tr("workspaceName", language)} value={name} onChange={(event) => setName(event.target.value)} /><input placeholder={tr("shortDescription", language)} value={description} onChange={(event) => setDescription(event.target.value)} /><Button onClick={create} disabled={!name.trim()}>{tr("createWorkspace", language)}</Button></div></div>}<div className="workspace-grid">{workspaces.map((workspace, index) => <div className="workspace-card" key={workspace.id}><div className={`workspace-cover ${["coral", "mint", "gold", "violet"][index % 4]}`}><div className="cover-grid" /><div className="workspace-cover-top"><span className="workspace-tag">PRIVATE</span><MoreHorizontal size={17} /></div><div className="cover-icon"><FolderKanban size={22} /></div></div><div className="workspace-card-body"><div className="workspace-card-title"><div><h3>{workspace.name}</h3><span>{workspace.slug}</span></div><StatusPill status="ready" label="خصوصی" /></div><p>{workspace.description || tr("noDescription", language)}</p><div className="workspace-card-meta"><span><Files size={14} /> {tr("privateApiFiles", language)}</span><span><GitBranch size={14} /> {tr("noRemote", language)}</span></div><div className="workspace-card-foot"><button className="text-link">{tr("open", language)} <ArrowUpRight size={14} /></button><span>{tr("currentOwner", language)}</span></div></div></div>)}</div>{workspaces.length === 0 && <div className="empty-note"><div className="note-icon"><ShieldCheck size={18} /></div><div><strong>{tr("noWorkspace", language)}</strong><p>{tr("workspaceStored", language)}</p></div></div>}</div>;
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await authenticatedFetch("/api/workspaces", { method: "POST", body: JSON.stringify({ name: trimmed, description }) });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string; detail?: string | null };
+        setError(payload.error ? `${payload.error}${payload.detail ? ` (${payload.detail})` : ""}` : "WORKSPACE_CREATE_FAILED");
+        return;
+      }
+      setName("");
+      setDescription("");
+      setShowCreate(false);
+      await load();
+    } catch {
+      setError("NETWORK_ERROR");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="page-view"><SectionHeading eyebrow="فضای شخصی" title="workspaceها" description="هر پروژه، فایل و دستور پایدار خودش را دارد؛ خروجی‌ها بین اعضا و پروژه‌ها نشت نمی‌کنند." action={<Button onClick={() => setShowCreate((value) => !value)}><Plus size={16} /> {tr("newWorkspace", language)}</Button>} />{showCreate && <div className="settings-panel"><div><h2>{tr("newWorkspace", language)}</h2><p>{tr("workspaceHint", language)}</p></div><div className="auth-form"><input placeholder={tr("workspaceName", language)} value={name} onChange={(event) => setName(event.target.value)} /><input placeholder={tr("shortDescription", language)} value={description} onChange={(event) => setDescription(event.target.value)} /><Button onClick={create} disabled={!name.trim() || busy}>{busy ? "در حال ساخت…" : tr("createWorkspace", language)}</Button></div></div>}{error && <div className="save-notice" role="alert">ساخت workspace انجام نشد. کد خطا: {error}</div>}<div className="workspace-grid">{workspaces.map((workspace, index) => <div className="workspace-card" key={workspace.id}><div className={`workspace-cover ${["coral", "mint", "gold", "violet"][index % 4]}`}><div className="cover-grid" /><div className="workspace-cover-top"><span className="workspace-tag">PRIVATE</span><MoreHorizontal size={17} /></div><div className="cover-icon"><FolderKanban size={22} /></div></div><div className="workspace-card-body"><div className="workspace-card-title"><div><h3>{workspace.name}</h3><span>{workspace.slug}</span></div><StatusPill status="ready" label="خصوصی" /></div><p>{workspace.description || tr("noDescription", language)}</p><div className="workspace-card-meta"><span><Files size={14} /> {tr("privateApiFiles", language)}</span><span><GitBranch size={14} /> {tr("noRemote", language)}</span></div><div className="workspace-card-foot"><button className="text-link">{tr("open", language)} <ArrowUpRight size={14} /></button><span>{tr("currentOwner", language)}</span></div></div></div>)}</div>{workspaces.length === 0 && <div className="empty-note"><div className="note-icon"><ShieldCheck size={18} /></div><div><strong>{tr("noWorkspace", language)}</strong><p>{tr("workspaceStored", language)}</p></div></div>}</div>;
 }
 
 function FilesView() {

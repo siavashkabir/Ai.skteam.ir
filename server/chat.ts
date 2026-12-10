@@ -165,8 +165,10 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     .select("role")
     .eq("id", session.user.id)
     .maybeSingle();
-  const isSuperAdmin = memberProfile?.role === "super_admin";
-  if (!isSuperAdmin) {
+  // Admins run the panel, so quotas and the credit balance never block their own tests.
+  const role = memberProfile?.role;
+  const isAdmin = role === "super_admin" || role === "admin";
+  if (!isAdmin) {
     const { data: quotaRows, error: quotaError } = await svc.rpc(
       "check_user_quota",
       { p_owner: session.user.id },
@@ -186,7 +188,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     store: supabaseStore(session, svc),
     runtime,
     router,
-    bypassBilling: isSuperAdmin,
+    bypassBilling: isAdmin,
     body: {
       conversationId: body.conversationId,
       message,
