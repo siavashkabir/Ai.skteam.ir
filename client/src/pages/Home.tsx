@@ -493,14 +493,6 @@ function AdminModels() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [supported, setSupported] = useState<string[]>([]);
   const [backups, setBackups] = useState<Backup[]>([]);
-  const [form, setForm] = useState(() => {
-    const emptyForm = { providerName: "Cloudflare", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", apiKey: "", monthlyLimitTokens: "", monthlyLimitUsd: "" };
-    try {
-      const saved = sessionStorage.getItem("sk-provider-draft");
-      if (!saved) return emptyForm;
-      return { ...emptyForm, ...(JSON.parse(saved) as Partial<typeof emptyForm>), apiKey: "" };
-    } catch { return emptyForm; }
-  });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
@@ -508,28 +500,12 @@ function AdminModels() {
   const [modelInputs, setModelInputs] = useState<Record<string, string>>({});
   const [keyBusy, setKeyBusy] = useState<string | null>(null);
   const [keyNotices, setKeyNotices] = useState<Record<string, string>>({});
-  const providerEndpoints: Record<string, string> = { Apinex: "https://api.apinex.bond/v1" };
   const load = async () => {
     const [providerResponse, backupResponse] = await Promise.all([authenticatedFetch("/api/admin/providers"), authenticatedFetch("/api/admin/settings/backups")]);
     if (providerResponse.ok) { const payload = await providerResponse.json() as { providers: Provider[]; supportedProviders: string[] }; setProviders(payload.providers); setSupported(payload.supportedProviders); }
     if (backupResponse.ok) { const payload = await backupResponse.json() as { backups: Backup[] }; setBackups(payload.backups); }
   };
   useEffect(() => { void load(); }, []);
-  // Save the provider draft, never the API key: the secret stays in memory only.
-  useEffect(() => {
-    sessionStorage.setItem("sk-provider-draft", JSON.stringify({ providerName: form.providerName, displayName: form.displayName, endpoint: form.endpoint, apiType: form.apiType, defaultModel: form.defaultModel, monthlyLimitTokens: form.monthlyLimitTokens, monthlyLimitUsd: form.monthlyLimitUsd }));
-  }, [form]);
-  const saveProvider = async () => {
-    setBusy(true); setNotice("");
-    const response = await authenticatedFetch("/api/admin/providers", { method: "POST", body: JSON.stringify({ ...form, monthlyLimitTokens: form.monthlyLimitTokens ? Number(form.monthlyLimitTokens) : undefined, monthlyLimitUsd: form.monthlyLimitUsd ? Number(form.monthlyLimitUsd) : undefined, enabled: true }) });
-    const payload = await response.json().catch(() => ({})) as { error?: string; keyError?: string };
-    const error = payload.error || payload.keyError;
-    const saved = response.ok && !error;
-    const errorText = error === "SERVICE_ROLE_NOT_CONFIGURED" ? "کلید دسترسی سرور Supabase در Cloudflare تنظیم نشده است." : error === "PROVIDER_ENCRYPTION_NOT_CONFIGURED" ? "کلید رمزنگاری Provider در Cloudflare تنظیم نشده است." : error || "خطا در ذخیره provider";
-    setNotice(saved ? (language === "en" ? "Provider and API key saved securely." : language === "tr" ? "Sağlayıcı ve API anahtarı güvenli şekilde kaydedildi." : "Provider و کلید API با موفقیت ذخیره شدند.") : errorText);
-    if (saved) { sessionStorage.removeItem("sk-provider-draft"); setForm({ providerName: "Cloudflare", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", apiKey: "", monthlyLimitTokens: "", monthlyLimitUsd: "" }); await load(); }
-    setBusy(false);
-  };
   const saveProviderKey = async (provider: Provider) => {
     const apiKey = keyInputs[provider.id]?.trim();
     if (!apiKey) return;
@@ -561,7 +537,7 @@ function AdminModels() {
       <ProviderList language={language} onAdd={() => setShowWizard(true)} />
     </div>
     <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">ثبت ارائه‌دهنده</span><h2>{tr("aiProviders", language)}</h2></div><span className="status-pill status-ready">{providers.length} / {supported.length}</span></div><p className="panel-lead">کلیدها فقط با رمزنگاری AES-GCM سمت سرور ذخیره می‌شوند. نام مدل برای اعضا نمایش داده نمی‌شود و کلید خام پس از ثبت دوباره قابل مشاهده نیست.</p>
-      <div className="settings-panel"><div className="card-title-row"><h3>افزودن provider یا منبع سفارشی</h3><KeyRound size={17} /></div><div className="auth-form"><div className="form-grid"><select value={form.providerName} onChange={(event) => { const providerName = event.target.value; setForm({ ...form, providerName, endpoint: providerEndpoints[providerName] || form.endpoint }); }}>{supported.map((provider) => <option key={provider}>{provider}</option>)}<option value="custom">Custom provider</option></select><input placeholder="نام نمایشی" value={form.displayName} onChange={(event) => setForm({ ...form, displayName: event.target.value })} /><input placeholder="Endpoint / Base URL" value={form.endpoint} onChange={(event) => setForm({ ...form, endpoint: event.target.value })} /><input required aria-label="شناسه مدل پیش‌فرض" placeholder="شناسه مدل پیش‌فرض (برای چت الزامی)" value={form.defaultModel} onChange={(event) => setForm({ ...form, defaultModel: event.target.value })} /><input type="password" autoComplete="new-password" placeholder="API key — فقط یک‌بار نمایش داده می‌شود" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} /><input placeholder="سقف توکن ماهانه اختیاری" inputMode="numeric" value={form.monthlyLimitTokens} onChange={(event) => setForm({ ...form, monthlyLimitTokens: event.target.value })} /><input placeholder="سقف هزینه ماهانه اختیاری (USD)" inputMode="decimal" value={form.monthlyLimitUsd} onChange={(event) => setForm({ ...form, monthlyLimitUsd: event.target.value })} /></div><Button onClick={() => void saveProvider()} disabled={busy || !form.endpoint || !form.apiKey || !form.defaultModel.trim()}><Plus size={15} /> ثبت امن provider</Button></div></div>{notice && <div className="empty-note provider-submit-notice" role="status"><ShieldCheck size={17} /><span>{notice}</span></div>}
+      <div className="settings-panel"><div className="card-title-row"><h3>افزودن ارائه‌دهنده</h3><KeyRound size={17} /></div><p className="panel-lead">کلید را در جادوگر واحد بالا وارد کنید؛ ارائه‌دهنده و مدل‌ها خودکار پر می‌شوند. فرم دومی وجود ندارد تا رفتار هر بار یکسان باشد.</p><Button onClick={() => setShowWizard(true)}><Plus size={15} /> افزودن ارائه‌دهنده</Button></div>
       <div className="provider-grid">{providers.map((provider) => <div className="provider-card" key={provider.id}><div className="provider-logo coral">{provider.providerName.slice(0, 2)}</div><div className="provider-card-main"><strong>{provider.displayName || provider.providerName}</strong><small>{provider.endpoint} · {provider.keyConfigured ? "کلید رمزنگاری‌شده" : "بدون کلید"}</small><div className="provider-model-edit"><input aria-label={`مدل پیش‌فرض برای ${provider.displayName || provider.providerName}`} placeholder={provider.defaultModel || "شناسه مدل (برای چت الزامی)"} value={modelInputs[provider.id] ?? provider.defaultModel ?? ""} onChange={(event) => setModelInputs((current) => ({ ...current, [provider.id]: event.target.value }))} /><Button size="sm" disabled={!(modelInputs[provider.id] ?? provider.defaultModel ?? "").trim()} onClick={async () => { const response = await authenticatedFetch(`/api/admin/providers/${provider.id}`, { method: "PATCH", body: JSON.stringify({ defaultModel: modelInputs[provider.id] ?? provider.defaultModel }) }); if (response.ok) { setModelInputs((current) => ({ ...current, [provider.id]: "" })); await load(); } }}>ذخیره مدل</Button></div>{!provider.enabled && <small className="provider-setup-hint">برای استفاده در چت، Provider را فعال کنید.</small>}<small>مصرف: {Number(provider.usageTokens || 0).toLocaleString("fa-IR")} توکن · {Number(provider.usageAmountMinor || 0).toLocaleString("fa-IR")} واحد هزینه</small>{provider.lastError && <small className="text-coral">{provider.lastError}</small>}<div className="form-grid"><input type="password" autoComplete="new-password" aria-label={`کلید API برای ${provider.displayName || provider.providerName}`} placeholder="افزودن یا جایگزینی کلید API" value={keyInputs[provider.id] || ""} onChange={(event) => setKeyInputs((current) => ({ ...current, [provider.id]: event.target.value }))} /><Button size="sm" disabled={keyBusy === provider.id || !(keyInputs[provider.id] || "").trim()} onClick={() => void saveProviderKey(provider)}>{keyBusy === provider.id ? "در حال ذخیره…" : "ذخیره کلید"}</Button></div>{keyNotices[provider.id] && <small role="status">{keyNotices[provider.id]}</small>}</div><div className="provider-actions"><StatusPill status={provider.enabled ? "ready" : "disabled"} label={provider.enabled ? "فعال" : "غیرفعال"} /><Button variant="ghost" size="sm" onClick={() => void toggleProvider(provider)}>{provider.enabled ? "غیرفعال‌سازی" : "فعال‌سازی"}</Button><Button variant="ghost" size="icon-sm" onClick={() => void deleteProvider(provider)}><Trash2 size={15} /></Button></div></div>)}</div>{providers.length === 0 && <div className="empty-note"><Bot size={20} /><span>هنوز ارائه‌دهنده‌ای ثبت نشده است. کلید واقعی فقط از فرم امن مدیر دریافت می‌شود.</span></div>}
     </div>
     <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">پایش مصرف</span><h2>مانیتورینگ اعتبار و مصرف کلیدها</h2></div><Activity size={18} /></div><div className="metrics-grid">{providers.slice(0, 4).map((provider) => <MetricCard key={provider.id} icon={Activity} label={provider.displayName || provider.providerName} value={Number(provider.usageTokens || 0).toLocaleString("fa-IR")} detail={provider.metadata?.monthlyLimitTokens ? `سقف ${Number(provider.metadata.monthlyLimitTokens).toLocaleString("fa-IR")} توکن` : "سقف مصرف تعیین نشده"} tone="mint" />)}</div><p className="panel-lead">مصرف از ledger و گزارش‌های provider در اینجا جمع می‌شود. اگر provider جزئیات اعتبار را ارائه نکند، وضعیت «نامشخص» نمایش داده می‌شود و مقدار حدس زده نمی‌شود.</p></div>
