@@ -63,10 +63,26 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   });
   const parts = [ASSISTANT_IDENTITY, style, profileText];
   if (category === "coding") parts.push(CODING_PROMPT);
+  // A model may carry its own price per 1000 tokens; that price wins over the global rate.
+  const modelCredits: Record<string, number> = {};
+  if (chain.length > 0) {
+    const { data: priced } = await svc
+      .from("ai_models")
+      .select("catalog_key,cost_per_1k_tokens")
+      .in("catalog_key", chain.map(target => target.model))
+      .gt("cost_per_1k_tokens", 0)
+      .limit(100);
+    for (const row of priced ?? []) {
+      const key = String((row as { catalog_key: string }).catalog_key);
+      const rate = Number((row as { cost_per_1k_tokens: number }).cost_per_1k_tokens);
+      if (key && Number.isFinite(rate) && rate > 0) modelCredits[key] = rate;
+    }
+  }
   const runtime: Runtime = {
     chain,
     systemPrompt: parts.map(part => part.trim()).filter(Boolean).join("\n\n"),
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
+    modelCredits,
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
     tuning: {
       // The owner may run hotter (more creative); members get a safer, more repeatable default.

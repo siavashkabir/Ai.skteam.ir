@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import UnifiedStudio from "@/components/studio/UnifiedStudio";
 import ProviderWizard from "@/components/admin/ProviderWizard";
+import ModelCatalogPanel from "@/components/admin/ModelCatalogPanel";
 import ProviderList from "@/components/admin/ProviderList";
 import UserQuotaForm from "@/components/admin/UserQuotaForm";
 import PaymentShell from "@/components/billing/PaymentShell";
@@ -330,14 +331,7 @@ function AdminAiProfile() {
 
 function AdminModelCatalog() {
   const language = useUiLanguage();
-  const text = (fa: string, en: string, trText: string) => language === "en" ? en : language === "tr" ? trText : fa;
-  type Model = { id: string; catalog_key: string; category: string; availability_status: string; source: string; enabled: boolean; visible_to_member: boolean; discovered_at: string | null; description: string | null };
-  const [models, setModels] = useState<Model[]>([]); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState("");
-  const load = async () => { const r = await authenticatedFetch("/api/admin/models/catalog"); if (r.ok) setModels((await r.json() as { models: Model[] }).models); };
-  useEffect(() => { void load(); }, []);
-  const discover = async () => { setBusy(true); const r = await authenticatedFetch("/api/admin/models/discover", { method: "POST" }); const p = await r.json().catch(() => ({})) as { discovered?: number }; setNotice(r.ok ? text(`${p.discovered ?? 0} مدل شناسایی شد.`, `${p.discovered ?? 0} models discovered.`, `${p.discovered ?? 0} model keşfedildi.`) : text("کشف مدل انجام نشد؛ credential و endpoint را بررسی کنید.", "Discovery failed; check credentials and endpoints.", "Keşif başarısız; kimlik bilgilerini ve uç noktaları kontrol edin.")); await load(); setBusy(false); };
-  const groups = [{ key: "chat", label: text("چت", "Chat", "Sohbet") }, { key: "coding", label: text("کدنویسی", "Coding", "Kodlama") }, { key: "image-media", label: text("تصویر و مدیا", "Image & media", "Görüntü ve medya") }, { key: "voice-music", label: text("صوت و موسیقی", "Voice & music", "Ses ve müzik") }];
-  return <div className="admin-grid single-wide"><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">ثبت مدل‌ها</span><h2>{text("catalog مدل‌ها و قابلیت‌ها", "Model catalog and capabilities", "Model kataloğu ve yetenekler")}</h2></div><Button variant="outline" size="sm" onClick={() => void discover()} disabled={busy}><RefreshCw size={15} />{busy ? text("در حال شناسایی…", "Discovering…", "Keşfediliyor…") : text("شناسایی خودکار", "Discover models", "Modelleri keşfet")}</Button></div><p className="panel-lead">{text("فقط مدل‌های ارائه‌دهنده‌های فعال و دارای credential معتبر بررسی می‌شوند. نام مدل هرگز در رابط عضو نمایش داده نمی‌شود.", "Only enabled providers with valid credentials are checked. Exact model names never appear in the member UI.", "Yalnızca geçerli kimlik bilgilerine sahip etkin sağlayıcılar kontrol edilir. Kesin model adları üye arayüzünde görünmez.")}</p>{notice && <div className="empty-note"><CheckCircle2 size={17} /><span>{notice}</span></div>}<div className="catalog-groups">{groups.map(group => <div className="catalog-group" key={group.key}><div className="catalog-group-head"><strong>{group.label}</strong><span>{models.filter(m => m.category === group.key).length}</span></div>{models.filter(m => m.category === group.key).map(model => <div className="catalog-model" key={model.id}><div><strong>{model.catalog_key}</strong><small>{model.source} · {model.availability_status}</small></div><div className="model-flags"><StatusPill status={model.availability_status === "available" ? "ready" : "disabled"} label={model.availability_status === "available" ? text("آماده", "Ready", "Hazır") : text("نیازمند بررسی", "Needs review", "İnceleme gerekli")} /><span className="model-toggle">{model.enabled ? "فعال" : "غیرفعال"}</span></div></div>)}{models.filter(m => m.category === group.key).length === 0 && <div className="catalog-empty">{text("مدلی در این دسته ثبت نشده است.", "No model in this category yet.", "Bu kategoride henüz model yok.")}</div>}</div>)}</div></div></div>;
+  return <ModelCatalogPanel language={language} />;
 }
 
 function AdminMediaStudio() {
