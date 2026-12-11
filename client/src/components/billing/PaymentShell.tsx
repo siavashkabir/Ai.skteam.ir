@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, CreditCard, RefreshCw, WalletCards } from "lucide-react";
+import { CheckCircle2, Copy, CreditCard, RefreshCw, WalletCards } from "lucide-react";
+import { formatRial, localeOf } from "@/lib/money";
 import { authenticatedFetch } from "@/lib/api";
 
 type CreditPackage = {
@@ -22,13 +23,16 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
   const [account, setAccount] = useState<CreditAccount | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [payment, setPayment] = useState<{ cardNumber: string | null; cardHolder: string | null; configured: boolean } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const t = (fa: string, en: string, tr: string) => (language === "en" ? en : language === "tr" ? tr : fa);
 
   async function load() {
-    const [packagesResponse, accountResponse] = await Promise.all([
+    const [packagesResponse, accountResponse, paymentResponse] = await Promise.all([
       authenticatedFetch("/api/billing/packages"),
       authenticatedFetch("/api/billing/account"),
+      authenticatedFetch("/api/billing/payment-info"),
     ]);
 
     if (packagesResponse.ok) {
@@ -40,6 +44,21 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
       const payload = (await accountResponse.json()) as { account: CreditAccount };
       setAccount(payload.account);
     }
+
+    if (paymentResponse.ok) {
+      const payload = (await paymentResponse.json()) as { payment: { cardNumber: string | null; cardHolder: string | null; configured: boolean } };
+      setPayment(payload.payment);
+    }
+  }
+
+  async function copyCard() {
+    if (!payment?.cardNumber) return;
+    const value = payment.cardNumber.replace(/[^0-9]/g, "");
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch { setNotice(t("کپی نشد؛ شماره را دستی بردار.", "Copy failed; copy the number by hand.", "Kopyalanamadı; numarayı elle alın.")); }
   }
 
   useEffect(() => {
@@ -103,6 +122,30 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
         </div>
       </section>
 
+      <section className="pay-card">
+        <div className="card-title-row"><div><span className="eyebrow">{t("پرداخت کارت به کارت", "Card transfer", "Kartla ödeme")}</span><h3>{t("شماره کارت برای واریز", "Card number to pay", "Ödeme için kart numarası")}</h3></div><CreditCard size={18} /></div>
+        {payment?.configured && payment.cardNumber ? (
+          <>
+            <div className="pay-card-number">{payment.cardNumber}</div>
+            <div className="pay-card-row">
+              <span>{t("به نام", "Holder", "Sahip")}: <strong>{payment.cardHolder || "—"}</strong></span>
+              <button type="button" className="pay-copy" onClick={() => void copyCard()}>{copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied ? t("کپی شد", "Copied", "Kopyalandı") : t("کپی شماره کارت", "Copy the number", "Numarayı kopyala")}</button>
+            </div>
+            <p className="pay-card-note">
+              {t("بعد از واریز، شماره پیگیری و مبلغ را برای مدیر بفرست تا اعتبار به حسابت اضافه شود. تا تأیید مدیر، سفارش در حال انتظار می‌ماند.",
+                "After the transfer, send the tracking number and the amount to the admin so your credits can be added. The order stays pending until the admin confirms it.",
+                "Transferden sonra takip numarasını ve tutarı yöneticiye gönderin; kredi eklenir. Yönetici onaylayana kadar sipariş bekler.")}
+            </p>
+          </>
+        ) : (
+          <p className="pay-card-note">
+            {t("شماره کارت هنوز ثبت نشده است. به مدیر اطلاع بده تا شماره کارت را در پنل ثبت کند.",
+              "No card number is registered yet. Tell the admin to add it in the panel.",
+              "Kart numarası henüz kayıtlı değil. Yöneticiye bildirin, panelden eklesin.")}
+          </p>
+        )}
+      </section>
+
       <div className="sk-package-grid">
         {packages.map((item) => (
           <article className="sk-package-card" key={item.code}>
@@ -112,9 +155,7 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
               {item.credits.toLocaleString(language === "fa" ? "fa-IR" : "en-US")}{" "}
               {t("اعتبار", "credits", "kredi")}
             </span>
-            <small>
-              {item.amountMinor.toLocaleString(language === "fa" ? "fa-IR" : "en-US")} {item.currency}
-            </small>
+            <small className="pay-price">{formatRial(item.amountMinor, localeOf(language))}</small>
             <button className="sk-primary" disabled={busy !== null} onClick={() => void createOrder(item)}>
               {busy === item.code ? <RefreshCw size={14} className="spin" /> : <CheckCircle2 size={14} />}
               {t("ثبت سفارش", "Create order", "Sipariş oluştur")}
