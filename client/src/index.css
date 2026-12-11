@@ -574,3 +574,35 @@ html, body { height: 100%; }
 .manual-music { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--sk-border); }
 @media (max-width: 600px) { .catalog-row-pricing { grid-template-columns: 1fr; } }
 .catalog-btn { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px; font-size: 12.5px; }
+
+/* --- Ticket thread: click a ticket, read the conversation, answer it --- */
+.inbox-item-button { width: 100%; text-align: start; cursor: pointer; background: transparent; border: 1px solid var(--sk-border); border-radius: 12px; }
+.inbox-item-button:hover { border-color: var(--sk-brand-2); }
+.inbox-open-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--sk-brand-2); margin-top: 6px; }
+.ticket-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; color: var(--sk-text-dim); margin: 10px 0; }
+.ticket-status { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.ticket-status select { min-height: 34px; border-radius: 8px; padding: 4px 8px; font-size: 12px; }
+.ticket-thread { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; padding: 4px; }
+.ticket-bubble { padding: 10px 12px; border-radius: 12px; background: var(--sk-surface-2); max-width: 85%; }
+.ticket-bubble.admin { align-self: flex-end; background: rgba(56,189,248,.14); }
+.ticket-bubble.member { align-self: flex-start; }
+.ticket-bubble-head { display: flex; gap: 8px; align-items: baseline; font-size: 11px; color: var(--sk-text-dim); margin-bottom: 4px; }
+.ticket-bubble p { margin: 0; font-size: 13px; line-height: 1.9; white-space: pre-wrap; }
+.ticket-reply { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ticket-reply textarea { width: 100%; border-radius: 10px; padding: 10px; font-size: 13px; }
+
+/* --- Chat: a red, readable bar that stays until the problem is solved --- */
+.skc-notice.is-error { background: #fdeaea; color: #9b1c1c; border: 1px solid #f3b6b6; display: flex; align-items: flex-start; gap: 8px; }
+.skc-notice.is-error .skc-retry { margin-inline-start: auto; min-height: 32px; padding: 4px 10px; border-radius: 8px; border: 1px solid #9b1c1c; background: transparent; color: #9b1c1c; font-size: 12px; cursor: pointer; }
+.skc-model-change { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; margin-bottom: 8px; border-radius: 10px; background: rgba(245,158,11,.12); color: #8a5b00; font-size: 12.5px; }
+.skc-model-change button { min-height: 32px; padding: 4px 10px; border-radius: 8px; border: 1px solid #8a5b00; background: transparent; color: #8a5b00; font-size: 12px; cursor: pointer; }
+.skc-recording { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #b91c1c; }
+.skc-recording i { width: 8px; height: 8px; border-radius: 50%; background: #b91c1c; animation: skc-pulse 1s infinite; }
+@keyframes skc-pulse { 50% { opacity: .25; } }
+
+/* --- Model catalog: category summary with the reason when a category is empty --- */
+.catalog-category-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 10px 0 4px; }
+.catalog-category-card { padding: 10px 12px; border: 1px solid var(--sk-border); border-radius: 10px; background: var(--sk-surface-2); display: flex; flex-direction: column; gap: 4px; }
+.catalog-category-card.is-empty { border-style: dashed; }
+.catalog-category-card strong { font-size: 12.5px; }
+.catalog-category-card small { font-size: 11.5px; color: var(--sk-text-dim); line-height: 1.7; }

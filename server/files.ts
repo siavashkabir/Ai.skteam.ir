@@ -3,6 +3,7 @@ import type { AppEnv } from "./env";
 import { allow, isUuid, readBody, requireMember } from "./lib/api";
 import { checkUpload, displayName, objectPath, parseObjectPath } from "./lib/files";
 import { createServiceRoleClient } from "./supabase";
+import { logUsage } from "./turso";
 
 const BUCKET = "sk-private-files";
 
@@ -10,6 +11,19 @@ const BUCKET = "sk-private-files";
  * Uploads go straight from the browser to Supabase Storage with a one-time signed URL, so file bytes
  * never pass through the Worker. The Worker only issues the URL and records the file afterwards.
  */
+/**
+ * Upload failures are logged with the full code so the admin can see what broke.
+ * The member only sees a translated sentence.
+ */
+async function logUploadFailure(userId: string, stage: "url" | "record", code: string, detail?: unknown): Promise<void> {
+  await logUsage({
+    userId,
+    category: "upload",
+    status: "error",
+    errorCode: `${stage}:${code}${detail ? `:${String(detail).slice(0, 180)}` : ""}`,
+  }).catch(() => undefined);
+}
+
 export function registerFileRoutes(app: Hono<AppEnv>) {
   app.post("/api/v1/files/upload-url", async c => {
     const session = await requireMember(c);
@@ -18,13 +32,19 @@ export function registerFileRoutes(app: Hono<AppEnv>) {
     const { data: rows } = await session.client.from("files").select("size_bytes").eq("owner_id", session.user.id).limit(5000);
     const usedBytes = (rows ?? []).reduce((sum, row) => sum + Number(row.size_bytes), 0);
     const check = checkUpload({ size: body.size, type: body.type, usedBytes });
-    if (!check.ok) return c.json({ error: check.code }, check.status as 400);
+    if (!check.ok) {
+      await logUploadFailure(session.user.id, "url", check.code, `${String(body.type ?? "")} ${String(body.size ?? "")}`);
+      return c.json({ error: check.code }, check.status as 400);
+    }
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const fileId = crypto.randomUUID();
     const path = objectPath(session.user.id, fileId, typeof body.name === "string" ? body.name : "file");
     const { data, error } = await svc.storage.from(BUCKET).createSignedUploadUrl(path);
-    if (error || !data) return c.json({ error: "UPLOAD_URL_FAILED" }, 502);
+    if (error || !data) {
+      await logUploadFailure(session.user.id, "url", "SIGNED_URL_FAILED", error?.message ?? "no data");
+      return c.json({ error: "UPLOAD_URL_FAILED" }, 502);
+    }
     return c.json({ id: fileId, path: data.path, token: data.token, signedUrl: data.signedUrl, expiresInSec: 7200 });
   });
 
@@ -38,7 +58,10 @@ export function registerFileRoutes(app: Hono<AppEnv>) {
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data: listed } = await svc.storage.from(BUCKET).list(session.user.id, { search: parsed.fileName, limit: 5 });
     const object = (listed ?? []).find(item => item.name === parsed.fileName);
-    if (!object) return c.json({ error: "UPLOAD_NOT_FOUND" }, 404);
+    if (!object) {
+      await logUploadFailure(session.user.id, "record", "UPLOAD_NOT_FOUND", body.path);
+      return c.json({ error: "UPLOAD_NOT_FOUND" }, 404);
+    }
     const meta = (object.metadata ?? {}) as { size?: number; mimetype?: string };
     const size = Number(meta.size ?? body.size);
     const mime = typeof meta.mimetype === "string" ? meta.mimetype : String(body.type ?? "");

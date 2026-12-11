@@ -157,6 +157,33 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
           <span className="catalog-count">{filtered.length} {text("مدل", "models", "model")}</span>
         </div>
 
+        <div className="catalog-category-summary">
+          {CATEGORIES.map(category => {
+            const rows = models.filter(model => model.categories.some(item => item.category === category));
+            const on = rows.filter(model => model.enabled && model.categories.some(item => item.category === category && item.enabled));
+            const withKey = on.filter(model => model.keyCount > 0);
+            const reason = rows.length === 0
+              ? (models.some(model => model.keyCount > 0)
+                ? text("مدلی برای این دسته پیدا نشد؛ کلید ارائه‌دهندهٔ این دسته را اضافه کن یا مدل را دستی اضافه کن.",
+                    "No model was found for this category. Add a key for a provider of this category, or add a model by hand.",
+                    "Bu kategori için model bulunamadı. Bu kategorinin sağlayıcısı için anahtar ekleyin veya modeli elle ekleyin.")
+                : text("هیچ ارائه‌دهنده‌ای با کلید فعال نیست؛ اول در تب ارائه‌دهنده‌ها یک کلید اضافه کن.",
+                    "No provider has an active key. Add a key in the Providers tab first.",
+                    "Etkin anahtarı olan sağlayıcı yok. Önce Sağlayıcılar sekmesinde anahtar ekleyin."))
+              : on.length === 0
+                ? text("مدل هست ولی همه غیرفعال‌اند؛ یکی را فعال کن.", "Models exist but all are off. Turn one on.", "Modeller var ama hepsi kapalı. Birini açın.")
+                : withKey.length === 0
+                  ? text("مدل فعال هست ولی کلید فعال ندارد؛ کلید ارائه‌دهنده را بررسی کن.", "A model is on but has no active key. Check the provider key.", "Model açık ama etkin anahtarı yok. Sağlayıcı anahtarını kontrol edin.")
+                  : text("آماده.", "Ready.", "Hazır.");
+            return (
+              <div className={`catalog-category-card${rows.length === 0 ? " is-empty" : ""}`} key={category}>
+                <strong>{text(...CATEGORY_LABELS[category])} · {rows.length.toLocaleString("fa-IR")}</strong>
+                <small>{reason}</small>
+              </div>
+            );
+          })}
+        </div>
+
         <div className="catalog-table" role="table" aria-label={text("کاتالوگ مدل‌ها", "Model catalog", "Model kataloğu")}>
           {filtered.map(model => (
             <div className="catalog-row" role="row" key={model.id}>
