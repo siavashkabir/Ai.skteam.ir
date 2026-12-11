@@ -5,6 +5,10 @@ import ModelCatalogPanel from "@/components/admin/ModelCatalogPanel";
 import ProviderList from "@/components/admin/ProviderList";
 import UserQuotaForm from "@/components/admin/UserQuotaForm";
 import PaymentShell from "@/components/billing/PaymentShell";
+import AdminBilling from "@/components/admin/AdminBilling";
+import ProfileAvatar, { Avatar, useAccountProfile } from "@/components/account/ProfileAvatar";
+import HelpCenter, { FirstVisitTour } from "@/components/help/HelpCenter";
+import { formatCount, localeOf } from "@/lib/money";
 import AuditLog from "@/components/billing/AuditLog";
 import TeamPanel from "@/components/teams/TeamPanel";
 import {
@@ -79,7 +83,7 @@ import FileVault from "@/components/files/FileVault";
 import AssistantProfiles from "@/components/admin/AssistantProfiles";
 import AdminInbox from "@/components/admin/AdminInbox";
 
-type ViewKey = "studio" | "chat" | "workspaces" | "files" | "inbox" | "usage" | "admin" | "settings";
+type ViewKey = "studio" | "chat" | "workspaces" | "files" | "inbox" | "usage" | "help" | "admin" | "settings";
 type Language = "fa" | "en" | "tr";
 type JobStatus = "queued" | "running" | "waiting" | "done";
 
@@ -309,13 +313,96 @@ function InboxView() {
 
 function UsageView() {
   const language = useUiLanguage();
+  const locale = localeOf(language);
   const [balance, setBalance] = useState<number | null>(null);
   const [entries, setEntries] = useState<Array<{ id: string; kind: string; amount: number; note: string | null; created_at: string }>>([]);
   const [orders, setOrders] = useState<Array<{ id: string; status: string; package_code: string; created_at: string }>>([]);
-  useEffect(() => { void Promise.all([authenticatedFetch("/api/usage"), authenticatedFetch("/api/orders")]).then(async ([usageResponse, ordersResponse]) => { if (usageResponse.ok) { const payload = await usageResponse.json() as { balance: number; entries: typeof entries }; setBalance(payload.balance); setEntries(payload.entries); } if (ordersResponse.ok) { const payload = await ordersResponse.json() as { orders: typeof orders }; setOrders(payload.orders); } }); }, []);
-  return <div className="page-view"><PaymentShell language={language} /><SectionHeading eyebrow="دفترکل شفاف" title="اعتبار و مصرف" description="مقدار سهمیه تا تعیین مدیر حدس زده نمی‌شود؛ این صفحه فقط وضعیت ثبت‌شده را نشان می‌دهد." action={<Button variant="outline" disabled><CreditCard size={16} />{tr("cart", language)}</Button>} /><div className="metrics-grid"><MetricCard icon={Zap} label="اعتبار قابل استفاده" value={balance === null ? "در حال بارگذاری" : balance.toLocaleString("fa-IR")} detail={balance === null ? "در انتظار دادهٔ Supabase" : "بر اساس جمع دفترکل"} tone="coral" /><MetricCard icon={Activity} label="رکوردهای مصرف" value={entries.length.toLocaleString("fa-IR")} detail="ثبت‌شده در دفترکل" tone="mint" /><MetricCard icon={Clock3} label="سفارش‌های در انتظار" value={orders.filter((order) => order.status === "pending").length.toLocaleString("fa-IR")} detail="تأیید دستی مدیر" tone="gold" /></div><div className="usage-layout"><div className="ledger-card"><div className="card-title-row"><div><span className="eyebrow">{tr("ledger", language)}</span><h2>{tr("creditHistory", language)}</h2></div><Button variant="ghost" size="sm" disabled><Download size={15} /> دریافت</Button></div>{entries.length === 0 ? <div className="ledger-empty"><div className="ledger-orbit"><WalletCards size={23} /></div><strong>{tr("noLedger", language)}</strong><p>{tr("ledgerHint", language)}</p></div> : <div className="rule-list">{entries.map((entry) => <div key={entry.id}><Check size={14} />{entry.kind} · {Number(entry.amount).toLocaleString("fa-IR")} · {new Date(entry.created_at).toLocaleDateString("fa-IR")}</div>)}</div>}</div><div className="warning-card"><div className="warning-icon"><AlertTriangle size={18} /></div><div><strong>{tr("orders", language)}</strong>{orders.length === 0 ? <p>{tr("noOrders", language)}</p> : <div className="rule-list">{orders.slice(0, 5).map((order) => <div key={order.id}><Clock3 size={14} />{order.package_code} · {order.status === "pending" ? tr("pending", language) : order.status === "paid" ? tr("completed", language) : (language === "en" ? "Rejected" : language === "tr" ? "Reddedildi" : "ردشده")}</div>)}</div>}<p>{tr("paymentNotConfigured", language)}</p></div></div></div></div>;
-}
+  type Summary = {
+    configured: boolean;
+    balance: number | null;
+    today: { requests: number; tokens: number; credits: number };
+    week: { requests: number; tokens: number; credits: number };
+    categories: Array<{ category: string; requests: number; tokens: number; credits: number }>;
+    days: Array<{ day: string; requests: number; tokens: number; credits: number }>;
+  };
+  const [summary, setSummary] = useState<Summary | null>(null);
 
+  useEffect(() => {
+    void Promise.all([
+      authenticatedFetch("/api/usage"),
+      authenticatedFetch("/api/orders"),
+      authenticatedFetch("/api/usage/summary"),
+    ]).then(async ([usageResponse, ordersResponse, summaryResponse]) => {
+      if (usageResponse.ok) {
+        const payload = await usageResponse.json() as { balance: number; entries: typeof entries };
+        setBalance(payload.balance);
+        setEntries(payload.entries);
+      }
+      if (ordersResponse.ok) {
+        const payload = await ordersResponse.json() as { orders: typeof orders };
+        setOrders(payload.orders);
+      }
+      if (summaryResponse.ok) {
+        const payload = await summaryResponse.json() as Summary;
+        setSummary(payload);
+        if (typeof payload.balance === "number") setBalance(payload.balance);
+      }
+    });
+  }, []);
+
+  const categoryName = (category: string) => {
+    const names: Record<string, [string, string, string]> = {
+      chat: ["چت", "Chat", "Sohbet"], coding: ["کدنویسی", "Coding", "Kodlama"],
+      image: ["تصویر", "Image", "Görüntü"], video: ["ویدیو", "Video", "Video"],
+      music: ["موسیقی", "Music", "Müzik"], voice: ["صدا", "Voice", "Ses"],
+    };
+    const row = names[category] ?? [category, category, category];
+    return language === "en" ? row[1] : language === "tr" ? row[2] : row[0];
+  };
+
+  const noUsage = !summary || summary.week.tokens === 0;
+
+  return <div className="page-view">
+    <PaymentShell language={language} />
+    <SectionHeading eyebrow="دفترکل شفاف" title="اعتبار و مصرف" description="اعتبار واقعی حساب و مصرف توکن از دفترکل و لاگ مصرف خوانده می‌شود؛ هیچ عددی حدس زده نمی‌شود." />
+    <div className="usage-figures">
+      <div className="usage-figure"><span>اعتبار قابل استفاده</span><strong>{balance === null ? "—" : formatCount(balance, locale)}</strong><small>از دفترکل حساب</small></div>
+      <div className="usage-figure"><span>توکن امروز</span><strong>{formatCount(summary?.today.tokens ?? 0, locale)}</strong><small>{formatCount(summary?.today.requests ?? 0, locale)} درخواست · {formatCount(summary?.today.credits ?? 0, locale)} اعتبار</small></div>
+      <div className="usage-figure"><span>توکن هفت روز اخیر</span><strong>{formatCount(summary?.week.tokens ?? 0, locale)}</strong><small>{formatCount(summary?.week.requests ?? 0, locale)} درخواست · {formatCount(summary?.week.credits ?? 0, locale)} اعتبار</small></div>
+      <div className="usage-figure"><span>رکوردهای دفترکل</span><strong>{formatCount(entries.length, locale)}</strong><small>ثبت‌شده در دفترکل</small></div>
+    </div>
+    {noUsage && <div className="empty-note"><span>هنوز مصرفی ثبت نشده است. اولین پیام یا فایل را بفرست تا در اینجا دیده شود.</span></div>}
+    {summary?.categories && summary.categories.length > 0 && (
+      <div className="admin-panel">
+        <div className="card-title-row"><div><span className="eyebrow">هفت روز اخیر</span><h2>مصرف به تفکیک دسته</h2></div><Activity size={18} /></div>
+        <div className="catalog-table">
+          {summary.categories.map(row => (
+            <div className="catalog-row usage-row" key={row.category}>
+              <div className="catalog-row-main"><strong>{categoryName(row.category)}</strong><small>{formatCount(row.requests, locale)} درخواست</small></div>
+              <span>{formatCount(row.tokens, locale)} توکن</span>
+              <span>{formatCount(row.credits, locale)} اعتبار</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+    {summary?.days && summary.days.length > 0 && (
+      <div className="admin-panel">
+        <div className="card-title-row"><div><span className="eyebrow">روز به روز</span><h2>مصرف هفت روز اخیر</h2></div><Clock3 size={18} /></div>
+        <div className="catalog-table">
+          {summary.days.map(row => (
+            <div className="catalog-row usage-row" key={row.day}>
+              <div className="catalog-row-main"><strong>{row.day}</strong><small>{formatCount(row.requests, locale)} درخواست</small></div>
+              <span>{formatCount(row.tokens, locale)} توکن</span>
+              <span>{formatCount(row.credits, locale)} اعتبار</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+    <div className="usage-layout"><div className="ledger-card"><div className="card-title-row"><div><span className="eyebrow">{tr("ledger", language)}</span><h2>{tr("creditHistory", language)}</h2></div><Button variant="ghost" size="sm" disabled><Download size={15} /> دریافت</Button></div>{entries.length === 0 ? <div className="ledger-empty"><div className="ledger-orbit"><WalletCards size={23} /></div><strong>{tr("noLedger", language)}</strong><p>{tr("ledgerHint", language)}</p></div> : <div className="rule-list">{entries.map((entry) => <div key={entry.id}><Check size={14} />{entry.kind} · {formatCount(entry.amount, locale)} · {new Date(entry.created_at).toLocaleDateString(locale)}</div>)}</div>}</div><div className="warning-card"><div className="warning-icon"><AlertTriangle size={18} /></div><div><strong>{tr("orders", language)}</strong>{orders.length === 0 ? <p>{tr("noOrders", language)}</p> : <div className="rule-list">{orders.slice(0, 5).map((order) => <div key={order.id}><Clock3 size={14} />{order.package_code} · {order.status === "pending" ? tr("pending", language) : order.status === "paid" ? tr("completed", language) : (language === "en" ? "Rejected" : language === "tr" ? "Reddedildi" : "ردشده")}</div>)}</div>}<p>{tr("paymentNotConfigured", language)}</p></div></div></div>
+  </div>;
+}
 
 function AdminAiProfile() {
   const language = useUiLanguage();
@@ -386,12 +473,12 @@ function AdminView() {
   const language = useUiLanguage();
   const [tab, setTab] = useState(() => {
     const saved = localStorage.getItem("sk-admin-tab");
-    const ids = ["overview", "models", "catalog", "routing", "capabilities", "workbench", "personality", "assistant", "inbox", "media", "members", "security"];
+    const ids = ["overview", "models", "catalog", "routing", "capabilities", "workbench", "personality", "assistant", "inbox", "media", "billing", "members", "security"];
     return saved && ids.includes(saved) ? saved : "overview";
   });
-  const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "personality", icon: Wand2 }, { id: "assistant", icon: Bot }, { id: "inbox", icon: Inbox }, { id: "media", icon: Music2 }, { id: "members", icon: Users }, { id: "security", icon: ShieldCheck }];
-  const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, personality: { fa: "شخصیت هوش مصنوعی", en: "AI personality", tr: "Yapay zeka kişiliği" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" }, assistant: { fa: "پروفایل اعضا و مدیر", en: "Member and admin profiles", tr: "Üye ve yönetici profilleri" }, inbox: { fa: "صندوق پیام و تیکت", en: "Inbox and tickets", tr: "Gelen kutusu ve talepler" } };
-  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="ai.skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>SK Team · ai.skteam.ir</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "personality" && <AdminAiProfile />}{tab === "media" && <AdminMediaStudio />}{tab === "members" && <AdminMembers />}{tab === "assistant" && <AssistantProfiles language={language} />}{tab === "inbox" && <AdminInbox language={language} />}{tab === "security" && <AdminSecurity />}</div>;
+  const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "personality", icon: Wand2 }, { id: "assistant", icon: Bot }, { id: "inbox", icon: Inbox }, { id: "media", icon: Music2 }, { id: "billing", icon: CreditCard }, { id: "members", icon: Users }, { id: "security", icon: ShieldCheck }];
+  const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, personality: { fa: "شخصیت هوش مصنوعی", en: "AI personality", tr: "Yapay zeka kişiliği" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, billing: { fa: "پرداخت و بسته‌ها", en: "Payment and packages", tr: "Ödeme ve paketler" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" }, assistant: { fa: "پروفایل اعضا و مدیر", en: "Member and admin profiles", tr: "Üye ve yönetici profilleri" }, inbox: { fa: "صندوق پیام و تیکت", en: "Inbox and tickets", tr: "Gelen kutusu ve talepler" } };
+  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="ai.skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>SK Team · ai.skteam.ir</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "personality" && <AdminAiProfile />}{tab === "media" && <AdminMediaStudio />}{tab === "billing" && <AdminBilling language={language} />}{tab === "members" && <AdminMembers />}{tab === "assistant" && <AssistantProfiles language={language} />}{tab === "inbox" && <AdminInbox language={language} />}{tab === "security" && <AdminSecurity />}</div>;
 }
 
 function AdminOverview() {
@@ -461,14 +548,15 @@ function AdminMembers() {
   const language = useUiLanguage();
   const [members, setMembers] = useState<Array<{ id: string; display_name: string | null; role: string; email_verified_at: string | null; suspended_at: string | null }>>([]);
   const [quotaMemberId, setQuotaMemberId] = useState<string | null>(null);
-  useEffect(() => { void authenticatedFetch("/api/admin/members").then(async (response) => { if (response.ok) { const payload = await response.json() as { members: typeof members }; setMembers(payload.members); } }); }, []);
+  const loadMembers = async () => { const response = await authenticatedFetch("/api/admin/members"); if (response.ok) { const payload = await response.json() as { members: typeof members }; setMembers(payload.members); } };
+  useEffect(() => { void loadMembers(); }, []);
   return <div className="admin-grid single-wide">
     {quotaMemberId && (
       <div className="admin-panel">
         <UserQuotaForm memberId={quotaMemberId} language={language} onSaved={() => setQuotaMemberId(null)} />
       </div>
     )}
-    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{tr("noMembers", language)}</strong><p>عضوهای واقعی پس از ثبت‌نام و تأیید ایمیل از Supabase خوانده می‌شوند.</p></div> : <div className="rule-list">{members.map((member) => <div key={member.id}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><Button variant="outline" size="sm" onClick={() => setQuotaMemberId(member.id)}>سهمیه</Button></div>)}</div>}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>{tr("initialAmount", language)}</span><strong>{tr("notSet", language)}</strong><span>{tr("renewalCycle", language)}</span><strong>{tr("notSet", language)}</strong><span>{tr("warningThreshold", language)}</span><strong>{tr("notSet", language)}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
+    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{tr("noMembers", language)}</strong><p>عضوهای واقعی پس از ثبت‌نام و تأیید ایمیل از Supabase خوانده می‌شوند.</p></div> : <div className="rule-list">{members.map((member) => <div key={member.id}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button variant="outline" size="sm" onClick={() => setQuotaMemberId(member.id)}>سهمیه</Button></div>)}</div>}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>{tr("initialAmount", language)}</span><strong>{tr("notSet", language)}</strong><span>{tr("renewalCycle", language)}</span><strong>{tr("notSet", language)}</strong><span>{tr("warningThreshold", language)}</span><strong>{tr("notSet", language)}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
 }
 
 function AdminSecurity() {
@@ -480,7 +568,8 @@ function AdminSecurity() {
 
 function SettingsView({ language, onLanguageChange }: { language: Language; onLanguageChange: (language: Language) => void }) {
   const chooseLanguage = (value: Language) => { onLanguageChange(value); void authenticatedFetch("/api/profile", { method: "PATCH", body: JSON.stringify({ preferredLanguage: value }) }); };
-  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><TeamPanel language={language} /></div></div>;
+  const account = useAccountProfile();
+  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><TeamPanel language={language} /></div></div>;
 }
 
 export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
@@ -510,6 +599,17 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
   const [activeView, setActiveView] = useState<ViewKey>(initialView);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isAdmin = adminAccess;
+  const account = useAccountProfile();
+  const [quota, setQuota] = useState<{ balance: number | null; todayTokens: number } | null>(null);
+
+  // The side bar shows the real balance from the ledger, not a placeholder.
+  useEffect(() => {
+    void authenticatedFetch("/api/usage/summary").then(async response => {
+      if (!response.ok) return;
+      const payload = (await response.json()) as { balance: number | null; today: { tokens: number } };
+      setQuota({ balance: payload.balance, todayTokens: payload.today?.tokens ?? 0 });
+    });
+  }, [activeView]);
 
   useEffect(() => {
     localStorage.setItem("sk-theme", theme);
@@ -532,6 +632,7 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
   const pageTitle = useMemo(() => {
     if (activeView === "admin") return tr("adminPanel", language);
     if (activeView === "settings") return tr("settings", language);
+    if (activeView === "help") return tr("help", language);
     return getLabel(navItems.find((item) => item.key === activeView) || navItems[0], language);
   }, [activeView, language]);
 
@@ -542,13 +643,14 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
       <div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><div><strong>ai.skteam</strong><small>{language === "en" ? "فضای کار هوشمند" : language === "tr" ? "akıllı çalışma alanı" : "فضای کار هوشمند"}</small></div><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button></div>
       <div className="workspace-switcher"><div className="workspace-switcher-icon"><FolderKanban size={16} /></div><div><small>{tr("activeWorkspace", language)}</small><strong>{language === "en" ? "SK Control Room" : language === "tr" ? "SK Kontrol Odası" : "اتاق فرمان SK"}</strong></div><ChevronDown size={15} /></div>
       <nav className="main-nav"><span className="nav-label">{tr("workArea", language)}</span>{navItems.map((item) => <button key={item.key} className={activeView === item.key ? "active" : ""} onClick={() => navigate(item.key)}><item.icon size={17} /><span>{getLabel(item, language)}</span>{item.key === "inbox" && <em>۱</em>}</button>)}{isAdmin && <><span className="nav-label nav-admin-label">{tr("ownerPreview", language)}</span><button className={activeView === "admin" ? "active" : ""} onClick={() => navigate("admin")}><LayoutDashboard size={17} /><span>{tr("admin", language)}</span><span className="admin-badge">پیش‌نمایش</span></button></>}</nav>
-      <div className="sidebar-bottom"><div className="quota-mini"><div className="quota-head"><span>{tr("usage", language)}</span><StatusPill status="disabled" label={tr("unconfigured", language)} /></div><strong>—</strong><small>{tr("quotaNotConfigured", language)}</small></div><button className="sidebar-link" onClick={() => navigate("settings")}><Settings2 size={16} /> {tr("settings", language)}</button><button className="sidebar-link"><CircleDot size={16} /> {tr("help", language)} <ArrowUpRight size={13} /></button><button className="sidebar-link" onClick={onSignOut}><LogOut size={16} /> {tr("signOut", language)}</button></div>
-      <div className="profile-chip"><div className="profile-avatar">س</div><div><strong>سیاوش</strong><small>{tr("ownerAccount", language)}</small></div><MoreHorizontal size={16} /></div>
+      <div className="sidebar-bottom"><button className="quota-mini quota-mini-button" onClick={() => navigate("usage")}><div className="quota-head"><span>{tr("usage", language)}</span><StatusPill status={quota ? "ready" : "disabled"} label={quota ? tr("availableCredit", language) : tr("loading", language)} /></div><strong>{quota?.balance === null || quota?.balance === undefined ? "۰" : formatCount(quota.balance, localeOf(language))}</strong><small>{formatCount(quota?.todayTokens ?? 0, localeOf(language))} توکن امروز</small></button><button className="sidebar-link" onClick={() => navigate("settings")}><Settings2 size={16} /> {tr("settings", language)}</button><button className="sidebar-link" onClick={() => navigate("help")}><CircleDot size={16} /> {tr("help", language)} <ArrowUpRight size={13} /></button><button className="sidebar-link" onClick={onSignOut}><LogOut size={16} /> {tr("signOut", language)}</button></div>
+      <button className="profile-chip" onClick={() => navigate("settings")}><Avatar fileId={account.profile?.avatarFileId ?? null} name={account.profile?.displayName ?? null} size={36} /><div><strong dir="auto">{account.profile?.displayName || (isAdmin ? tr("ownerAccount", language) : tr("user", language))}</strong><small>{account.profile?.role === "admin" || account.profile?.role === "super_admin" ? tr("admin", language) : tr("user", language)}</small></div><MoreHorizontal size={16} /></button>
     </aside>
     {sidebarOpen && <button className="sidebar-overlay" aria-label={tr("closeMenu", language)} onClick={() => setSidebarOpen(false)} />}
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button"><Inbox size={18} /><span /></button><button className="top-avatar">س</button></div></header>
-      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "chat" && <ChatView language={language} onOpenSettings={() => navigate("admin")} />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}</div>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button"><Inbox size={18} /><span /></button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={account.profile?.avatarFileId ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div></header>
+      <FirstVisitTour language={language} />
+      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "chat" && <ChatView language={language} onOpenSettings={() => navigate("admin")} />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }
