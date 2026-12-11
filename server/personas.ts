@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "./env";
-import { isUuid, readBody, requireMember } from "./lib/api";
+import { ApiError, isUuid, readBody, requireAdmin, requireMember } from "./lib/api";
 import { MAX_PERSONAS_PER_MEMBER, parsePersona } from "./lib/personas";
 import { createServiceRoleClient } from "./supabase";
 
@@ -20,13 +20,14 @@ export function registerPersonaRoutes(app: Hono<AppEnv>) {
     return c.json({ personas: (data ?? []).map(row => view(row, session.user.id)) });
   });
 
+  // Only the admin writes personas. A member has no editable prompt: the shared member profile
+  // (set in the admin panel) is the only personality a member chat can use.
   app.post("/api/v1/personas", async c => {
-    const session = await requireMember(c);
+    const session = await requireAdmin(c, true).catch(() => { throw new ApiError(403, "ADMIN_ONLY"); });
     const body = await readBody(c);
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
-    const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    const parsed = parsePersona(body, { isAdmin: profile?.role === "admin" });
+    const parsed = parsePersona(body, { isAdmin: true });
     if (!parsed.ok) return c.json({ error: parsed.code }, 400);
     const { count } = await svc.from("personas").select("id", { count: "exact", head: true }).eq("owner_id", session.user.id);
     if ((count ?? 0) >= MAX_PERSONAS_PER_MEMBER) return c.json({ error: "TOO_MANY_PERSONAS" }, 409);
@@ -37,14 +38,13 @@ export function registerPersonaRoutes(app: Hono<AppEnv>) {
   });
 
   app.patch("/api/v1/personas/:id", async c => {
-    const session = await requireMember(c);
+    const session = await requireAdmin(c, true).catch(() => { throw new ApiError(403, "ADMIN_ONLY"); });
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "INVALID_PERSONA" }, 400);
     const body = await readBody(c);
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
-    const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    const parsed = parsePersona(body, { isAdmin: profile?.role === "admin", partial: true });
+    const parsed = parsePersona(body, { isAdmin: true, partial: true });
     if (!parsed.ok) return c.json({ error: parsed.code }, 400);
     const v = parsed.value;
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -61,7 +61,7 @@ export function registerPersonaRoutes(app: Hono<AppEnv>) {
   });
 
   app.delete("/api/v1/personas/:id", async c => {
-    const session = await requireMember(c);
+    const session = await requireAdmin(c, true).catch(() => { throw new ApiError(403, "ADMIN_ONLY"); });
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "INVALID_PERSONA" }, 400);
     const svc = createServiceRoleClient();

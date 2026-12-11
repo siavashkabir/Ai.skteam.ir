@@ -5,34 +5,54 @@ import type { ModelMessage } from "./lib/chatContext";
 import { readCompletionStream } from "./lib/sse";
 import type { Target } from "./lib/providers";
 import { ProviderHttpError } from "./router";
+import type { Tuning } from "./chatCore";
 
-const FIRST_BYTE_TIMEOUT_MS = 25_000; // no answer by then: let the router try another key
+// A short deadline to the first byte keeps the switch to the next model invisible: nothing has been
+// streamed to the member yet, so a slow model is dropped silently and the next one is tried.
+const FIRST_BYTE_TIMEOUT_MS = 8_000;
 const TOTAL_TIMEOUT_MS = 120_000;
 
-function maxOutputTokens(): number {
+function maxOutputTokens(limit?: number): number {
   const configured = Number(env.SK_MAX_OUTPUT_TOKENS);
-  return Number.isInteger(configured) && configured >= 64 && configured <= 16_384 ? configured : 2048;
+  const fallback = Number.isInteger(configured) && configured >= 64 && configured <= 16_384 ? configured : 2048;
+  const value = Number(limit);
+  return Number.isInteger(value) && value >= 64 && value <= 16_384 ? value : fallback;
 }
 
 /**
  * One request to one OpenAI-compatible `/chat/completions` endpoint with one key (Apinex, Groq,
  * OpenRouter, ...). The base URL comes from the provider's settings. Streams when `onDelta` is given.
  */
-export async function callOnce(input: { target: Target; apiKey: string; messages: ModelMessage[]; signal: AbortSignal; onDelta?: (text: string) => void }): Promise<Completed> {
-  const { target, apiKey, messages, signal, onDelta } = input;
+export async function callOnce(input: { target: Target; apiKey: string; messages: ModelMessage[]; signal: AbortSignal; onDelta?: (text: string) => void; tuning?: Tuning }): Promise<Completed> {
+  const { target, apiKey, messages, signal, onDelta, tuning } = input;
   const streaming = Boolean(onDelta);
   const controller = new AbortController();
   const forward = () => controller.abort();
   if (signal.aborted) controller.abort(); else signal.addEventListener("abort", forward, { once: true });
   let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), FIRST_BYTE_TIMEOUT_MS);
   const totalTimer = setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS);
+  const send = (temperature: number) => fetch(`${target.endpoint}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: target.model,
+      messages,
+      max_tokens: maxOutputTokens(tuning?.maxTokens),
+      ...(tuning ? { temperature, top_p: tuning.topP } : {}),
+      stream: streaming,
+      ...(streaming ? { stream_options: { include_usage: true } } : {}),
+    }),
+    signal: controller.signal,
+  });
   try {
-    const response = await fetch(`${target.endpoint}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model: target.model, messages, max_tokens: maxOutputTokens(), stream: streaming, ...(streaming ? { stream_options: { include_usage: true } } : {}) }),
-      signal: controller.signal,
-    });
+    const wantedTemperature = tuning?.temperature ?? 0.7;
+    let response = await send(wantedTemperature);
+    // Some providers reject a high or unusual temperature with 400. Retry once, cooler, instead of
+    // failing the whole answer for the member.
+    if (response.status === 400 && wantedTemperature > 0.25) {
+      void response.body?.cancel().catch(() => undefined);
+      response = await send(0.2);
+    }
     clearTimeout(firstByteTimer);
     firstByteTimer = null;
     if (!response.ok) {

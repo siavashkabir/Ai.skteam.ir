@@ -33,6 +33,66 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     return c.json({ jobs: data ?? [] });
   });
 
+  // Playable and downloadable results. The bucket is private, so each file gets a short-lived URL.
+  app.get("/api/media/jobs/:id/outputs", async (c) => {
+    const auth = await requireUser(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_JOB" }, 400);
+    const { data: job } = await auth.client
+      .from("media_jobs")
+      .select("id")
+      .eq("id", id)
+      .eq("owner_id", auth.user.id)
+      .maybeSingle();
+    if (!job) return c.json({ error: "JOB_NOT_FOUND" }, 404);
+    const { data: rows, error } = await auth.client
+      .from("media_job_outputs")
+      .select("id,kind,storage_path,mime_type,size_bytes,duration_seconds,width,height,metadata,created_at")
+      .eq("job_id", id)
+      .eq("owner_id", auth.user.id)
+      .order("created_at", { ascending: true })
+      .limit(20);
+    if (error) return c.json({ error: "JOB_OUTPUTS_READ_FAILED" }, 502);
+    const service = serviceClient();
+    const outputs = await Promise.all((rows ?? []).map(async (row) => {
+      let url: string | null = null;
+      if (service) {
+        const { data: signed } = await service.storage.from("sk-private-files").createSignedUrl(row.storage_path as string, 3600);
+        url = signed?.signedUrl ?? null;
+      }
+      return { ...row, url };
+    }));
+    return c.json({ outputs });
+  });
+
+  // Cancel a job the member no longer wants; a reserved credit amount is released.
+  app.post("/api/media/jobs/:id/cancel", async (c) => {
+    const auth = await requireUser(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_JOB" }, 400);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: job } = await service
+      .from("media_jobs")
+      .select("id,owner_id,status,reservation_id")
+      .eq("id", id)
+      .eq("owner_id", auth.user.id)
+      .maybeSingle();
+    if (!job) return c.json({ error: "JOB_NOT_FOUND" }, 404);
+    if (["succeeded", "failed", "cancelled"].includes(String(job.status))) return c.json({ job });
+    const { data: updated, error } = await service
+      .from("media_jobs")
+      .update({ status: "cancelled", completed_at: new Date().toISOString() })
+      .eq("id", id)
+      .select("*")
+      .single();
+    if (error || !updated) return c.json({ error: "JOB_CANCEL_FAILED" }, 502);
+    if (job.reservation_id) {
+      await service.rpc("release_credit_reservation", { p_reservation_id: job.reservation_id, p_reason: "cancelled by member" });
+    }
+    return c.json({ job: updated });
+  });
+
   app.post("/api/media/jobs", async (c) => {
     const auth = await requireUser(c);
     const body = await readBody(c);
@@ -49,6 +109,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     if (workspaceId && !isUuid(workspaceId)) return c.json({ error: "INVALID_WORKSPACE" }, 400);
 
     const estimate = estimateMediaCredits(kind, variants);
+    // Output specification chosen by the member (format, size, resolution, fps, bitrate, duration).
+    const spec = body.spec && typeof body.spec === "object" ? body.spec : null;
 
     // Insert the job with the member client (idempotent on owner_id + idempotency_key).
     const { data: job, error } = await auth.client
@@ -60,7 +122,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
         status: "queued",
         idempotency_key: idempotencyKey,
         prompt,
-        params: { variants: Math.max(1, Math.min(4, variants)) },
+        params: { variants: Math.max(1, Math.min(4, variants)), ...(spec ? { spec } : {}) },
         estimated_credits: estimate,
       })
       .select("*")
@@ -120,6 +182,48 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       },
       201,
     );
+  });
+
+  // The member sees what a job will cost before starting it.
+  app.get("/api/media/estimate", async (c) => {
+    await requireUser(c);
+    const kind = c.req.query("kind");
+    if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+    const variants = Math.max(1, Math.min(4, Number(c.req.query("variants") ?? 1) || 1));
+    return c.json({ kind, variants, credits: estimateMediaCredits(kind, variants) });
+  });
+
+  // Copies a finished media file into the member's own file list.
+  app.post("/api/media/jobs/:id/outputs/:outputId/save", async (c) => {
+    const auth = await requireUser(c);
+    const id = c.req.param("id");
+    const outputId = c.req.param("outputId");
+    if (!isUuid(id) || !isUuid(outputId)) return c.json({ error: "INVALID_JOB" }, 400);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: output } = await service
+      .from("media_job_outputs")
+      .select("id,job_id,owner_id,kind,storage_path,mime_type,size_bytes")
+      .eq("id", outputId)
+      .eq("job_id", id)
+      .eq("owner_id", auth.user.id)
+      .maybeSingle();
+    if (!output) return c.json({ error: "OUTPUT_NOT_FOUND" }, 404);
+    const path = String(output.storage_path);
+    const extension = path.includes(".") ? path.slice(path.lastIndexOf(".")) : "";
+    const { data: file, error } = await service
+      .from("files")
+      .insert({
+        owner_id: auth.user.id,
+        object_key: path,
+        original_name: `media-${String(output.kind)}-${String(output.id).slice(0, 8)}${extension}`,
+        mime_type: output.mime_type,
+        size_bytes: Number(output.size_bytes ?? 0) || 0,
+      })
+      .select("id,original_name,mime_type,size_bytes,created_at")
+      .single();
+    if (error || !file) return c.json({ error: "FILE_RECORD_FAILED" }, 409);
+    return c.json({ file }, 201);
   });
 
   app.get("/api/media/jobs/:id", async (c) => {

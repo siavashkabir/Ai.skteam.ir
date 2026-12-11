@@ -6,28 +6,45 @@ import { createServiceRoleClient } from "./supabase";
 import { makeTitle } from "./lib/chatContext";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
-import { CODING_PROMPT } from "./lib/prompts";
-import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime } from "./chatCore";
+import { ASSISTANT_IDENTITY, CODING_PROMPT, styleInstructions } from "./lib/prompts";
+import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
 import { createRouter, type KeyClaim, type RouterDeps } from "./router";
 import { callOnce } from "./provider";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, logUsage } from "./turso";
+import { attachmentContext } from "./lib/attachments";
 
 const MAX_MESSAGE_LENGTH = 50_000;
 const FLUSH_INTERVAL_MS = 50;
 
 const RUNTIME_TTL_SECONDS = 60;
 type Category = "chat" | "coding";
+type ProfileKind = "member" | "admin";
 
-/** Fallback chain + prompts + billing settings. No secrets in it, so it may live in the Turso cache for a minute. */
-async function loadRuntime(svc: SupabaseClient, category: Category): Promise<Runtime> {
-  const cacheKey = `runtime:${category}`;
+const clamp = (value: unknown, min: number, max: number, fallback: number) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+};
+
+/**
+ * Fallback chain + prompts + billing settings for one role. No secrets in it, so it may live in the
+ * Turso cache for a minute. The profile is chosen by the ROLE read from `profiles`, never by the
+ * client, so an admin's prompt can never reach a member.
+ */
+async function loadRuntime(svc: SupabaseClient, category: Category, kind: ProfileKind): Promise<Runtime> {
+  const cacheKey = `runtime:${category}:${kind}`;
   const cached = await cacheGet<Runtime>(cacheKey);
   if (cached) return cached;
-  const [chainRows, profile, billing] = await Promise.all([
+  const [chainRows, profile, billing, legacy] = await Promise.all([
     svc.rpc("get_route_chain", { p_category: category }),
-    svc.from("admin_ai_profiles").select("system_prompt").eq("id", true).maybeSingle(),
+    svc.from("assistant_profiles")
+      .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens")
+      .eq("kind", kind)
+      .maybeSingle(),
     svc.from("billing_settings").select("credits_per_1k_tokens,min_balance_to_chat").eq("id", true).maybeSingle(),
+    kind === "admin"
+      ? svc.from("admin_ai_profiles").select("system_prompt,response_style,language_policy").eq("id", true).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
   let chain = chainFromRows((chainRows.data ?? []) as ChainRow[]);
   if (chain.length === 0) {
@@ -35,19 +52,35 @@ async function loadRuntime(svc: SupabaseClient, category: Category): Promise<Run
     const { data: providers } = await svc.from("provider_connections").select("id,provider_name,endpoint,default_model,enabled").eq("enabled", true).order("created_at", { ascending: true }).limit(50);
     chain = chainFromDefaults((providers ?? []) as ProviderRow[]);
   }
-  const base = typeof profile.data?.system_prompt === "string" ? profile.data.system_prompt : "";
+  // Order: identity rule -> style and language -> the profile text -> the coding instructions.
+  const profileText = typeof profile.data?.system_prompt === "string" && profile.data.system_prompt.trim()
+    ? profile.data.system_prompt
+    : (kind === "admin" && typeof legacy.data?.system_prompt === "string" ? legacy.data.system_prompt : "");
+  const style = styleInstructions({
+    tone: profile.data?.tone as string | null | undefined,
+    response_style: (profile.data?.response_style as string | null | undefined) ?? (legacy.data?.response_style as string | null | undefined),
+    language_policy: (profile.data?.language_policy as string | null | undefined) ?? (legacy.data?.language_policy as string | null | undefined),
+  });
+  const parts = [ASSISTANT_IDENTITY, style, profileText];
+  if (category === "coding") parts.push(CODING_PROMPT);
   const runtime: Runtime = {
     chain,
-    systemPrompt: category === "coding" ? [base, CODING_PROMPT].filter(part => part.trim()).join("\n\n") : base,
+    systemPrompt: parts.map(part => part.trim()).filter(Boolean).join("\n\n"),
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
+    tuning: {
+      // The owner may run hotter (more creative); members get a safer, more repeatable default.
+      temperature: kind === "admin" ? clamp(profile.data?.temperature, 0, 2, 0.9) : clamp(profile.data?.temperature, 0, 2, 0.6),
+      topP: clamp(profile.data?.top_p, 0.1, 1, 0.9),
+      maxTokens: Math.round(clamp(profile.data?.max_tokens, 64, 16_384, 2048)),
+    },
   };
   if (chain.length > 0) await cacheSet(cacheKey, runtime, RUNTIME_TTL_SECONDS);
   return runtime;
 }
 
 /** Round-robin key pool in Postgres + one HTTP call to the chosen provider. */
-function routerDeps(svc: SupabaseClient): RouterDeps {
+function routerDeps(svc: SupabaseClient, tuning?: Tuning): RouterDeps {
   return {
     async claimKey(providerId, exclude): Promise<KeyClaim | null> {
       const { data, error } = await svc.rpc("claim_provider_key", { p_provider_id: providerId, p_exclude: exclude });
@@ -58,16 +91,18 @@ function routerDeps(svc: SupabaseClient): RouterDeps {
       await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: result.status, p_tokens: result.tokens ?? 0, p_retry_after_seconds: result.retryAfterSec ?? null, p_error: result.error ?? null });
     },
     decrypt: (claim, providerId) => decryptSecret(claim.ciphertext, providerKeyAad(claim.id, providerId)),
-    callOnce,
+    callOnce: input => callOnce({ ...input, tuning }),
   };
 }
 
-function supabaseStore(session: Session, svc: SupabaseClient): ChatStore {
+function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = false): ChatStore {
   const owner = session.user.id;
   return {
     async balance() { const { data } = await svc.rpc("credit_balance", { p_owner: owner }); return Number(data ?? 0); },
     async conversationExists(id) { const { data } = await session.client.from("conversations").select("id").eq("id", id).maybeSingle(); return Boolean(data); },
     async conversationPersona(id) {
+      // A member never gets a persona prompt: only the admin's own chats may use a saved persona.
+      if (!allowPersonas) return null;
       const { data } = await session.client.from("conversations").select("persona_id").eq("id", id).maybeSingle();
       return (data?.persona_id as string | null | undefined) ?? null;
     },
@@ -158,16 +193,16 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
 
   const svc = createServiceRoleClient();
   if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
-  const runtime = await loadRuntime(svc, category);
-  const router = createRouter(routerDeps(svc), runtime.chain);
   const { data: memberProfile } = await svc
     .from("profiles")
     .select("role")
     .eq("id", session.user.id)
     .maybeSingle();
-  // Admins run the panel, so quotas and the credit balance never block their own tests.
+  // The profile (and its prompt) is picked from the ROLE in the database, not from the request.
   const role = memberProfile?.role;
   const isAdmin = role === "super_admin" || role === "admin";
+  const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain);
   if (!isAdmin) {
     const { data: quotaRows, error: quotaError } = await svc.rpc(
       "check_user_quota",
@@ -184,16 +219,21 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       );
     }
   }
+  // Files the member attached in this turn become readable text for the model.
+  const attachments = await attachmentContext(svc, session.user.id, body.attachmentIds).catch(() => "");
+  const messageWithFiles = attachments ? `${message}\n\n${attachments}`.slice(0, MAX_MESSAGE_LENGTH) : message;
+
   const prepared = await prepareChatTurn({
-    store: supabaseStore(session, svc),
+    store: supabaseStore(session, svc, isAdmin),
     runtime,
     router,
     bypassBilling: isAdmin,
     body: {
       conversationId: body.conversationId,
-      message,
+      message: messageWithFiles,
       regenerate,
-      personaId: body.personaId,
+      // Ignore a member-supplied persona: the member profile comes from the admin panel only.
+      personaId: isAdmin ? body.personaId : undefined,
     },
   });
 

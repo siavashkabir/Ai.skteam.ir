@@ -62,3 +62,37 @@
 * `/api/ai/chat` همچنان کار می‌کند (برای کلاینت قدیمی) ولی `/api/v1/chat/stream` مسیر اصلی است.
 * ساخت سفارش بدون بستهٔ فعال ممکن نیست؛ اول از پنل مدیر بسته تعریف کنید.
 * بدون `SUPABASE_SERVICE_ROLE_KEY` چت و تأیید سفارش کار نمی‌کنند (قبلاً فقط برای jobs لازم بود).
+
+---
+
+# دور تعمیر ۲۰۲۶-۱۲-۱۱ (شاخهٔ `fix/ai-panel-sync-seo-android`)
+
+## رفع باگ‌های مسدودکننده
+* **آدرس‌های گم‌شده:** `GET/PUT /api/admin/billing/payment-info`، `GET/PUT /api/admin/billing/packages`، `GET /api/billing/payment-info` (برای عضو)، `POST/GET /api/broadcast`، `GET/PATCH /api/admin/inbox` و `POST/GET /api/support/tickets`. همه در `server/adminConsoleRoutes.ts`.
+* **کلید GitHub و Supabase:** مقدار با `encryptSecret` و AAD اختصاصی (`workspace|integration|owner|provider`) ذخیره می‌شود؛ دیگر `encrypted_secret` تهی نیست. تست با کلید ذخیره‌شده: `POST /api/workspaces/:id/integrations/:id/test`. حذف اتصال هم اضافه شد. کلید هرگز در پاسخ API برنمی‌گردد.
+* **اعتبار هدیه:** هنگام خواندن پروفایل (اولین ورود هر عضو) مقدار `free_grant_credits` با `idempotency_key = free-grant:<userId>` واریز می‌شود. migration پیش‌فرض ۵۰ و پرکردن اعضای قدیمی را انجام می‌دهد.
+* **تیکت پشتیبانی:** جدول `support_tickets` در migration ساخته شد و در تب «صندوق پیام و تیکت» پنل مدیر با شمارنده دیده می‌شود.
+* **آپلود فایل:** صفحهٔ تکراری و شکستهٔ `components/views` حذف شد. `FileVault` با مراحل سیگنال، درصد پیشرفت، پیام فارسی و حذف/دانلود جای آن آمد. آیکون «+» در چت و استودیو، پیوست را آپلود و به مدل می‌رساند (فایل متنی داخل پیام، فایل دودیویی با نام و نوع).
+
+## هوش مصنوعی
+* دو پروفایل مستقل `assistant_profiles` (`member` و `admin`): لحن، سبک، زبان، temperature، top_p، max_tokens و حالت تاریخچه. پروفایل از روی نقش کاربر در زمان اجرا انتخاب می‌شود.
+* قاعدهٔ هویت («دستیار هوشمند پنل SK Team هستم») در سرور و بیرون از پرامپت قابل ویرایش است.
+* نوشتن persona فقط برای مدیر؛ `personaId` عضو در چت نادیده گرفته می‌شود.
+* temperature به درخواست provider می‌رود و در خطای ۴۰۰ یک‌بار با دمای کمتر دوباره تلاش می‌شود. مهلت اولین بایت ۸ ثانیه شد تا جانشینی مدل نامرئی بماند.
+
+## رسانه
+* `GET /api/media/estimate`، `GET /api/media/jobs/:id/outputs` (لینک امضاشده)، `POST /api/media/jobs/:id/cancel` (آزادسازی اعتبار) و `POST .../outputs/:outputId/save` برای «ذخیره در فایل‌های من».
+* کارت نتیجه با پیش‌نمایش تصویر/ویدیو/صدا، دانلود، حجم و ابعاد واقعی، صف کارهای اخیر و هزینهٔ تخمینی. مشخصات خروجی (فرمت، نسبت، رزولوشن، fps، بیت‌ریت، مدت) از کاربر گرفته و در `params.spec` ذخیره می‌شود.
+
+## سئو و فایل‌های ایستا
+* `robots.txt`، `sitemap.xml`، `favicon.ico`، `apple-touch-icon.png`، `og-image.png` و `manifest.webmanifest` واقعی در `client/public`.
+* `noindex` برداشته شد؛ canonical، description و og/twitter با تصویر اضافه شد؛ `maximum-scale=1` از viewport حذف شد.
+
+## رابط
+* کادر نوشتار چت بزرگ و چندخطی با رشد خودکار، منوی «+» (پیوست، عکس/دوربین، میکروفون، گفتگوی جدید)، پیش‌نمایش پیوست، نشانگر «در حال نوشتن» و وضعیت «ارسال شد/خوانده شد».
+* تم روز و شب با ذخیرهٔ انتخاب؛ رنگ حباب کاربر آبی نئون و پاسخ دستیار خاکستری آرام.
+* تب‌های «پروفایل اعضا و مدیر» و «صندوق پیام و تیکت» در پنل مدیر.
+
+## اندروید
+* بیلد release بدون keystore واقعی متوقف می‌شود (دیگر امضای debug ندارد). مقادیر از `SK_ANDROID_KEYSTORE_PATH`، `SK_ANDROID_KEYSTORE_PASSWORD`، `SK_ANDROID_KEY_ALIAS`، `SK_ANDROID_KEY_PASSWORD` یا `android/keystore.properties`.
+* `versionName` پیش‌فرض ۱٫۱٫۰ و `versionCode` ۲ (قابل تنظیم با `SK_ANDROID_VERSION_NAME/CODE`).

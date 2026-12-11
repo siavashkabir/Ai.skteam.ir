@@ -1,0 +1,207 @@
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, RotateCcw, Save, UserRound, ShieldCheck } from "lucide-react";
+import { authenticatedFetch } from "@/lib/api";
+import type { Language } from "@/lib/i18n";
+
+type Profile = {
+  kind: "member" | "admin";
+  display_name: string;
+  system_prompt: string;
+  tone: string;
+  response_style: string;
+  language_policy: string;
+  temperature: number;
+  top_p: number;
+  max_tokens: number;
+  history_mode: string;
+};
+
+const DEFAULTS: Record<"member" | "admin", Profile> = {
+  member: {
+    kind: "member", display_name: "دستیار هوشمند SK Team",
+    system_prompt: "تو دستیار پنل SK Team برای اعضای پنل هستی. صادق، دقیق و کاربردی جواب بده.",
+    tone: "friendly", response_style: "balanced", language_policy: "user-language",
+    temperature: 0.6, top_p: 0.9, max_tokens: 2048, history_mode: "summary",
+  },
+  admin: {
+    kind: "admin", display_name: "دستیار شخصی مدیر SK Team",
+    system_prompt: "تو دستیار شخصی و حرفه‌ای مدیر پنل SK Team هستی.",
+    tone: "professional", response_style: "detailed", language_policy: "user-language",
+    temperature: 0.9, top_p: 0.95, max_tokens: 4096, history_mode: "full",
+  },
+};
+
+const TONE_OPTIONS: Record<Language, Array<{ value: string; label: string }>> = {
+  fa: [
+    { value: "formal", label: "رسمی" }, { value: "friendly", label: "دوستانه" }, { value: "short", label: "کوتاه" },
+    { value: "full", label: "کامل" }, { value: "professional", label: "حرفه‌ای" }, { value: "light_humor", label: "طنز ملایم" },
+  ],
+  en: [
+    { value: "formal", label: "Formal" }, { value: "friendly", label: "Friendly" }, { value: "short", label: "Short" },
+    { value: "full", label: "Full" }, { value: "professional", label: "Professional" }, { value: "light_humor", label: "Light humor" },
+  ],
+  tr: [
+    { value: "formal", label: "Resmi" }, { value: "friendly", label: "Samimi" }, { value: "short", label: "Kısa" },
+    { value: "full", label: "Tam" }, { value: "professional", label: "Profesyonel" }, { value: "light_humor", label: "Hafif mizah" },
+  ],
+};
+
+const LABELS: Record<Language, Record<string, string>> = {
+  fa: {
+    title: "دو پروفایل دستیار", lead: "یکی برای همهٔ اعضا، یکی فقط برای مدیر. تغییر هر کدام روی دیگری اثر ندارد.",
+    member: "دستیار اعضا", admin: "دستیار شخصی مدیر", name: "نام نمایشی", prompt: "دستورهای شخصیت",
+    tone: "لحن", style: "سبک پاسخ", language: "زبان پاسخ", temperature: "حرارت (temperature)",
+    temperatureHint: "۰ یعنی پاسخ‌های محافظه‌کار و تکرارپذیر، ۲ یعنی خلاق‌تر. پیشنهاد: عضو ۰٫۶، مدیر ۰٫۹.",
+    topP: "دقت و تمرکز (top_p)", maxTokens: "حداکثر توکن پاسخ", history: "مرور تاریخچه",
+    historyOff: "خاموش", historySummary: "خلاصه", historyFull: "کامل",
+    save: "ذخیره", reset: "بازگشت به پیش‌فرض", saved: "ذخیره شد.", failed: "ذخیره انجام نشد.",
+    identity: "قاعدهٔ هویت دستیار در سرور ثابت است و در این فرم قابل حذف نیست.",
+  },
+  en: {
+    title: "Two assistant profiles", lead: "One for every member, one only for the admin. Changing one never changes the other.",
+    member: "Member assistant", admin: "Admin personal assistant", name: "Display name", prompt: "Personality instructions",
+    tone: "Tone", style: "Response style", language: "Answer language", temperature: "Temperature",
+    temperatureHint: "0 gives careful, repeatable answers; 2 gives creative ones. Suggested: member 0.6, admin 0.9.",
+    topP: "Focus (top_p)", maxTokens: "Max answer tokens", history: "History review",
+    historyOff: "Off", historySummary: "Summary", historyFull: "Full",
+    save: "Save", reset: "Restore defaults", saved: "Saved.", failed: "Save failed.",
+    identity: "The identity rule lives on the server and cannot be removed from this form.",
+  },
+  tr: {
+    title: "İki asistan profili", lead: "Biri tüm üyeler, biri yalnızca yönetici için. Birini değiştirmek diğerini etkilemez.",
+    member: "Üye asistanı", admin: "Yönetici kişisel asistanı", name: "Görünen ad", prompt: "Kişilik talimatları",
+    tone: "Ton", style: "Yanıt stili", language: "Yanıt dili", temperature: "Sıcaklık",
+    temperatureHint: "0 dikkatli ve tekrarlanabilir, 2 yaratıcı yanıtlar. Öneri: üye 0.6, yönetici 0.9.",
+    topP: "Odak (top_p)", maxTokens: "En fazla yanıt tokeni", history: "Geçmiş incelemesi",
+    historyOff: "Kapalı", historySummary: "Özet", historyFull: "Tam",
+    save: "Kaydet", reset: "Varsayılana dön", saved: "Kaydedildi.", failed: "Kaydetme başarısız.",
+    identity: "Kimlik kuralı sunucudadır ve bu formdan kaldırılamaz.",
+  },
+};
+
+export default function AssistantProfiles({ language }: { language: Language }) {
+  const t = (key: string) => LABELS[language][key] ?? LABELS.fa[key] ?? key;
+  const [profiles, setProfiles] = useState<Record<"member" | "admin", Profile>>(DEFAULTS);
+  const [active, setActive] = useState<"member" | "admin">("member");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const response = await authenticatedFetch("/api/admin/assistant-profiles");
+    if (!response.ok) return;
+    const payload = (await response.json()) as { profiles: Profile[] };
+    setProfiles(current => {
+      const next = { ...current };
+      for (const row of payload.profiles) {
+        if (row.kind === "member" || row.kind === "admin") next[row.kind] = { ...DEFAULTS[row.kind], ...row };
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const profile = profiles[active];
+  const update = (patch: Partial<Profile>) => setProfiles(current => ({ ...current, [active]: { ...current[active], ...patch } }));
+
+  const save = async () => {
+    setBusy(true);
+    setNotice(null);
+    const response = await authenticatedFetch(`/api/admin/assistant-profiles/${active}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        displayName: profile.display_name,
+        systemPrompt: profile.system_prompt,
+        tone: profile.tone,
+        responseStyle: profile.response_style,
+        languagePolicy: profile.language_policy,
+        temperature: Number(profile.temperature),
+        topP: Number(profile.top_p),
+        maxTokens: Number(profile.max_tokens),
+        historyMode: profile.history_mode,
+      }),
+    });
+    setNotice(response.ok ? t("saved") : t("failed"));
+    setBusy(false);
+  };
+
+  return (
+    <div className="admin-grid single-wide">
+      <div className="admin-panel">
+        <div className="card-title-row">
+          <div><span className="eyebrow">SK Team</span><h2>{t("title")}</h2></div>
+          <ShieldCheck size={19} />
+        </div>
+        <p className="panel-lead">{t("lead")}</p>
+
+        <div className="admin-tabs" role="tablist">
+          <button role="tab" aria-selected={active === "member"} className={active === "member" ? "active" : ""} onClick={() => { setActive("member"); setNotice(null); }}>
+            <UserRound size={15} />{t("member")}
+          </button>
+          <button role="tab" aria-selected={active === "admin"} className={active === "admin" ? "active" : ""} onClick={() => { setActive("admin"); setNotice(null); }}>
+            <ShieldCheck size={15} />{t("admin")}
+          </button>
+        </div>
+
+        <div className="form-grid" style={{ marginTop: 14 }}>
+          <label><span>{t("name")}</span><input value={profile.display_name} onChange={event => update({ display_name: event.target.value })} /></label>
+          <label>
+            <span>{t("tone")}</span>
+            <select value={profile.tone} onChange={event => update({ tone: event.target.value })}>
+              {TONE_OPTIONS[language].map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>{t("style")}</span>
+            <select value={profile.response_style} onChange={event => update({ response_style: event.target.value })}>
+              <option value="balanced">balanced</option>
+              <option value="concise">concise</option>
+              <option value="detailed">detailed</option>
+              <option value="professional">professional</option>
+            </select>
+          </label>
+          <label>
+            <span>{t("language")}</span>
+            <select value={profile.language_policy} onChange={event => update({ language_policy: event.target.value })}>
+              <option value="user-language">user-language</option>
+              <option value="fa">فارسی</option>
+              <option value="en">English</option>
+              <option value="tr">Türkçe</option>
+            </select>
+          </label>
+          <label>
+            <span>{t("temperature")} ({Number(profile.temperature).toFixed(2)})</span>
+            <input type="range" min={0} max={2} step={0.05} value={profile.temperature} onChange={event => update({ temperature: Number(event.target.value) })} />
+            <small>{t("temperatureHint")}</small>
+          </label>
+          <label>
+            <span>{t("topP")} ({Number(profile.top_p).toFixed(2)})</span>
+            <input type="range" min={0.1} max={1} step={0.05} value={profile.top_p} onChange={event => update({ top_p: Number(event.target.value) })} />
+          </label>
+          <label><span>{t("maxTokens")}</span><input type="number" min={64} max={16384} value={profile.max_tokens} onChange={event => update({ max_tokens: Number(event.target.value) })} /></label>
+          <label>
+            <span>{t("history")}</span>
+            <select value={profile.history_mode} onChange={event => update({ history_mode: event.target.value })}>
+              <option value="off">{t("historyOff")}</option>
+              <option value="summary">{t("historySummary")}</option>
+              <option value="full">{t("historyFull")}</option>
+            </select>
+          </label>
+        </div>
+
+        <label className="wide-field">
+          <span>{t("prompt")}</span>
+          <textarea rows={8} value={profile.system_prompt} onChange={event => update({ system_prompt: event.target.value })} />
+        </label>
+        <p className="panel-lead" style={{ fontSize: 12 }}>{t("identity")}</p>
+
+        {notice && <div className="empty-note"><CheckCircle2 size={16} /><span>{notice}</span></div>}
+
+        <div className="modal-actions">
+          <button className="sk-primary" onClick={() => void save()} disabled={busy}><Save size={15} />{t("save")}</button>
+          <button className="sk-ghost" onClick={() => { setProfiles(current => ({ ...current, [active]: DEFAULTS[active] })); setNotice(null); }}><RotateCcw size={15} />{t("reset")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}

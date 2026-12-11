@@ -3,13 +3,18 @@ import type { AppEnv } from "./env";
 import { readBody, requireMember } from "./lib/api";
 import { makeWorkspaceSlug } from "./lib/slug";
 import { createServiceRoleClient } from "./supabase";
+import { grantFreeCredits } from "./lib/freeGrant";
 
 export function registerDataRoutes(app: Hono<AppEnv>) {
   app.get("/api/profile", async c => {
     const session = await requireMember(c);
     const { data, error } = await session.client.from("profiles").select("id,display_name,preferred_language,role,email_verified_at,suspended_at").eq("id", session.user.id).maybeSingle();
     if (error) return c.json({ error: "PROFILE_READ_FAILED" }, 502);
-    return c.json({ profile: data });
+    // Every client loads the profile right after sign-in, so this is the reliable place to make sure
+    // a new member actually received the joining credits (the database trigger may not exist yet).
+    const svc = createServiceRoleClient();
+    const credits = svc ? await grantFreeCredits(svc, session.user.id).catch(() => null) : null;
+    return c.json({ profile: data, credits });
   });
 
   app.patch("/api/profile", async c => {
