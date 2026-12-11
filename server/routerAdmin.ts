@@ -117,7 +117,8 @@ export function registerRouterAdminRoutes(app: Hono<AppEnv>) {
     const auth = await requireAdmin(c);
     const category = c.req.query("category") ?? "chat";
     if (!CATEGORIES.has(category)) return c.json({ error: "INVALID_CATEGORY" }, 400);
-    const { data, error } = await auth.client.from("ai_route_targets").select("id,category,sort_order,enabled,model_id,ai_models(catalog_key,provider_connection_id,provider_connections(provider_name,display_name))").eq("category", category).order("sort_order", { ascending: true }).limit(100);
+    const mapped = category === "content" || category === "other" ? "chat" : category === "media" ? "video" : category;
+    const { data, error } = await auth.client.from("ai_model_categories").select("id,category,sort_order,enabled,is_default,model_id,ai_models(catalog_key,provider_connection_id,provider_connections(provider_name,display_name))").eq("category", mapped).order("sort_order", { ascending: true }).limit(100);
     if (error) return c.json({ error: "ROUTE_TARGETS_READ_FAILED" }, 502);
     return c.json({ category, targets: data ?? [] });
   });
@@ -128,10 +129,12 @@ export function registerRouterAdminRoutes(app: Hono<AppEnv>) {
     if (!CATEGORIES.has(body.category)) return c.json({ error: "INVALID_CATEGORY" }, 400);
     const modelIds: string[] = Array.isArray(body.modelIds) ? [...new Set<string>(body.modelIds.filter(isUuid))].slice(0, 20) : [];
     if (!modelIds.length) return c.json({ error: "NO_MODELS" }, 400);
-    const rows = modelIds.map((modelId, index) => ({ category: body.category, model_id: modelId, sort_order: (index + 1) * 10, enabled: true }));
-    const { error } = await auth.client.from("ai_route_targets").upsert(rows, { onConflict: "category,model_id" });
+    const mapped = body.category === "content" || body.category === "other" ? "chat" : body.category === "media" ? "video" : body.category;
+    const rows = modelIds.map((modelId, index) => ({ category: mapped, model_id: modelId, sort_order: (index + 1) * 10, enabled: true, is_default: index === 0 }));
+    await auth.client.from("ai_model_categories").update({ is_default: false }).eq("category", mapped).eq("is_default", true);
+    const { error } = await auth.client.from("ai_model_categories").upsert(rows, { onConflict: "category,model_id" });
     if (error) return c.json({ error: "ROUTE_TARGETS_SAVE_FAILED" }, 502);
-    await auth.client.from("ai_route_targets").delete().eq("category", body.category).not("model_id", "in", `(${modelIds.join(",")})`);
+    await auth.client.from("ai_model_categories").delete().eq("category", mapped).not("model_id", "in", `(${modelIds.join(",")})`);
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.route_targets.update", metadata: { category: body.category, count: modelIds.length } });
     return c.json({ saved: modelIds.length });
   });
@@ -152,7 +155,7 @@ export function registerRouterAdminRoutes(app: Hono<AppEnv>) {
     if (cached) return c.json({ models: cached, cached: true });
     const svc = createServiceRoleClient();
     if (!svc) throw new ApiError(503, "SERVER_NOT_CONFIGURED");
-    const { data, error } = await svc.from("ai_models").select("id,catalog_key,category").eq("enabled", true).eq("visible_to_member", true).eq("category", category).order("catalog_key", { ascending: true }).limit(200);
+    const { data, error } = await svc.from("ai_models").select("id,catalog_key,category,ai_model_categories!inner(category,enabled,sort_order)").eq("enabled", true).eq("visible_to_member", true).eq("ai_model_categories.category", category).eq("ai_model_categories.enabled", true).order("catalog_key", { ascending: true }).limit(200);
     if (error) return c.json({ error: "MODELS_READ_FAILED" }, 502);
     await cacheSet(cacheKey, data ?? [], 300);
     return c.json({ models: data ?? [], cached: false });

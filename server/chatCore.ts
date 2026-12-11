@@ -30,7 +30,13 @@ export interface ChatStore {
 }
 
 export type Tuning = { temperature: number; topP: number; maxTokens: number };
-export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning };
+export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string };
+/** The credit rate for this model: its own price when set, otherwise the global rate. */
+export function resolveModelRate(modelCredits: Record<string, number> | undefined, model: string, fallback: number): number {
+  const own = modelCredits?.[model];
+  return typeof own === "number" && Number.isFinite(own) && own > 0 ? own : fallback;
+}
+
 export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string };
 export type ChatResult = {
   conversationId: string; messageId: string | null; text: string; tokens: number; partial: boolean;
@@ -86,7 +92,8 @@ export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtim
 export async function executeChatTurn(prepared: Prepared, options: { signal: AbortSignal; onDelta?: (text: string) => void }): Promise<ChatResult> {
   const { store, runtime, conversationId, messages } = prepared;
   const routed = await prepared.router(messages, options.signal, options.onDelta);
-  const credits = tokensToCredits(routed.usage.totalTokens, runtime.creditsPer1k);
+  const rate = resolveModelRate(runtime.modelCredits, routed.target.model, runtime.creditsPer1k);
+  const credits = tokensToCredits(routed.usage.totalTokens, rate);
 
   let messageId: string | null = null;
   if (routed.text.trim()) {

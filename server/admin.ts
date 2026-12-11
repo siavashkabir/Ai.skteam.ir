@@ -76,6 +76,25 @@ export async function refreshProviderCatalogs() {
       // One request per provider (a Worker may only make a limited number of subrequests).
       if (rows.length) {
         await service.from("ai_models").upsert(rows, { onConflict: "provider_connection_id,catalog_key" });
+        const { data: saved } = await service
+          .from("ai_models")
+          .select("id,category")
+          .eq("provider_connection_id", provider.id)
+          .limit(500);
+        const toCategory = (value: string) => value === "content" || value === "other" ? "chat"
+          : value === "media" ? "video"
+            : value === "image-media" ? "image"
+              : value === "voice-music" ? "voice"
+                : value;
+        const categoryRows = (saved ?? []).map(row => ({
+          model_id: String((row as { id: string }).id),
+          category: toCategory(String((row as { category?: string }).category ?? "chat")),
+          sort_order: 100,
+          enabled: true,
+        })).filter(row => ["chat", "coding", "image", "video", "music", "voice"].includes(row.category));
+        if (categoryRows.length) {
+          await service.from("ai_model_categories").upsert(categoryRows, { onConflict: "category,model_id" });
+        }
         await cacheSet(`catalog:${provider.id}`, rows.map(row => ({ key: row.catalog_key, category: row.category })), 1800);
       }
       discovered += rows.length;

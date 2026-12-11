@@ -7,6 +7,8 @@ import { makeTitle } from "./lib/chatContext";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
 import { ASSISTANT_IDENTITY, CODING_PROMPT, styleInstructions } from "./lib/prompts";
+import { detectLanguage, expectedLanguage, languageInstruction, matchesLanguage } from "./lib/language";
+import { modelFingerprint } from "./lib/fingerprint";
 import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
 import { createRouter, type KeyClaim, type RouterDeps } from "./router";
 import { callOnce } from "./provider";
@@ -15,6 +17,7 @@ import { cacheGet, cacheSet, logUsage } from "./turso";
 import { attachmentContext } from "./lib/attachments";
 
 const MAX_MESSAGE_LENGTH = 50_000;
+
 const FLUSH_INTERVAL_MS = 50;
 
 const RUNTIME_TTL_SECONDS = 60;
@@ -61,13 +64,34 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     response_style: (profile.data?.response_style as string | null | undefined) ?? (legacy.data?.response_style as string | null | undefined),
     language_policy: (profile.data?.language_policy as string | null | undefined) ?? (legacy.data?.language_policy as string | null | undefined),
   });
-  const parts = [ASSISTANT_IDENTITY, style, profileText];
+  // The language rule sits at the start AND at the end, so a long profile or old history cannot push it out.
+  const languageRule = languageInstruction(profile.data?.language_policy as string | null | undefined ?? legacy.data?.language_policy as string | null | undefined);
+  const parts = [ASSISTANT_IDENTITY, languageRule, style, profileText];
   if (category === "coding") parts.push(CODING_PROMPT);
+  parts.push(`---
+${languageRule}`);
+  // A model may carry its own price per 1000 tokens; that price wins over the global rate.
+  const modelCredits: Record<string, number> = {};
+  if (chain.length > 0) {
+    const { data: priced } = await svc
+      .from("ai_models")
+      .select("catalog_key,cost_per_1k_tokens")
+      .in("catalog_key", chain.map(target => target.model))
+      .gt("cost_per_1k_tokens", 0)
+      .limit(100);
+    for (const row of priced ?? []) {
+      const key = String((row as { catalog_key: string }).catalog_key);
+      const rate = Number((row as { cost_per_1k_tokens: number }).cost_per_1k_tokens);
+      if (key && Number.isFinite(rate) && rate > 0) modelCredits[key] = rate;
+    }
+  }
   const runtime: Runtime = {
     chain,
     systemPrompt: parts.map(part => part.trim()).filter(Boolean).join("\n\n"),
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
+    modelCredits,
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
+    languagePolicy: (profile.data?.language_policy as string | null | undefined) ?? (legacy.data?.language_policy as string | null | undefined) ?? "user-language",
     tuning: {
       // The owner may run hotter (more creative); members get a safer, more repeatable default.
       temperature: kind === "admin" ? clamp(profile.data?.temperature, 0, 2, 0.9) : clamp(profile.data?.temperature, 0, 2, 0.6),
@@ -202,7 +226,15 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   const role = memberProfile?.role;
   const isAdmin = role === "super_admin" || role === "admin";
   const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain);
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
+    // A member never receives an answer in the wrong language: the server checks and moves on.
+    acceptText: (text, messages) => {
+      const lastUser = [...messages].reverse().find(item => item.role === "user")?.content ?? "";
+      const expected = expectedLanguage(runtime.languagePolicy, lastUser);
+      if (!expected) return true;
+      return matchesLanguage(expected, detectLanguage(text));
+    },
+  });
   if (!isAdmin) {
     const { data: quotaRows, error: quotaError } = await svc.rpc(
       "check_user_quota",
@@ -357,6 +389,19 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     return c.body(null, 204);
   });
 
+  // Which model the chat would use now, as a one-way mark. The panel compares it with the mark of
+  // the conversation to warn that a new chat is the honest choice after a model change.
+  app.get("/api/v1/chat/current-model", async c => {
+    const session = await requireMember(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    const isAdmin = profile?.role === "super_admin" || profile?.role === "admin";
+    const runtime = await loadRuntime(svc, "chat", isAdmin ? "admin" : "member").catch(() => null);
+    const head = runtime?.chain[0]?.model ?? null;
+    return c.json({ fingerprint: head ? modelFingerprint(head) : null });
+  });
+
   app.get("/api/v1/conversations/:id/messages", async c => {
     const session = await requireMember(c);
     const id = c.req.param("id");
@@ -368,6 +413,10 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     if (before) query = query.lt("created_at", before);
     const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
     if (error) return c.json({ error: "MESSAGES_READ_FAILED" }, 502);
-    return c.json({ messages: (data ?? []).reverse(), limit });
+    const rows = (data ?? []).reverse().map(row => {
+      const model = (row.metadata as { model?: string } | null)?.model;
+      return { ...row, modelFingerprint: row.actor === "assistant" && model ? modelFingerprint(model) : null };
+    });
+    return c.json({ messages: rows, limit });
   });
 }

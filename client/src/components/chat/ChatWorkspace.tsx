@@ -23,6 +23,12 @@ const strings: Record<Language, Record<string, string>> = {
     credits: "اعتبار", thinking: "دستیار در حال نوشتن است…", partial: "پاسخ ناتمام (متوقف شد)", menu: "فهرست گفت‌وگوها", close: "بستن", loading: "در حال بارگذاری…",
     more: "گزینه‌های بیشتر", attach: "پیوست فایل", image: "عکس یا دوربین", mic: "میکروفون", read: "خوانده شد", sent: "ارسال شد",
     micUnavailable: "ارسال صدا هنوز فعال نیست؛ می‌توانید فایل صوتی را پیوست کنید.",
+    micDenied: "دسترسی به میکروفون داده نشد. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.",
+    micUnsupported: "این مرورگر ضبط صدا را پشتیبانی نمی‌کند. فایل صوتی را پیوست کن.",
+    micFailed: "ضبط یا ارسال صدا انجام نشد. دوباره تلاش کن.",
+    recording: "در حال ضبط…", stopRecording: "پایان ضبط", voiceMessage: "پیام صوتی",
+    modelChanged: "مدل پیش‌فرض پنل عوض شده است. مدل جدید لحن و زبان جواب‌های قبلی را کپی می‌کند.",
+    startNewChat: "گفت‌گوی تازه", retry: "تلاش دوباره",
     uploadFailed: "بارگذاری فایل انجام نشد.", removeFile: "حذف فایل", uploading: "در حال بارگذاری",
     AI_NOT_CONFIGURED: "اتصال هوش مصنوعی هنوز آماده نیست. مدیر باید Provider را فعال کند و مدل پیش‌فرض آن را ثبت کند. پیام شما ذخیره شد.",
     INSUFFICIENT_CREDITS: "اعتبار شما کافی نیست. برای ادامه اعتبار تهیه کنید.",
@@ -40,6 +46,12 @@ const strings: Record<Language, Record<string, string>> = {
     credits: "Credits", thinking: "The assistant is writing…", partial: "Incomplete answer (stopped)", menu: "Conversations", close: "Close", loading: "Loading…",
     more: "More options", attach: "Attach a file", image: "Photo or camera", mic: "Microphone", read: "Read", sent: "Sent",
     micUnavailable: "Voice capture is not active yet; you can attach an audio file instead.",
+    micDenied: "Microphone access was refused. Allow it in the browser settings and try again.",
+    micUnsupported: "This browser cannot record audio. Attach an audio file instead.",
+    micFailed: "Recording or sending the voice message failed. Try again.",
+    recording: "Recording…", stopRecording: "Stop recording", voiceMessage: "Voice message",
+    modelChanged: "The panel default model has changed. The new model copies the tone and language of old answers.",
+    startNewChat: "New chat", retry: "Try again",
     uploadFailed: "The file upload failed.", removeFile: "Remove file", uploading: "Uploading",
     AI_NOT_CONFIGURED: "The AI connection is not ready yet. An admin must enable a Provider and set its default model. Your message was saved.",
     INSUFFICIENT_CREDITS: "You do not have enough credits. Get more credits to continue.",
@@ -57,6 +69,12 @@ const strings: Record<Language, Record<string, string>> = {
     credits: "Kredi", thinking: "Asistan yazıyor…", partial: "Yarım cevap (durduruldu)", menu: "Sohbetler", close: "Kapat", loading: "Yükleniyor…",
     more: "Daha fazla seçenek", attach: "Dosya ekle", image: "Fotoğraf veya kamera", mic: "Mikrofon", read: "Okundu", sent: "Gönderildi",
     micUnavailable: "Ses kaydı henüz etkin değil; bunun yerine bir ses dosyası ekleyebilirsiniz.",
+    micDenied: "Mikrofon izni verilmedi. Tarayıcı ayarlarından izin verip tekrar deneyin.",
+    micUnsupported: "Bu tarayıcı ses kaydını desteklemiyor. Bir ses dosyası ekleyin.",
+    micFailed: "Ses kaydı veya gönderimi başarısız oldu. Tekrar deneyin.",
+    recording: "Kaydediliyor…", stopRecording: "Kaydı bitir", voiceMessage: "Sesli mesaj",
+    modelChanged: "Panelin varsayılan modeli değişti. Yeni model eski cevapların dilini ve üslubunu kopyalar.",
+    startNewChat: "Yeni sohbet", retry: "Tekrar dene",
     uploadFailed: "Dosya yükleme başarısız oldu.", removeFile: "Dosyayı kaldır", uploading: "Yükleniyor",
     AI_NOT_CONFIGURED: "Yapay zekâ bağlantısı henüz hazır değil. Yönetici bir sağlayıcıyı etkinleştirip varsayılan modelini ayarlamalı. Mesajınız kaydedildi.",
     INSUFFICIENT_CREDITS: "Krediniz yetersiz. Devam etmek için kredi alın.",
@@ -86,6 +104,14 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<PendingFile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  // Set when the last upload failed: the same files stay in the list, so one tap tries again.
+  const [retryAction, setRetryAction] = useState<null | (() => void)>(null);
+  // A conversation keeps the model it started with; the panel warns when the default has changed.
+  const [conversationModel, setConversationModel] = useState<string | null>(null);
+  const [currentModel, setCurrentModel] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const activeIdRef = useRef<string | undefined>(undefined);
@@ -120,9 +146,11 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     try {
       const response = await authenticatedFetch(`/api/v1/conversations/${id}/messages?limit=200`);
       if (!response.ok) return;
-      const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; metadata?: { partial?: boolean } | null }> };
+      const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; modelFingerprint?: string | null; metadata?: { partial?: boolean } | null }> };
       if (activeIdRef.current !== id) return;
       const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
+      const lastAnswer = [...rows].reverse().find(m => m.actor === "assistant" && m.modelFingerprint);
+      setConversationModel(lastAnswer?.modelFingerprint ?? null);
       // A member message counts as read once the assistant has answered after it (server data).
       setMessages(rows.map((m, index) => ({
         id: m.id,
@@ -148,7 +176,15 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     void openConversation(conversations[0].id);
   }, [conversations, activeId, search, showArchived, openConversation]);
 
+  const loadCurrentModel = useCallback(async () => {
+    const response = await authenticatedFetch("/api/v1/chat/current-model");
+    if (!response.ok) return;
+    const payload = (await response.json()) as { fingerprint: string | null };
+    setCurrentModel(payload.fingerprint ?? null);
+  }, []);
+
   useEffect(() => { void loadBalance(); }, [loadBalance]);
+  useEffect(() => { void loadCurrentModel(); }, [loadCurrentModel]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages]);
 
   // The composer grows with the text, up to a limit, then scrolls.
@@ -162,6 +198,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const newChat = () => {
     abortRef.current?.abort();
     setActiveId(undefined);
+    setConversationModel(null);
     setMessages([]);
     setSidebarOpen(false);
     setMenuOpen(false);
@@ -201,8 +238,9 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       setSending(false);
       void loadConversations();
       void loadBalance();
+      void loadCurrentModel();
     }
-  }, [errorText, loadBalance, loadConversations, t]);
+  }, [errorText, loadBalance, loadConversations, loadCurrentModel, t]);
 
   const send = async () => {
     const text = draft.trim();
@@ -221,11 +259,14 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       }
     } catch (error) {
       setNotice(error instanceof UploadError ? uploadMessage(language, error.code) : t("uploadFailed"));
+      setRetryAction(() => () => { setNotice(null); void send(); });
       setSending(false);
       return;
     }
     setPending([]);
     setDraft("");
+    setNotice(null);
+    setRetryAction(null);
     setSending(false);
     setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: names }]);
     await run({ message: text || (names.length ? `فایل پیوست: ${names.join(", ")}` : ""), attachmentIds });
@@ -255,6 +296,71 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     }
     setPending(current => [...current, ...next].slice(0, 5));
     setMenuOpen(false);
+  };
+
+  const sendVoice = async (file: File) => {
+    setSending(true);
+    setNotice(null);
+    setRetryAction(null);
+    let attachmentId: string | null = null;
+    try {
+      const uploaded = await uploadFile(file, { conversationId: activeIdRef.current });
+      attachmentId = uploaded.id;
+    } catch (error) {
+      setNotice(error instanceof UploadError ? uploadMessage(language, error.code) : t("micFailed"));
+      setRetryAction(() => () => { void sendVoice(file); });
+      setSending(false);
+      return;
+    }
+    // A transcription model in the voice category turns the audio into text for the model.
+    let transcript = "";
+    try {
+      const response = await authenticatedFetch("/api/v1/voice/transcribe", { method: "POST", body: JSON.stringify({ fileId: attachmentId }) });
+      if (response.ok) {
+        const payload = (await response.json()) as { text?: string | null };
+        transcript = payload.text?.trim() ?? "";
+      }
+    } catch { /* the audio itself is still attached */ }
+    const label = t("voiceMessage");
+    const text = transcript ? `${label}\n${transcript}` : label;
+    setSending(false);
+    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: [file.name] }]);
+    await run({ message: text, attachmentIds: attachmentId ? [attachmentId] : [] });
+  };
+
+  const startRecording = async () => {
+    setMenuOpen(false);
+    setNotice(null);
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setNotice(t("micUnsupported"));
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg"]
+        .find(type => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type)) ?? "";
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      chunksRef.current = [];
+      recorder.ondataavailable = event => { if (event.data.size > 0) chunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        stream.getTracks().forEach(track => track.stop());
+        const type = recorder.mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type });
+        chunksRef.current = [];
+        void sendVoice(new File([blob], `voice-${Date.now()}.${type.includes("ogg") ? "ogg" : "webm"}`, { type }));
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      setNotice(t("micDenied"));
+    }
+  };
+
+  const stopRecording = () => {
+    setRecording(false);
+    recorderRef.current?.stop();
+    recorderRef.current = null;
   };
 
   const copyText = async (id: string, text: string) => {
@@ -370,7 +476,25 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         </div>
 
         <div className="skc-composer-wrap">
-          {notice && <div className="skc-notice" role="alert">{notice}<button aria-label={t("close")} onClick={() => setNotice(null)}><X size={13} /></button></div>}
+          {notice && (
+            <div className="skc-notice is-error" role="alert">
+              <span dir="auto">{notice}</span>
+              {retryAction && <button className="skc-retry" onClick={() => retryAction()}>{t("retry")}</button>}
+              <button aria-label={t("close")} onClick={() => { setNotice(null); setRetryAction(null); }}><X size={13} /></button>
+            </div>
+          )}
+          {recording && (
+            <div className="skc-notice" role="status">
+              <span className="skc-recording"><i />{t("recording")}</span>
+              <button className="skc-retry" onClick={stopRecording}>{t("stopRecording")}</button>
+            </div>
+          )}
+          {Boolean(activeId && conversationModel && currentModel && conversationModel !== currentModel) && (
+            <div className="skc-model-change" role="status">
+              <span>{t("modelChanged")}</span>
+              <button onClick={newChat}>{t("startNewChat")}</button>
+            </div>
+          )}
           {pending.length > 0 && (
             <div className="skc-attachments">
               {pending.map(item => (
@@ -392,7 +516,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
                 <div className="skc-menu" role="menu">
                   <button role="menuitem" onClick={() => fileInputRef.current?.click()}><Paperclip size={15} />{t("attach")}</button>
                   <button role="menuitem" onClick={() => imageInputRef.current?.click()}><ImageIcon size={15} />{t("image")}</button>
-                  <button role="menuitem" onClick={() => { setMenuOpen(false); setNotice(t("micUnavailable")); }}><Mic size={15} />{t("mic")}</button>
+                  <button role="menuitem" onClick={() => void startRecording()}><Mic size={15} />{t("mic")}</button>
                   <button role="menuitem" onClick={newChat}><Smartphone size={15} />{t("newChat")}</button>
                 </div>
               )}

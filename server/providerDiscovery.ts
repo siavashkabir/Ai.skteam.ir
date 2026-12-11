@@ -1,5 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "./supabase";
+import { MODEL_CATEGORIES } from "./modelCatalog";
+
+/** Old single category names map onto the six categories the panel uses. */
+const legacyCategory = (value: string): string =>
+  value === "content" || value === "other" ? "chat"
+    : value === "media" ? "video"
+      : value === "image-media" ? "image"
+        : value === "voice-music" ? "voice"
+          : value;
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheSet } from "./turso";
 
@@ -138,7 +147,7 @@ export async function autoSelectChatModel(
   providerId: string,
 ): Promise<string | null> {
   const { data: existing } = await service
-    .from("ai_route_targets")
+    .from("ai_model_categories")
     .select("id")
     .eq("category", "chat")
     .eq("enabled", true)
@@ -164,9 +173,14 @@ export async function autoSelectChatModel(
     .eq("id", model.id);
 
   await service
-    .from("ai_route_targets")
+    .from("ai_model_categories")
+    .update({ is_default: false })
+    .eq("category", "chat")
+    .eq("is_default", true);
+  await service
+    .from("ai_model_categories")
     .upsert(
-      { category: "chat", model_id: model.id, sort_order: 10, enabled: true },
+      { category: "chat", model_id: model.id, sort_order: 10, enabled: true, is_default: true },
       { onConflict: "category,model_id" },
     );
 
@@ -256,6 +270,24 @@ export async function discoverProviderModels(
 
       if (error) {
         return { discovered: 0, autoChatModel: null, error: "MODEL_CATALOG_SAVE_FAILED" };
+      }
+
+      // The chain reads ai_model_categories, so every discovered model must enter its category list.
+      const { data: savedModels } = await service
+        .from("ai_models")
+        .select("id,category")
+        .eq("provider_connection_id", providerId)
+        .limit(500);
+      const categoryRows = (savedModels ?? [])
+        .map((row) => ({
+          model_id: String((row as { id: string }).id),
+          category: legacyCategory(String((row as { category?: string }).category ?? "chat")),
+          sort_order: 100,
+          enabled: true,
+        }))
+        .filter((row) => MODEL_CATEGORIES.includes(row.category as never));
+      if (categoryRows.length > 0) {
+        await service.from("ai_model_categories").upsert(categoryRows, { onConflict: "category,model_id" });
       }
 
       await cacheSet(

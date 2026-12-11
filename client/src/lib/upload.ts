@@ -110,13 +110,23 @@ export async function uploadFile(
     const payload = (await issued.json().catch(() => ({}))) as { error?: string };
     throw new UploadError(payload.error ?? "UPLOAD_URL_FAILED");
   }
-  const ticket = (await issued.json()) as { path: string; token: string };
+  const ticket = (await issued.json()) as { path: string; token: string; signedUrl?: string };
 
   options.onStage?.("uploading", 20);
-  const uploaded = await supabase.storage
-    .from("sk-private-files")
-    .uploadToSignedUrl(ticket.path, ticket.token, file, { contentType: type });
-  if (uploaded.error) throw new UploadError("UPLOAD_URL_FAILED");
+  // The bytes go straight to the private bucket with the one-time URL. A plain PUT works with
+  // every storage-js version and reports the real status when it fails.
+  if (!ticket.signedUrl) throw new UploadError("UPLOAD_URL_FAILED");
+  let uploaded: Response;
+  try {
+    uploaded = await fetch(ticket.signedUrl, {
+      method: "PUT",
+      headers: { "content-type": type, "x-upsert": "false" },
+      body: file,
+    });
+  } catch {
+    throw new UploadError("NETWORK");
+  }
+  if (!uploaded.ok) throw new UploadError(uploaded.status === 413 ? "FILE_TOO_LARGE" : "UPLOAD_URL_FAILED");
   options.onStage?.("uploading", 80);
 
   options.onStage?.("recording", 90);
