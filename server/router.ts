@@ -20,6 +20,12 @@ export interface RouterDeps {
 }
 
 export type RouterLimits = { maxAttempts: number; maxKeysPerTarget: number };
+/**
+ * Optional check on a full answer (for example: is it in the panel language?).
+ * A failed check drops the answer before it is shown and the next model is tried, silently.
+ * When this is set the answer is collected first, then shown as one piece.
+ */
+export type RouterOptions = { acceptText?: (text: string, messages: ModelMessage[]) => boolean };
 /** A Worker may only make a limited number of outgoing requests; each attempt costs about three. */
 export const DEFAULT_LIMITS: RouterLimits = { maxAttempts: 6, maxKeysPerTarget: 3 };
 
@@ -44,7 +50,7 @@ function classify(error: unknown): { status: number; outcome: Outcome; report: b
  *   models in order -> for each model: keys round-robin (retry the next key on 429/5xx/401/403) -> next model.
  * Failover only happens while nothing has been streamed to the member yet.
  */
-export function createRouter(deps: RouterDeps, chain: Target[], limits: RouterLimits = DEFAULT_LIMITS): Router {
+export function createRouter(deps: RouterDeps, chain: Target[], limits: RouterLimits = DEFAULT_LIMITS, options: RouterOptions = {}): Router {
   return async (messages, signal, onDelta) => {
     if (chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
     let attempts = 0;
@@ -69,6 +75,14 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits: RouterLi
         if (!apiKey) { decryptFailures++; continue; } // a configuration problem, not the key's health
 
         try {
+          if (options.acceptText && !emitted) {
+            // The answer is held back until the guard passes, so a wrong answer is never shown.
+            const held = await deps.callOnce({ target, apiKey, messages, signal });
+            await report(claim.id, { status: 200, tokens: held.usage.totalTokens });
+            if (!options.acceptText(held.text, messages)) break; // wrong language: try the next model
+            guarded?.(held.text);
+            return { ...held, target, keyId: claim.id, attempts };
+          }
           const result = await deps.callOnce({ target, apiKey, messages, signal, onDelta: guarded });
           await report(claim.id, { status: 200, tokens: result.usage.totalTokens });
           return { ...result, target, keyId: claim.id, attempts };

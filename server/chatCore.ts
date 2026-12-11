@@ -30,7 +30,7 @@ export interface ChatStore {
 }
 
 export type Tuning = { temperature: number; topP: number; maxTokens: number };
-export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number> };
+export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string };
 /** The credit rate for this model: its own price when set, otherwise the global rate. */
 export function resolveModelRate(modelCredits: Record<string, number> | undefined, model: string, fallback: number): number {
   const own = modelCredits?.[model];

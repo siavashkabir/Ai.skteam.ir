@@ -217,6 +217,97 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
     return c.json({ ticket: data });
   });
 
+  // ---- One ticket as a conversation: thread, admin answer, status ------------------------------
+  app.get("/api/admin/inbox/:id", async c => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_TICKET" }, 400);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: ticket, error } = await svc.from("support_tickets").select("*").eq("id", id).maybeSingle();
+    if (error) return c.json({ error: "TICKET_READ_FAILED" }, 502);
+    if (!ticket) return c.json({ error: "TICKET_NOT_FOUND" }, 404);
+    const [{ data: messages }, { data: member }] = await Promise.all([
+      svc.from("support_ticket_messages").select("id,author_kind,author_id,body,created_at").eq("ticket_id", id).order("created_at", { ascending: true }).limit(500),
+      svc.from("profiles").select("id,display_name").eq("id", ticket.owner_id).maybeSingle(),
+    ]);
+    return c.json({
+      ticket: { ...ticket, member_name: member?.display_name ?? null },
+      messages: messages ?? [],
+    });
+  });
+
+  app.post("/api/admin/inbox/:id/reply", async c => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_TICKET" }, 400);
+    const body = await readBody(c);
+    const message = text(body.body, 8_000);
+    if (!message) return c.json({ error: "EMPTY_REPLY" }, 400);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: ticket } = await svc.from("support_tickets").select("id,status").eq("id", id).maybeSingle();
+    if (!ticket) return c.json({ error: "TICKET_NOT_FOUND" }, 404);
+
+    const { data: saved, error } = await svc
+      .from("support_ticket_messages")
+      .insert({ ticket_id: id, author_kind: "admin", author_id: auth.user.id, body: message })
+      .select("id,author_kind,body,created_at")
+      .single();
+    if (error || !saved) return c.json({ error: "TICKET_REPLY_FAILED" }, 502);
+
+    const nextStatus = TICKET_STATUSES.has(body.status) ? body.status : "pending";
+    await svc
+      .from("support_tickets")
+      .update({ status: nextStatus, reply: message, replied_at: new Date().toISOString() })
+      .eq("id", id);
+    await auth.client.from("audit_logs").insert({
+      actor_id: auth.user.id,
+      action: "admin.ticket.reply",
+      metadata: { ticket_id: id, status: nextStatus },
+    });
+    return c.json({ message: saved, status: nextStatus }, 201);
+  });
+
+  // ---- Member side of the same thread ------------------------------------------------------------
+  app.get("/api/support/tickets/:id", async c => {
+    const session = await requireMember(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_TICKET" }, 400);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: ticket } = await svc.from("support_tickets").select("id,subject,body,status,created_at").eq("id", id).eq("owner_id", session.user.id).maybeSingle();
+    if (!ticket) return c.json({ error: "TICKET_NOT_FOUND" }, 404);
+    const { data: messages } = await svc
+      .from("support_ticket_messages")
+      .select("id,author_kind,body,created_at")
+      .eq("ticket_id", id)
+      .order("created_at", { ascending: true })
+      .limit(500);
+    return c.json({ ticket, messages: messages ?? [] });
+  });
+
+  app.post("/api/support/tickets/:id/messages", async c => {
+    const session = await requireMember(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_TICKET" }, 400);
+    const body = await readBody(c);
+    const message = text(body.body, 8_000);
+    if (!message) return c.json({ error: "EMPTY_REPLY" }, 400);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: ticket } = await svc.from("support_tickets").select("id").eq("id", id).eq("owner_id", session.user.id).maybeSingle();
+    if (!ticket) return c.json({ error: "TICKET_NOT_FOUND" }, 404);
+    const { data: saved, error } = await svc
+      .from("support_ticket_messages")
+      .insert({ ticket_id: id, author_kind: "member", author_id: session.user.id, body: message })
+      .select("id,author_kind,body,created_at")
+      .single();
+    if (error || !saved) return c.json({ error: "TICKET_REPLY_FAILED" }, 502);
+    await svc.from("support_tickets").update({ status: "open" }).eq("id", id);
+    return c.json({ message: saved }, 201);
+  });
+
   // ---- Broadcast: one message to every member's inbox ------------------------------------------
   app.get("/api/broadcast", async c => {
     const auth = await requireAdmin(c);
