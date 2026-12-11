@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clock3, RefreshCw, Sparkles, XCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Clock3, Download, FolderPlus, RefreshCw, Sparkles, XCircle, X } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
-import type { JobState } from "@/types/studio";
+import type { JobState, StudioModeProps } from "@/types/studio";
+import { uploadFile, uploadMessage, UploadError } from "@/lib/upload";
 
 export interface MediaField {
   name: string;
@@ -11,160 +12,254 @@ export interface MediaField {
   placeholder?: string;
 }
 
-interface Props {
+interface Props extends StudioModeProps {
   title: string;
   intro: string;
   fields: MediaField[];
   submitLabel: string;
   endpoint: string;
   disabledNote: string;
+  kind: "image.generate" | "video.generate" | "music.generate";
+  specFields?: MediaField[];
 }
 
-type MediaJob = {
-  id: string;
-  status: string;
-  progress: number;
-  error: string | null;
-};
+type MediaJob = { id: string; status: string; progress: number; error: string | null; estimated_credits: number | null; kind: string; created_at?: string };
+type Output = { id: string; kind: string; mime_type: string; size_bytes: number | null; url: string | null; width?: number | null; height?: number | null; duration_seconds?: number | null };
 
-export function MediaModeBase({
-  title,
-  intro,
-  fields,
-  submitLabel,
-  endpoint,
-  disabledNote,
-}: Props) {
+const strings = {
+  fa: {
+    statusQueued: "در صف اجرا", statusRunning: "در حال ساخت", statusSucceeded: "آماده شد", statusFailed: "ساخت انجام نشد", statusCancelled: "لغو شد", statusReserved: "رزرو اعتبار",
+    cancel: "لغو کار", retry: "بررسی دوباره", estimate: "هزینهٔ تخمینی", credits: "اعتبار", download: "دانلود", save: "ذخیره در فایل‌های من", saved: "در فایل‌های من ذخیره شد.",
+    empty: "هنوز کاری در این بخش نیست.", queue: "کارهای اخیر", formError: "درخواست ثبت نشد. دوباره تلاش کنید.", network: "ارتباط برقرار نشد.",
+    noOutput: "فایلی برای این کار ثبت نشده است.", providerOff: "ارائه‌دهندهٔ این بخش متصل نیست؛ دکمهٔ ساخت تا اتصال غیرفعال است.",
+    attach: "افزودن فایل مرجع", attached: "فایل مرجع", removeFile: "حذف فایل", output: "خروجی", duration: "مدت", size: "حجم",
+  },
+  en: {
+    statusQueued: "Queued", statusRunning: "Creating", statusSucceeded: "Ready", statusFailed: "Creation failed", statusCancelled: "Cancelled", statusReserved: "Reserving credits",
+    cancel: "Cancel job", retry: "Check again", estimate: "Estimated cost", credits: "credits", download: "Download", save: "Save to my files", saved: "Saved to your files.",
+    empty: "No jobs in this section yet.", queue: "Recent jobs", formError: "The request was not created. Try again.", network: "The connection failed.",
+    noOutput: "No file was recorded for this job.", providerOff: "The provider for this section is not connected; the create button stays disabled until it is.",
+    attach: "Add reference file", attached: "Reference file", removeFile: "Remove file", output: "Output", duration: "Duration", size: "Size",
+  },
+  tr: {
+    statusQueued: "Sırada", statusRunning: "Oluşturuluyor", statusSucceeded: "Hazır", statusFailed: "Oluşturma başarısız", statusCancelled: "İptal edildi", statusReserved: "Kredi ayrılıyor",
+    cancel: "İşi iptal et", retry: "Tekrar kontrol et", estimate: "Tahmini maliyet", credits: "kredi", download: "İndir", save: "Dosyalarıma kaydet", saved: "Dosyalarınıza kaydedildi.",
+    empty: "Bu bölümde henüz iş yok.", queue: "Son işler", formError: "İstek oluşturulamadı. Tekrar deneyin.", network: "Bağlantı kurulamadı.",
+    noOutput: "Bu iş için dosya kaydedilmedi.", providerOff: "Bu bölümün sağlayıcısı bağlı değil; bağlanana kadar oluştur düğmesi kapalıdır.",
+    attach: "Referans dosya ekle", attached: "Referans dosya", removeFile: "Dosyayı kaldır", output: "Çıktı", duration: "Süre", size: "Boyut",
+  },
+} as const;
+
+function formatBytes(bytes: number | null | undefined): string {
+  const value = Number(bytes ?? 0);
+  if (!value) return "—";
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${value} B`;
+}
+
+export function MediaModeBase({ language, title, intro, fields, specFields = [], submitLabel, endpoint, disabledNote, kind }: Props) {
+  const t = (key: keyof (typeof strings)["fa"]) => strings[language][key] ?? strings.fa[key];
   const [values, setValues] = useState<Record<string, string>>({});
+  const [spec, setSpec] = useState<Record<string, string>>({});
   const [state, setState] = useState<JobState>("idle");
-  const [note, setNote] = useState("");
   const [job, setJob] = useState<MediaJob | null>(null);
+  const [outputs, setOutputs] = useState<Output[]>([]);
+  const [queue, setQueue] = useState<MediaJob[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<{ id: string; name: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => {
-    if (!job?.id) return;
-    const response = await authenticatedFetch(`/api/media/jobs/${job.id}`);
+  const loadQueue = useCallback(async () => {
+    const response = await authenticatedFetch("/api/media/jobs");
+    if (!response.ok) return;
+    const payload = (await response.json()) as { jobs: MediaJob[] };
+    setQueue(payload.jobs.slice(0, 8));
+  }, []);
+
+  const loadOutputs = useCallback(async (jobId: string) => {
+    const response = await authenticatedFetch(`/api/media/jobs/${jobId}/outputs`);
+    if (!response.ok) return;
+    const payload = (await response.json()) as { outputs: Output[] };
+    setOutputs(payload.outputs);
+  }, []);
+
+  const refresh = useCallback(async (jobId: string) => {
+    const response = await authenticatedFetch(`/api/media/jobs/${jobId}`);
     if (!response.ok) return;
     const payload = (await response.json()) as { job: MediaJob };
     setJob(payload.job);
+    if (payload.job.status === "succeeded") { setState("succeeded"); void loadOutputs(jobId); }
+    else if (payload.job.status === "failed") { setState("failed"); setNotice(payload.job.error ?? t("statusFailed")); }
+    else if (payload.job.status === "cancelled") { setState("failed"); setNotice(t("statusCancelled")); }
+    else if (payload.job.status === "running") setState("running");
+    else setState("queued");
+  }, [loadOutputs, t]);
 
-    if (payload.job.status === "succeeded") {
-      setState("succeeded");
-    } else if (["failed", "cancelled"].includes(payload.job.status)) {
-      setState("failed");
-      setNote(payload.job.error ?? payload.job.status);
-    } else if (payload.job.status === "running") {
-      setState("running");
-    } else {
-      setState("queued");
-    }
-  }, [job?.id]);
+  useEffect(() => { void loadQueue(); }, [loadQueue]);
+
+  useEffect(() => {
+    void (async () => {
+      const response = await authenticatedFetch(`/api/media/estimate?kind=${kind}&variants=1`);
+      if (!response.ok) return;
+      const payload = (await response.json()) as { credits: number };
+      setEstimate(payload.credits);
+    })();
+  }, [kind]);
 
   useEffect(() => {
     if (!job?.id) return;
     if (["succeeded", "failed", "cancelled"].includes(job.status)) return;
-    const timer = window.setInterval(() => void refresh(), 2500);
+    const timer = window.setInterval(() => void refresh(job.id), 3000);
     return () => window.clearInterval(timer);
   }, [job?.id, job?.status, refresh]);
 
-  const submit = async () => {
-    setState("queued");
-    setNote("");
+  const attach = async (file?: File) => {
+    if (!file) return;
     try {
-      const response = await authenticatedFetch(endpoint, {
-        method: "POST",
-        body: JSON.stringify({ ...values, idempotencyKey: crypto.randomUUID() }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        job?: MediaJob;
-        error?: string;
-      };
-
-      if (response.status === 501 || response.status === 503) {
-        setState("idle");
-        setNote(disabledNote);
-        return;
-      }
-      if (!response.ok || !payload.job) {
-        setState("failed");
-        setNote(payload.error ?? "MEDIA_JOB_CREATE_FAILED");
-        return;
-      }
-
-      setJob(payload.job);
-      setState("queued");
-    } catch {
-      setState("failed");
-      setNote("NETWORK_ERROR");
+      const uploaded = await uploadFile(file);
+      setSource({ id: uploaded.id, name: uploaded.name });
+    } catch (error) {
+      setNotice(error instanceof UploadError ? uploadMessage(language, error.code) : t("network"));
     }
   };
 
-  const StateIcon =
-    state === "succeeded" ? CheckCircle2 : state === "failed" ? XCircle : state === "running" ? RefreshCw : Clock3;
+  const submit = async () => {
+    setState("queued");
+    setNotice(null);
+    setOutputs([]);
+    setBusy(true);
+    try {
+      const response = await authenticatedFetch(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ ...values, ...spec, spec, attachmentIds: source ? [source.id] : undefined, idempotencyKey: crypto.randomUUID() }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { job?: MediaJob; error?: string };
+      if (response.status === 501 || response.status === 503) { setState("idle"); setNotice(disabledNote); return; }
+      if (!response.ok || !payload.job) { setState("failed"); setNotice(t("formError")); return; }
+      setJob(payload.job);
+      setState("queued");
+      void loadQueue();
+    } catch {
+      setState("failed");
+      setNotice(t("network"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (!job?.id) return;
+    const response = await authenticatedFetch(`/api/media/jobs/${job.id}/cancel`, { method: "POST" });
+    if (response.ok) { setState("failed"); setNotice(t("statusCancelled")); void loadQueue(); }
+  };
+
+  const saveToFiles = async (outputId: string) => {
+    if (!job?.id) return;
+    const response = await authenticatedFetch(`/api/media/jobs/${job.id}/outputs/${outputId}/save`, { method: "POST" });
+    setNotice(response.ok ? t("saved") : t("formError"));
+  };
+
+  const statusText = {
+    idle: "", queued: t("statusQueued"), running: t("statusRunning"), waiting: t("statusReserved"),
+    succeeded: t("statusSucceeded"), failed: t("statusFailed"),
+  }[state] ?? "";
+
+  const renderField = (field: MediaField, value: string, onChange: (next: string) => void, keyPrefix = "") => (
+    <div className="sk-studio-field" key={`${keyPrefix}${field.name}`}>
+      <label htmlFor={`${keyPrefix}${field.name}`}>{field.label}</label>
+      {field.type === "textarea" ? (
+        <textarea id={`${keyPrefix}${field.name}`} rows={3} placeholder={field.placeholder ?? ""} value={value} onChange={event => onChange(event.target.value)} />
+      ) : field.type === "select" ? (
+        <select id={`${keyPrefix}${field.name}`} value={value} onChange={event => onChange(event.target.value)}>
+          <option value="">—</option>
+          {field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      ) : (
+        <input id={`${keyPrefix}${field.name}`} type={field.type} placeholder={field.placeholder ?? ""} value={value} onChange={event => onChange(event.target.value)} />
+      )}
+    </div>
+  );
 
   return (
     <div className="sk-media-mode">
-      <div className="sk-media-mode-head">
-        <strong>{title}</strong>
-        <p>{intro}</p>
-      </div>
+      <div className="sk-media-mode-head"><strong>{title}</strong><p>{intro}</p></div>
 
       <div className="sk-media-mode-form">
-        {fields.map((field) => (
-          <div className="sk-studio-field" key={field.name}>
-            <label>{field.label}</label>
-            {field.type === "textarea" ? (
-              <textarea
-                rows={4}
-                placeholder={field.placeholder ?? ""}
-                value={values[field.name] ?? ""}
-                onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
-              />
-            ) : field.type === "select" ? (
-              <select
-                value={values[field.name] ?? ""}
-                onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
-              >
-                <option value="">—</option>
-                {field.options?.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                type={field.type}
-                placeholder={field.placeholder ?? ""}
-                value={values[field.name] ?? ""}
-                onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
-              />
-            )}
-          </div>
-        ))}
+        {fields.map(field => renderField(field, values[field.name] ?? "", next => setValues({ ...values, [field.name]: next })))}
 
-        <button
-          className="sk-primary"
-          disabled={state === "queued" || state === "running"}
-          onClick={() => void submit()}
-        >
-          <Sparkles size={15} />
-          {submitLabel}
-        </button>
+        {specFields.length > 0 && (
+          <fieldset className="sk-media-spec">
+            <legend>{language === "en" ? "Output format" : language === "tr" ? "Çıktı biçimi" : "فرمت خروجی"}</legend>
+            {specFields.map(field => renderField(field, spec[field.name] ?? "", next => setSpec({ ...spec, [field.name]: next }), "spec-"))}
+          </fieldset>
+        )}
+
+        <input ref={fileRef} type="file" hidden accept={kind === "image.generate" ? "image/*" : kind === "video.generate" ? "video/*" : "audio/*"} onChange={event => { void attach(event.target.files?.[0]); event.target.value = ""; }} />
+        {source ? (
+          <div className="sk-media-source"><span>{t("attached")}: {source.name}</span><button onClick={() => setSource(null)} aria-label={t("removeFile")}><X size={13} /></button></div>
+        ) : (
+          <button className="sk-ghost" onClick={() => fileRef.current?.click()}>{t("attach")}</button>
+        )}
+
+        <div className="sk-media-actions">
+          <button className="sk-primary" disabled={busy || state === "queued" || state === "running"} onClick={() => void submit()}>
+            <Sparkles size={15} />{submitLabel}
+          </button>
+          {estimate !== null && <span className="sk-media-cost">{t("estimate")}: <strong>{estimate.toLocaleString(language === "fa" ? "fa-IR" : language)}</strong> {t("credits")}</span>}
+        </div>
 
         {state !== "idle" && (
-          <div className={`sk-media-progress is-${state}`}>
-            <StateIcon size={15} className={state === "running" ? "spin" : ""} />
-            <span>{state}</span>
+          <div className={`sk-media-progress is-${state}`} role="status">
+            <Clock3 size={15} className={state === "running" ? "spin" : ""} />
+            <span>{statusText}</span>
             <progress max={100} value={job?.progress ?? 0} />
-            {job && (
-              <button onClick={() => void refresh()}>
-                <RefreshCw size={13} />
-              </button>
+            {(state === "queued" || state === "running") && job && (
+              <button className="sk-ghost" onClick={() => void cancel()}><XCircle size={13} />{t("cancel")}</button>
             )}
+            {job && <button className="sk-ghost" onClick={() => void refresh(job.id)} aria-label={t("retry")}><RefreshCw size={13} /></button>}
           </div>
         )}
 
-        {note && <div className="sk-badge-pending">{note}</div>}
+        {notice && <div className="sk-media-notice" role="alert">{notice}</div>}
+
+        {state === "succeeded" && (
+          <div className="sk-media-results">
+            {outputs.length === 0 && <p className="sk-media-notice">{t("noOutput")}</p>}
+            {outputs.map(output => (
+              <article className="sk-media-card" key={output.id}>
+                <div className="sk-media-preview">
+                  {output.mime_type.startsWith("image/") && output.url && <img src={output.url} alt={t("output")} loading="lazy" />}
+                  {output.mime_type.startsWith("video/") && output.url && <video src={output.url} controls playsInline preload="metadata" />}
+                  {output.mime_type.startsWith("audio/") && output.url && <audio src={output.url} controls preload="metadata" />}
+                </div>
+                <div className="sk-media-meta">
+                  <small>{output.mime_type} · {formatBytes(output.size_bytes)}{output.width && output.height ? ` · ${output.width}×${output.height}` : ""}{output.duration_seconds ? ` · ${Math.round(output.duration_seconds)}s` : ""}</small>
+                  <div className="sk-media-buttons">
+                    {output.url
+                      ? <a className="sk-primary" href={output.url} download target="_blank" rel="noreferrer"><Download size={14} />{t("download")}</a>
+                      : <span className="sk-media-notice">{t("noOutput")}</span>}
+                    <button className="sk-ghost" onClick={() => void saveToFiles(output.id)}><FolderPlus size={14} />{t("save")}</button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="sk-media-queue">
+        <strong>{t("queue")}</strong>
+        {queue.length === 0 && <p className="sk-media-notice">{t("empty")}</p>}
+        {queue.map(row => (
+          <div className="sk-job-row" key={row.id}>
+            <span>{row.kind}</span>
+            <span className={`sk-chip is-${row.status}`}>{row.status === "succeeded" ? t("statusSucceeded") : row.status === "failed" ? t("statusFailed") : row.status === "running" ? t("statusRunning") : t("statusQueued")}</span>
+            <span>{formatBytes(null)}</span>
+          </div>
+        ))}
       </div>
     </div>
   );

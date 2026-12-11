@@ -1,0 +1,18 @@
+{
+  "name": "دستیار هوشمند SK Team",
+  "short_name": "SK Team",
+  "description": "دستیار هوشمند پنل SK Team: گفت‌وگو، ساخت عکس و ویدیو، موسیقی، صوت و کدنویسی.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0c10",
+  "theme_color": "#0a0c10",
+  "dir": "rtl",
+  "lang": "fa",
+  "icons": [
+    { "src": "/favicon.ico", "sizes": "any", "type": "image/x-icon" },
+    { "src": "/skteam-ring.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/og-image.png", "sizes": "1200x630", "type": "image/png" }
+  ]
+}

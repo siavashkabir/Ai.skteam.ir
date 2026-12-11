@@ -29,7 +29,8 @@ export interface ChatStore {
   settleUsage(input: { messageId: string; providerId: string; tokens: number; credits: number }): Promise<void>;
 }
 
-export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number };
+export type Tuning = { temperature: number; topP: number; maxTokens: number };
+export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning };
 export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string };
 export type ChatResult = {
   conversationId: string; messageId: string | null; text: string; tokens: number; partial: boolean;

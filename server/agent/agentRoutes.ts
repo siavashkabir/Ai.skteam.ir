@@ -3,6 +3,11 @@ import type { AppEnv } from "../env";
 import { ApiError, isUuid, readBody, requireUser } from "../lib/api";
 import { calculateDiffStats, validateUnifiedDiff } from "./diff";
 import { getIntegrationAdapter } from "../integrations/adapters";
+import { decryptSecret, encryptSecret } from "../providerSecrets";
+
+/** The secret only decrypts for this row: owner, workspace and provider are part of the AAD. */
+const integrationAad = (id: string, ownerId: string, workspaceId: string, provider: string) =>
+  `sk|workspace_integrations|${id}|${ownerId}|${workspaceId}|${provider}`;
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -87,20 +92,22 @@ export function registerAgentRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "INVALID_INTEGRATION" }, 400);
     }
 
-    /*
-     * encrypted_secret is only written by the server encryption helper.
-     * Until real encryption is configured the secret is not stored.
-     */
+    // The row id is generated here so the secret can be bound to it (AAD) before the insert.
+    const id = crypto.randomUUID();
+    const encrypted = await encryptSecret(secret, integrationAad(id, auth.user.id, workspaceId, provider));
+    if (!encrypted) return c.json({ error: "SECRET_ENCRYPTION_NOT_CONFIGURED" }, 503);
+
     const { data, error } = await auth.client
       .from("workspace_integrations")
       .insert({
+        id,
         owner_id: auth.user.id,
         workspace_id: workspaceId,
         provider,
         label,
         status: "inactive",
-        encrypted_secret: null,
-        config: { ...config, secretPending: true },
+        encrypted_secret: encrypted,
+        config,
       })
       .select("id,workspace_id,provider,label,status,config,last_tested_at,last_error,created_at,updated_at")
       .single();
@@ -109,13 +116,58 @@ export function registerAgentRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "INTEGRATION_CREATE_FAILED" }, 502);
     }
 
-    return c.json(
-      {
-        integration: data,
-        warning: "SECRET_NOT_STORED_UNTIL_SERVER_ENCRYPTION_IS_CONFIGURED",
-      },
-      201,
-    );
+    return c.json({ integration: data }, 201);
+  });
+
+  // Test one saved integration with its stored key (no secret travels through the browser).
+  app.post("/api/workspaces/:workspaceId/integrations/:id/test", async (c) => {
+    const auth = await requireUser(c);
+    const workspaceId = c.req.param("workspaceId");
+    const id = c.req.param("id");
+    if (!isUuid(workspaceId) || !isUuid(id)) return c.json({ error: "INVALID_INTEGRATION" }, 400);
+    await ownedWorkspace(auth.client, auth.user.id, workspaceId);
+    const { data: row } = await auth.client
+      .from("workspace_integrations")
+      .select("id,owner_id,workspace_id,provider,label,config,encrypted_secret")
+      .eq("id", id)
+      .eq("workspace_id", workspaceId)
+      .maybeSingle();
+    if (!row) return c.json({ error: "INTEGRATION_NOT_FOUND" }, 404);
+    if (!row.encrypted_secret) return c.json({ error: "SECRET_NOT_STORED" }, 409);
+    const secret = await decryptSecret(String(row.encrypted_secret), integrationAad(id, auth.user.id, workspaceId, String(row.provider)));
+    if (!secret) return c.json({ error: "SECRET_UNREADABLE" }, 409);
+    const adapter = getIntegrationAdapter(String(row.provider));
+    if (!adapter) return c.json({ error: "UNSUPPORTED_INTEGRATION" }, 400);
+    const result = await adapter.test({
+      id,
+      provider: row.provider as "github" | "gitlab" | "supabase" | "turso",
+      label: String(row.label),
+      secret,
+      config: (row.config ?? {}) as Record<string, unknown>,
+    });
+    await auth.client
+      .from("workspace_integrations")
+      .update({ status: result.ok ? "active" : "error", last_tested_at: new Date().toISOString(), last_error: result.ok ? null : result.message })
+      .eq("id", id);
+    return c.json(result, result.ok ? 200 : 422);
+  });
+
+  app.delete("/api/workspaces/:workspaceId/integrations/:id", async (c) => {
+    const auth = await requireUser(c);
+    const workspaceId = c.req.param("workspaceId");
+    const id = c.req.param("id");
+    if (!isUuid(workspaceId) || !isUuid(id)) return c.json({ error: "INVALID_INTEGRATION" }, 400);
+    const { data, error } = await auth.client
+      .from("workspace_integrations")
+      .delete()
+      .eq("id", id)
+      .eq("workspace_id", workspaceId)
+      .eq("owner_id", auth.user.id)
+      .select("id")
+      .maybeSingle();
+    if (error) return c.json({ error: "INTEGRATION_DELETE_FAILED" }, 502);
+    if (!data) return c.json({ error: "INTEGRATION_NOT_FOUND" }, 404);
+    return c.body(null, 204);
   });
 
   app.post("/api/workspaces/:workspaceId/integrations/test", async (c) => {

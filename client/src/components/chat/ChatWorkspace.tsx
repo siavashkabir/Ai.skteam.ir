@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Check, Copy, MessageSquare, Menu, Pencil, Plus, RefreshCw, Search, Send, Square, Trash2, X } from "lucide-react";
+import {
+  Archive, ArchiveRestore, Check, CheckCheck, Copy, FileText, Image as ImageIcon, Menu, MessageSquare, Mic,
+  Paperclip, Pencil, Plus, RefreshCw, Search, Send, Smartphone, Square, Trash2, X,
+} from "lucide-react";
 import { Streamdown } from "streamdown";
 import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
 import { ChatApiError, streamChat } from "@/lib/chatStream";
+import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null };
-type ChatMessage = { id: string; role: "user" | "assistant" | "error"; text: string; partial?: boolean };
+type ChatMessage = { id: string; role: "user" | "assistant" | "error"; text: string; partial?: boolean; read?: boolean; files?: string[] };
+type PendingFile = { key: string; file: File; preview: string | null; percent: number; stage: string };
 
 const strings: Record<Language, Record<string, string>> = {
   fa: {
@@ -15,7 +20,10 @@ const strings: Record<Language, Record<string, string>> = {
     heroTitle: "امروز چه کمکی می‌خواهید؟", heroText: "سؤال بپرسید، متن بنویسید یا کد بخواهید. هر پیام در حساب خصوصی شما ذخیره می‌شود.",
     placeholder: "پیام خود را بنویسید…", send: "ارسال", stop: "توقف", regenerate: "تولید دوباره", copy: "کپی", copied: "کپی شد",
     rename: "تغییر نام", archive: "بایگانی", unarchive: "خارج‌کردن از بایگانی", remove: "حذف", removeConfirm: "این گفت‌وگو برای همیشه حذف شود؟",
-    credits: "اعتبار", thinking: "در حال نوشتن…", partial: "پاسخ ناتمام (متوقف شد)", menu: "فهرست گفت‌وگوها", close: "بستن", loading: "در حال بارگذاری…",
+    credits: "اعتبار", thinking: "دستیار در حال نوشتن است…", partial: "پاسخ ناتمام (متوقف شد)", menu: "فهرست گفت‌وگوها", close: "بستن", loading: "در حال بارگذاری…",
+    more: "گزینه‌های بیشتر", attach: "پیوست فایل", image: "عکس یا دوربین", mic: "میکروفون", read: "خوانده شد", sent: "ارسال شد",
+    micUnavailable: "ارسال صدا هنوز فعال نیست؛ می‌توانید فایل صوتی را پیوست کنید.",
+    uploadFailed: "بارگذاری فایل انجام نشد.", removeFile: "حذف فایل", uploading: "در حال بارگذاری",
     AI_NOT_CONFIGURED: "اتصال هوش مصنوعی هنوز آماده نیست. مدیر باید Provider را فعال کند و مدل پیش‌فرض آن را ثبت کند. پیام شما ذخیره شد.",
     INSUFFICIENT_CREDITS: "اعتبار شما کافی نیست. برای ادامه اعتبار تهیه کنید.",
     RATE_LIMITED: "درخواست‌ها زیاد است؛ کمی صبر کنید و دوباره امتحان کنید.",
@@ -29,7 +37,10 @@ const strings: Record<Language, Record<string, string>> = {
     heroTitle: "How can I help today?", heroText: "Ask a question, write text, or request code. Every message is saved in your private account.",
     placeholder: "Write your message…", send: "Send", stop: "Stop", regenerate: "Regenerate", copy: "Copy", copied: "Copied",
     rename: "Rename", archive: "Archive", unarchive: "Unarchive", remove: "Delete", removeConfirm: "Delete this conversation permanently?",
-    credits: "Credits", thinking: "Writing…", partial: "Incomplete answer (stopped)", menu: "Conversations", close: "Close", loading: "Loading…",
+    credits: "Credits", thinking: "The assistant is writing…", partial: "Incomplete answer (stopped)", menu: "Conversations", close: "Close", loading: "Loading…",
+    more: "More options", attach: "Attach a file", image: "Photo or camera", mic: "Microphone", read: "Read", sent: "Sent",
+    micUnavailable: "Voice capture is not active yet; you can attach an audio file instead.",
+    uploadFailed: "The file upload failed.", removeFile: "Remove file", uploading: "Uploading",
     AI_NOT_CONFIGURED: "The AI connection is not ready yet. An admin must enable a Provider and set its default model. Your message was saved.",
     INSUFFICIENT_CREDITS: "You do not have enough credits. Get more credits to continue.",
     RATE_LIMITED: "Too many requests. Wait a moment and try again.",
@@ -43,7 +54,10 @@ const strings: Record<Language, Record<string, string>> = {
     heroTitle: "Bugün nasıl yardımcı olabilirim?", heroText: "Soru sorun, metin yazdırın veya kod isteyin. Her mesaj özel hesabınızda saklanır.",
     placeholder: "Mesajınızı yazın…", send: "Gönder", stop: "Durdur", regenerate: "Yeniden üret", copy: "Kopyala", copied: "Kopyalandı",
     rename: "Yeniden adlandır", archive: "Arşivle", unarchive: "Arşivden çıkar", remove: "Sil", removeConfirm: "Bu sohbet kalıcı olarak silinsin mi?",
-    credits: "Kredi", thinking: "Yazıyor…", partial: "Yarım cevap (durduruldu)", menu: "Sohbetler", close: "Kapat", loading: "Yükleniyor…",
+    credits: "Kredi", thinking: "Asistan yazıyor…", partial: "Yarım cevap (durduruldu)", menu: "Sohbetler", close: "Kapat", loading: "Yükleniyor…",
+    more: "Daha fazla seçenek", attach: "Dosya ekle", image: "Fotoğraf veya kamera", mic: "Mikrofon", read: "Okundu", sent: "Gönderildi",
+    micUnavailable: "Ses kaydı henüz etkin değil; bunun yerine bir ses dosyası ekleyebilirsiniz.",
+    uploadFailed: "Dosya yükleme başarısız oldu.", removeFile: "Dosyayı kaldır", uploading: "Yükleniyor",
     AI_NOT_CONFIGURED: "Yapay zekâ bağlantısı henüz hazır değil. Yönetici bir sağlayıcıyı etkinleştirip varsayılan modelini ayarlamalı. Mesajınız kaydedildi.",
     INSUFFICIENT_CREDITS: "Krediniz yetersiz. Devam etmek için kredi alın.",
     RATE_LIMITED: "Çok fazla istek. Biraz bekleyip tekrar deneyin.",
@@ -69,12 +83,18 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pending, setPending] = useState<PendingFile[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const activeIdRef = useRef<string | undefined>(undefined);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   activeIdRef.current = activeId;
 
-  const errorText = useCallback((code: string) => t(code) !== code ? t(code) : t("GENERIC"), [t]);
+  const errorText = useCallback((code: string) => (t(code) !== code ? t(code) : t("GENERIC")), [t]);
 
   const loadConversations = useCallback(async () => {
     const params = new URLSearchParams();
@@ -102,7 +122,15 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       if (!response.ok) return;
       const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; metadata?: { partial?: boolean } | null }> };
       if (activeIdRef.current !== id) return;
-      setMessages(payload.messages.filter(m => m.actor === "member" || m.actor === "assistant").map(m => ({ id: m.id, role: m.actor === "member" ? "user" : "assistant", text: m.body, partial: m.metadata?.partial === true })));
+      const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
+      // A member message counts as read once the assistant has answered after it (server data).
+      setMessages(rows.map((m, index) => ({
+        id: m.id,
+        role: m.actor === "member" ? "user" : "assistant",
+        text: m.body,
+        partial: m.metadata?.partial === true,
+        read: m.actor === "member" && rows.slice(index + 1).some(next => next.actor === "assistant"),
+      })));
     } finally {
       setLoadingMessages(false);
     }
@@ -121,16 +149,26 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   }, [conversations, activeId, search, showArchived, openConversation]);
 
   useEffect(() => { void loadBalance(); }, [loadBalance]);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end" }); }, [messages]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages]);
+
+  // The composer grows with the text, up to a limit, then scrolls.
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 220)}px`;
+  }, [draft]);
 
   const newChat = () => {
     abortRef.current?.abort();
     setActiveId(undefined);
     setMessages([]);
     setSidebarOpen(false);
+    setMenuOpen(false);
+    setNotice(null);
   };
 
-  const run = useCallback(async (body: { message?: string; regenerate?: boolean }) => {
+  const run = useCallback(async (body: { message?: string; regenerate?: boolean; attachmentIds?: string[] }) => {
     const client = supabase;
     const { data } = client ? await client.auth.getSession() : { data: { session: null } };
     if (!data.session) { setMessages(current => [...current, { id: `e-${Date.now()}`, role: "error", text: t("UNAUTHORIZED") }]); return; }
@@ -166,12 +204,31 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     }
   }, [errorText, loadBalance, loadConversations, t]);
 
-  const send = () => {
+  const send = async () => {
     const text = draft.trim();
-    if (!text || sending) return;
+    if ((!text && pending.length === 0) || sending) return;
+    setSending(true);
+    const names = pending.map(item => item.file.name);
+    // Upload first: a file that fails to upload must not send a half message.
+    let attachmentIds: string[] = [];
+    try {
+      for (const [index, item] of pending.entries()) {
+        const uploaded = await uploadFile(item.file, {
+          conversationId: activeIdRef.current,
+          onStage: (_stage, percent) => setPending(current => current.map((row, position) => position === index ? { ...row, percent } : row)),
+        });
+        attachmentIds.push(uploaded.id);
+      }
+    } catch (error) {
+      setNotice(error instanceof UploadError ? uploadMessage(language, error.code) : t("uploadFailed"));
+      setSending(false);
+      return;
+    }
+    setPending([]);
     setDraft("");
-    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text }]);
-    void run({ message: text });
+    setSending(false);
+    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: names }]);
+    await run({ message: text || (names.length ? `فایل پیوست: ${names.join(", ")}` : ""), attachmentIds });
   };
 
   const regenerate = () => {
@@ -182,6 +239,22 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       return copy;
     });
     void run({ regenerate: true });
+  };
+
+  const addFiles = (files: FileList | null) => {
+    if (!files?.length) return;
+    const next: PendingFile[] = [];
+    for (const file of Array.from(files).slice(0, 5)) {
+      next.push({
+        key: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+        percent: 0,
+        stage: "",
+      });
+    }
+    setPending(current => [...current, ...next].slice(0, 5));
+    setMenuOpen(false);
   };
 
   const copyText = async (id: string, text: string) => {
@@ -210,9 +283,12 @@ export default function ChatWorkspace({ language }: { language: Language }) {
 
   const lastAssistantIndex = useMemo(() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "assistant") return i; return -1; }, [messages]);
   const canRegenerate = Boolean(!sending && activeId && lastAssistantIndex === messages.length - 1 && messages.length > 0);
+  const lastUserIndex = useMemo(() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "user") return i; return -1; }, [messages]);
 
   return (
     <div className={`skc-shell${sidebarOpen ? " skc-open" : ""}`}>
+      <input ref={fileInputRef} type="file" hidden multiple accept="image/*,video/*,audio/*,text/*,.pdf,.zip,.json" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
+      <input ref={imageInputRef} type="file" hidden accept="image/*" capture="environment" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
       {sidebarOpen && <button className="skc-backdrop" aria-label={t("close")} onClick={() => setSidebarOpen(false)} />}
       <aside className="skc-side" aria-label={t("menu")}>
         <div className="skc-side-top">
@@ -250,6 +326,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         <div className="skc-top">
           <button className="skc-icon skc-only-mobile" aria-label={t("menu")} onClick={() => setSidebarOpen(true)}><Menu size={18} /></button>
           <strong dir="auto">{conversations.find(c => c.id === activeId)?.title ?? t("newChat")}</strong>
+          {sending && <span className="skc-typing" role="status" aria-live="polite"><i /><i /><i /><span>{t("thinking")}</span></span>}
         </div>
         <div className="skc-scroll">
           {messages.length === 0 && !loadingMessages && (
@@ -259,7 +336,20 @@ export default function ChatWorkspace({ language }: { language: Language }) {
           <div className="skc-messages">
             {messages.map((message, index) => (
               <div key={message.id} className={`skc-msg skc-${message.role}`}>
-                {message.role === "user" && <div className="skc-bubble" dir="auto">{message.text}</div>}
+                {message.role === "user" && (
+                  <>
+                    <div className="skc-bubble" dir="auto">{message.text}</div>
+                    {message.files && message.files.length > 0 && (
+                      <div className="skc-msg-files">{message.files.map(name => <span key={name}><FileText size={12} />{name}</span>)}</div>
+                    )}
+                    {index === lastUserIndex && (
+                      <div className="skc-read" aria-label={message.read ? t("read") : t("sent")}>
+                        {message.read ? <CheckCheck size={13} /> : <Check size={13} />}
+                        <span>{message.read ? t("read") : t("sent")}</span>
+                      </div>
+                    )}
+                  </>
+                )}
                 {message.role === "error" && <div className="skc-error" role="alert">{message.text}</div>}
                 {message.role === "assistant" && (
                   <div className="skc-answer" dir="auto">
@@ -278,12 +368,49 @@ export default function ChatWorkspace({ language }: { language: Language }) {
             <div ref={bottomRef} />
           </div>
         </div>
-        <div className="skc-composer">
-          <textarea value={draft} rows={2} dir="auto" placeholder={t("placeholder")} onChange={event => setDraft(event.target.value)}
-            onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
-          {sending
-            ? <button className="skc-send is-stop" onClick={() => abortRef.current?.abort()} aria-label={t("stop")}><Square size={16} /> {t("stop")}</button>
-            : <button className="skc-send" onClick={send} disabled={!draft.trim()} aria-label={t("send")}><Send size={16} /> {t("send")}</button>}
+
+        <div className="skc-composer-wrap">
+          {notice && <div className="skc-notice" role="alert">{notice}<button aria-label={t("close")} onClick={() => setNotice(null)}><X size={13} /></button></div>}
+          {pending.length > 0 && (
+            <div className="skc-attachments">
+              {pending.map(item => (
+                <div className="skc-attachment" key={item.key}>
+                  {item.preview ? <img src={item.preview} alt={item.file.name} /> : <span className="skc-attachment-icon">{item.file.type.startsWith("audio/") ? <Mic size={16} /> : item.file.type.startsWith("image/") ? <ImageIcon size={16} /> : <FileText size={16} />}</span>}
+                  <div className="skc-attachment-meta">
+                    <strong dir="auto">{item.file.name}</strong>
+                    <small>{formatBytes(item.file.size)}{item.percent > 0 && item.percent < 100 ? ` · ${item.percent}%` : ""}</small>
+                  </div>
+                  <button aria-label={t("removeFile")} onClick={() => setPending(current => current.filter(row => row.key !== item.key))}><X size={13} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="skc-composer">
+            <div className="skc-plus">
+              <button className="skc-icon skc-plus-button" aria-label={t("more")} aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}><Plus size={18} /></button>
+              {menuOpen && (
+                <div className="skc-menu" role="menu">
+                  <button role="menuitem" onClick={() => fileInputRef.current?.click()}><Paperclip size={15} />{t("attach")}</button>
+                  <button role="menuitem" onClick={() => imageInputRef.current?.click()}><ImageIcon size={15} />{t("image")}</button>
+                  <button role="menuitem" onClick={() => { setMenuOpen(false); setNotice(t("micUnavailable")); }}><Mic size={15} />{t("mic")}</button>
+                  <button role="menuitem" onClick={newChat}><Smartphone size={15} />{t("newChat")}</button>
+                </div>
+              )}
+            </div>
+            <textarea
+              ref={textareaRef}
+              value={draft}
+              rows={1}
+              dir="auto"
+              placeholder={t("placeholder")}
+              aria-label={t("placeholder")}
+              onChange={event => setDraft(event.target.value)}
+              onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}
+            />
+            {sending
+              ? <button className="skc-send is-stop" onClick={() => abortRef.current?.abort()} aria-label={t("stop")}><Square size={16} /></button>
+              : <button className="skc-send" onClick={() => void send()} disabled={!draft.trim() && pending.length === 0} aria-label={t("send")} title={t("send")}><Send size={16} /></button>}
+          </div>
         </div>
       </section>
     </div>

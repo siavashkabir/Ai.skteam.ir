@@ -37,24 +37,32 @@ export async function authenticatedFetch(
   return fetch(resolveApiPath(endpoint), { ...options, headers });
 }
 
-export const api = {
-  get: async (endpoint: string, options?: RequestInit) => {
-    const response = await fetch(resolveApiPath(endpoint), {
-      ...options,
-      headers: { 'Content-Type': 'application/json', ...options?.headers },
-    });
-    if (!response.ok) throw new Error(`API error: ${response.statusText}`);
-    return response.json();
-  },
-
-  post: async (endpoint: string, data?: any, options?: RequestInit) => {
-    const response = await fetch(resolveApiPath(endpoint), {
-      method: 'POST',
-      ...options,
-      headers: { 'Content-Type': 'application/json', ...options?.headers },
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    if (!response.ok) throw new Error(`API error: ${response.statusText}`);
-    return response.json();
+/**
+ * Small JSON helper on top of `authenticatedFetch`, so every call carries the session token.
+ * A 401 signs the member out and sends them back to the sign-in screen with a clear message
+ * instead of leaving an empty page.
+ */
+async function jsonRequest(endpoint: string, options: RequestInit & { data?: unknown } = {}): Promise<any> {
+  const { data, ...rest } = options;
+  const response = await authenticatedFetch(endpoint, {
+    ...rest,
+    ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
+  });
+  if (response.status === 401) {
+    try { await supabase.auth.signOut(); } catch { /* already signed out */ }
+    if (typeof window !== 'undefined') window.location.assign('/?signed-out=1');
+    throw new Error('UNAUTHORIZED');
   }
+  if (!response.ok) {
+    let code: string | undefined;
+    try { code = ((await response.json()) as { error?: string }).error; } catch { /* not json */ }
+    throw new Error(code ?? `HTTP_${response.status}`);
+  }
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+export const api = {
+  get: (endpoint: string, options?: RequestInit) => jsonRequest(endpoint, { ...options, method: 'GET' }),
+  post: (endpoint: string, data?: unknown, options?: RequestInit) => jsonRequest(endpoint, { ...options, method: 'POST', data }),
 };

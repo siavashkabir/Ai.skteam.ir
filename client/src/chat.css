@@ -75,3 +75,42 @@
 .neon-dashboard .skc-send { color: #031522; background: linear-gradient(135deg, #60efff, #398cff); box-shadow: 0 6px 22px rgba(42, 146, 255, .24); }
 .neon-dashboard .skc-send:hover:not(:disabled) { background: linear-gradient(135deg, #8af5ff, #63a4ff); }
 .neon-dashboard .skc-send.is-stop { color: #dff7ff; background: rgba(25, 86, 123, .85); border: 1px solid rgba(78, 210, 255, .3); }
+
+/* Composer v2: a "+" menu, attachment previews and a multi-line box that grows with the text. */
+.skc-composer-wrap { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
+.skc-composer { border-top: 0; padding: 0; gap: 6px; align-items: flex-end; }
+.skc-composer textarea { min-height: 46px; padding: 12px 14px; border-radius: 16px; resize: none; overflow-y: auto; }
+.skc-plus { position: relative; display: flex; }
+.skc-plus-button { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper-2); color: var(--ink-2); }
+.skc-plus-button[aria-expanded="true"] { background: var(--coral-soft); color: var(--coral-dark); }
+.skc-menu { position: absolute; bottom: 54px; inset-inline-start: 0; z-index: 30; min-width: 210px; padding: 6px; border-radius: 14px; background: var(--white); border: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px; }
+.skc-menu button { display: flex; align-items: center; gap: 9px; padding: 10px 11px; border-radius: 10px; font-size: 13px; color: var(--ink); text-align: start; min-height: 44px; }
+.skc-menu button:hover { background: var(--paper-2); }
+.skc-send { width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border-radius: 14px; }
+.skc-attachments { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
+.skc-attachment { display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-2); }
+.skc-attachment img { width: 34px; height: 34px; object-fit: cover; border-radius: 8px; }
+.skc-attachment-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: var(--white); color: var(--ink-3); }
+.skc-attachment-meta { min-width: 0; }
+.skc-attachment-meta strong { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skc-attachment-meta small { font-size: 10.5px; color: var(--muted-ink); }
+.skc-attachment button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; color: var(--muted-ink); }
+.skc-notice { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; background: var(--coral-soft); color: var(--coral-dark); font-size: 12.5px; }
+.skc-notice button { margin-inline-start: auto; color: inherit; }
+.skc-msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.skc-msg-files span { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-ink); background: var(--paper-2); padding: 3px 8px; border-radius: 99px; }
+.skc-read { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-ink); margin-top: 4px; }
+.skc-typing { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; font-size: 11.5px; color: var(--muted-ink); }
+.skc-typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--coral); animation: skc-blink 1.2s infinite ease-in-out; }
+.skc-typing i:nth-child(2) { animation-delay: .15s; }
+.skc-typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes skc-blink { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@keyframes skc-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.skc-msg { animation: skc-rise .22s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .skc-msg, .skc-typing i { animation: none; }
+}
+@media (max-width: 860px) {
+  .skc-composer-wrap { position: sticky; bottom: 0; background: var(--white); z-index: 12; }
+  .skc-plus-button, .skc-send { min-height: 44px; }
+}

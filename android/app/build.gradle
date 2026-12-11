@@ -12,10 +12,17 @@ def packageJson = new JsonSlurper().parseText(rootProject.file('../package.json'
 
 def keystorePropertiesFile = rootProject.file('keystore.properties')
 def keystoreProperties = new Properties()
-def hasReleaseKeystore = keystorePropertiesFile.exists()
-if (hasReleaseKeystore) {
+if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
+
+// Release signing values, in priority order: keystore.properties, then environment variables.
+// There is no debug fallback: a release build without a real keystore must stop, not ship unsigned.
+def releaseStoreFile = System.getenv('SK_ANDROID_KEYSTORE_PATH') ?: keystoreProperties['storeFile']
+def releaseStorePassword = System.getenv('SK_ANDROID_KEYSTORE_PASSWORD') ?: keystoreProperties['storePassword']
+def releaseKeyAlias = System.getenv('SK_ANDROID_KEY_ALIAS') ?: keystoreProperties['keyAlias']
+def releaseKeyPassword = System.getenv('SK_ANDROID_KEY_PASSWORD') ?: keystoreProperties['keyPassword']
+def hasReleaseKeystore = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 android {
     namespace = "ir.skteam.ai"
@@ -24,8 +31,8 @@ android {
         applicationId "ir.skteam.ai"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv('SK_ANDROID_VERSION_CODE') ?: '1').toInteger()
-        versionName packageJson.version.toString()
+        versionCode (System.getenv('SK_ANDROID_VERSION_CODE') ?: '2').toInteger()
+        versionName (System.getenv('SK_ANDROID_VERSION_NAME') ?: '1.1.0')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -36,17 +43,17 @@ android {
     signingConfigs {
         release {
             if (hasReleaseKeystore) {
-                storeFile rootProject.file(keystoreProperties['storeFile'])
-                storePassword keystoreProperties['storePassword']
-                keyAlias keystoreProperties['keyAlias']
-                keyPassword keystoreProperties['keyPassword']
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
     buildTypes {
         release {
-            // Without keystore.properties the release build falls back to debug signing.
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            // A release build is signed only with the real keystore; without it the build stops below.
+            signingConfig hasReleaseKeystore ? signingConfigs.release : null
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -54,8 +61,8 @@ android {
 }
 
 gradle.taskGraph.whenReady { graph ->
-    if (!hasReleaseKeystore && graph.allTasks.any { it.name.toLowerCase().contains('release') }) {
-        logger.warn("keystore.properties not found: the release build is signed with the debug key.")
+    if (!hasReleaseKeystore && graph.allTasks.any { it.name.toLowerCase().contains('release') && !it.name.toLowerCase().contains('unit test') }) {
+        throw new GradleException("Release signing is not configured. Set SK_ANDROID_KEYSTORE_PATH, SK_ANDROID_KEYSTORE_PASSWORD, SK_ANDROID_KEY_ALIAS and SK_ANDROID_KEY_PASSWORD (or add android/keystore.properties).")
     }
 }
 

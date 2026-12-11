@@ -1,0 +1,95 @@
+/*
+ * Day theme. The panel ships dark by default (the .sk-dark / .neon-dashboard styles);
+ * this file lifts the same tokens to a light palette when <html class="theme-light">.
+ * Colours are the shared CSS variables, so every screen follows the switch.
+ */
+html.theme-light {
+  --sk-bg: #f5f7fa;
+  --sk-surface: #ffffff;
+  --sk-surface-2: #eef1f6;
+  --sk-border: #d9dee7;
+  --sk-text: #111827;
+  --sk-text-dim: #5b6675;
+  --ink: #111827;
+  --ink-2: #1d2636;
+  --ink-3: #445061;
+  --muted-ink: #65717f;
+  --paper: #f5f7fa;
+  --paper-2: #eef1f6;
+  --line: #dde2ea;
+  --white: #ffffff;
+  color-scheme: light;
+  background: var(--sk-bg);
+}
+
+html.theme-light body,
+html.theme-light .app-shell,
+html.theme-light .main-area,
+html.theme-light .page-content,
+html.theme-light .page-view { background: var(--sk-bg); color: var(--sk-text); }
+
+html.theme-light .sidebar { background: #ffffff; color: var(--sk-text); border-left: 1px solid var(--sk-border); }
+html.theme-light .brand strong, html.theme-light .brand small { color: var(--sk-text); }
+html.theme-light .main-nav button { color: var(--sk-text-dim); }
+html.theme-light .main-nav button:hover { background: #eef1f6; color: var(--sk-text); }
+html.theme-light .main-nav button.active { background: #e8f1ff; color: #0f3d78; box-shadow: inset -3px 0 0 #1e6bff; }
+html.theme-light .nav-label { color: #7c8794; }
+html.theme-light .workspace-switcher { background: #f2f5f9; border-color: var(--sk-border); }
+html.theme-light .workspace-switcher strong { color: var(--sk-text); }
+html.theme-light .profile-chip { border-top-color: var(--sk-border); }
+html.theme-light .quota-mini { background: #f2f5f9; border-color: var(--sk-border); }
+html.theme-light .quota-mini strong { color: var(--sk-text); }
+
+html.theme-light .topbar { background: rgba(255,255,255,.9); border-bottom: 1px solid var(--sk-border); }
+html.theme-light .breadcrumb strong { color: var(--sk-text); }
+
+html.theme-light .metric-card,
+html.theme-light .admin-panel,
+html.theme-light .settings-panel,
+html.theme-light .provider-card,
+html.theme-light .workspace-card,
+html.theme-light .routing-card,
+html.theme-light .catalog-model,
+html.theme-light .timeline-card,
+html.theme-light .job-status-card,
+html.theme-light .admin-check,
+html.theme-light .storage-card,
+html.theme-light .ledger-card,
+html.theme-light .warning-card,
+html.theme-light .file-table { background: var(--sk-surface); border-color: var(--sk-border); color: var(--sk-text); }
+
+html.theme-light input, html.theme-light textarea, html.theme-light select {
+  background: #ffffff; border: 1px solid var(--sk-border); color: var(--sk-text);
+}
+html.theme-light input::placeholder, html.theme-light textarea::placeholder { color: #8b96a4; }
+html.theme-light .admin-tabs button { color: var(--sk-text-dim); }
+html.theme-light .admin-tabs button.active { color: #0f3d78; background: #e8f1ff; }
+html.theme-light .status-done, html.theme-light .status-completed { color: #16794a; }
+html.theme-light .status-waiting, html.theme-light .status-queued { color: #a16207; }
+
+html.theme-light .skc-side, html.theme-light .skc-main { background: #ffffff; border-color: var(--sk-border); box-shadow: 0 8px 24px rgba(17,24,39,.06); color: var(--sk-text); }
+html.theme-light .skc-top, html.theme-light .skc-composer-wrap, html.theme-light .skc-credits { border-color: var(--sk-border); }
+html.theme-light .skc-side-top, html.theme-light .skc-list, html.theme-light .skc-item-main, html.theme-light .skc-icon { color: var(--sk-text); }
+html.theme-light .skc-search, html.theme-light .skc-search input, html.theme-light .skc-composer textarea { background: #f6f8fb; color: var(--sk-text); border-color: var(--sk-border); }
+html.theme-light .skc-tabs button { background: #eef1f6; color: var(--sk-text-dim); }
+html.theme-light .skc-tabs button.is-active { background: #1e6bff; color: #fff; }
+html.theme-light .skc-item:hover, html.theme-light .skc-item.is-active { background: #eef1f6; }
+html.theme-light .skc-bubble { background: linear-gradient(135deg, #1e6bff, #22d3ee); color: #fff; }
+html.theme-light .skc-answer, html.theme-light .skc-hero h2 { color: var(--sk-text); }
+html.theme-light .skc-hero p, html.theme-light .skc-muted, html.theme-light .skc-actions button, html.theme-light .skc-read { color: var(--sk-text-dim); }
+html.theme-light .skc-error { background: #fff4ef; color: #b3402c; border-color: #f6c7b8; }
+html.theme-light .skc-composer-wrap { background: #ffffff; }
+html.theme-light .skc-menu { background: #ffffff; border-color: var(--sk-border); }
+html.theme-light .skc-composer textarea:focus { border-color: #1e6bff; box-shadow: 0 0 0 3px rgba(30,107,255,.12); }
+html.theme-light .skc-send { background: linear-gradient(135deg, #1e6bff, #22d3ee); color: #fff; }
+html.theme-light .skc-notice { background: #fff4ef; color: #b3402c; }
+
+html.theme-light .theme-toggle { color: #445061; }
+html.theme-light .sk-media-card, html.theme-light .sk-media-queue { background: var(--sk-surface); border-color: var(--sk-border); }
+
+/* Chat colours from the brief: user = neon blue gradient, assistant = calm dark card. */
+.skc-bubble { background: linear-gradient(135deg, #1e6bff, #22d3ee); color: #fff; }
+.skc-answer { color: #e8eef6; }
+.neon-dashboard .skc-main { background: #0a0c10; }
+.neon-dashboard .skc-bubble { background: linear-gradient(135deg, #1e6bff, #22d3ee); color: #fff; border: 0; }
+.neon-dashboard .skc-answer { background: #151a22; border-radius: 14px; padding: 12px 14px; color: #e8eef6; }

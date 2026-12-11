@@ -64,6 +64,8 @@ import {
   WalletCards,
   X,
   Zap,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -72,6 +74,9 @@ import { isNativeApp } from "../lib/platform";
 import { initPushRegistration } from "../lib/native/push";
 import { authenticatedFetch } from "@/lib/api";
 import ChatWorkspace from "@/components/chat/ChatWorkspace";
+import FileVault from "@/components/files/FileVault";
+import AssistantProfiles from "@/components/admin/AssistantProfiles";
+import AdminInbox from "@/components/admin/AdminInbox";
 
 type ViewKey = "studio" | "chat" | "workspaces" | "files" | "inbox" | "usage" | "admin" | "settings";
 type Language = "fa" | "en" | "tr";
@@ -387,12 +392,12 @@ function AdminView() {
   const language = useUiLanguage();
   const [tab, setTab] = useState(() => {
     const saved = localStorage.getItem("sk-admin-tab");
-    const ids = ["overview", "models", "catalog", "routing", "capabilities", "workbench", "personality", "media", "members", "security"];
+    const ids = ["overview", "models", "catalog", "routing", "capabilities", "workbench", "personality", "assistant", "inbox", "media", "members", "security"];
     return saved && ids.includes(saved) ? saved : "overview";
   });
-  const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "personality", icon: Wand2 }, { id: "media", icon: Music2 }, { id: "members", icon: Users }, { id: "security", icon: ShieldCheck }];
-  const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, personality: { fa: "شخصیت هوش مصنوعی", en: "AI personality", tr: "Yapay zeka kişiliği" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" } };
-  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="ai.skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>{language === "en" ? "Siavash's virtual spouse" : language === "tr" ? "Siavash'ın sanal eşi" : "همسر مجازی سیاوش"}</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "personality" && <AdminAiProfile />}{tab === "media" && <AdminMediaStudio />}{tab === "members" && <AdminMembers />}{tab === "security" && <AdminSecurity />}</div>;
+  const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "personality", icon: Wand2 }, { id: "assistant", icon: Bot }, { id: "inbox", icon: Inbox }, { id: "media", icon: Music2 }, { id: "members", icon: Users }, { id: "security", icon: ShieldCheck }];
+  const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, personality: { fa: "شخصیت هوش مصنوعی", en: "AI personality", tr: "Yapay zeka kişiliği" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" }, assistant: { fa: "پروفایل اعضا و مدیر", en: "Member and admin profiles", tr: "Üye ve yönetici profilleri" }, inbox: { fa: "صندوق پیام و تیکت", en: "Inbox and tickets", tr: "Gelen kutusu ve talepler" } };
+  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="ai.skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>SK Team · ai.skteam.ir</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "personality" && <AdminAiProfile />}{tab === "media" && <AdminMediaStudio />}{tab === "members" && <AdminMembers />}{tab === "assistant" && <AssistantProfiles language={language} />}{tab === "inbox" && <AdminInbox language={language} />}{tab === "security" && <AdminSecurity />}</div>;
 }
 
 function AdminOverview() {
@@ -531,9 +536,15 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
   }, []);
 
   const [language, setLanguage] = useState<Language>(() => (localStorage.getItem("sk-language") as Language) || "fa");
+  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("sk-theme") === "light" ? "light" : "dark"));
   const [activeView, setActiveView] = useState<ViewKey>(initialView);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isAdmin = adminAccess;
+
+  useEffect(() => {
+    localStorage.setItem("sk-theme", theme);
+    document.documentElement.classList.toggle("theme-light", theme === "light");
+  }, [theme]);
 
   useEffect(() => {
     localStorage.setItem("sk-language", language);
@@ -566,8 +577,8 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
     </aside>
     {sidebarOpen && <button className="sidebar-overlay" aria-label={tr("closeMenu", language)} onClick={() => setSidebarOpen(false)} />}
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button"><Inbox size={18} /><span /></button><button className="top-avatar">س</button></div></header>
-      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "chat" && <ChatView language={language} onOpenSettings={() => navigate("admin")} />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FilesView />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}</div>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button"><Inbox size={18} /><span /></button><button className="top-avatar">س</button></div></header>
+      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "chat" && <ChatView language={language} onOpenSettings={() => navigate("admin")} />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

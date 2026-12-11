@@ -230,6 +230,59 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     return c.json({ profile: data });
   });
 
+  // ---- Two assistant profiles (member and admin); only admins read or write them ---------------
+  app.get("/api/admin/assistant-profiles", async c => {
+    const auth = await requireAdmin(c);
+    const { data, error } = await auth.client
+      .from("assistant_profiles")
+      .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
+      .order("kind", { ascending: true })
+      .limit(10);
+    if (error) return c.json({ error: "ASSISTANT_PROFILES_READ_FAILED" }, 502);
+    return c.json({ profiles: data ?? [] });
+  });
+
+  app.put("/api/admin/assistant-profiles/:kind", async c => {
+    const reqBody = await readBody(c);
+    const auth = await requireAdmin(c);
+    const kind = c.req.param("kind");
+    if (kind !== "member" && kind !== "admin") return c.json({ error: "INVALID_PROFILE_KIND" }, 400);
+    const body = reqBody ?? {};
+    const number = (value: unknown, min: number, max: number) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : null;
+    };
+    const temperature = number(body.temperature, 0, 2);
+    const topP = number(body.topP, 0.1, 1);
+    const maxTokens = number(body.maxTokens, 64, 16_384);
+    const tone = typeof body.tone === "string" ? body.tone.trim().slice(0, 40) : "friendly";
+    const historyMode = body.historyMode === "off" || body.historyMode === "full" ? body.historyMode : "summary";
+    const patch: Record<string, unknown> = {
+      update_at_placeholder: undefined,
+      kind,
+      display_name: typeof body.displayName === "string" && body.displayName.trim() ? body.displayName.trim().slice(0, 120) : "دستیار هوشمند SK Team",
+      system_prompt: typeof body.systemPrompt === "string" ? body.systemPrompt.slice(0, 20_000) : "",
+      tone,
+      response_style: typeof body.responseStyle === "string" ? body.responseStyle.trim().slice(0, 40) : "balanced",
+      language_policy: typeof body.languagePolicy === "string" ? body.languagePolicy.trim().slice(0, 40) : "user-language",
+      temperature: temperature ?? (kind === "admin" ? 0.9 : 0.6),
+      top_p: topP ?? 0.9,
+      max_tokens: Math.round(maxTokens ?? 2048),
+      history_mode: historyMode,
+      updated_by: auth.user.id,
+      updated_at: new Date().toISOString(),
+    };
+    delete patch.update_at_placeholder;
+    const { data, error } = await auth.client
+      .from("assistant_profiles")
+      .upsert(patch, { onConflict: "kind" })
+      .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
+      .single();
+    if (error || !data) return c.json({ error: "ASSISTANT_PROFILE_SAVE_FAILED" }, 502);
+    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.assistant_profile.update", metadata: { kind } });
+    return c.json({ profile: data });
+  });
+
   app.get("/api/admin/media-settings", async c => {
     const auth = await requireAdmin(c);
     const { data, error } = await auth.client.from("admin_media_settings").select("id,music_provider,voice_provider,image_provider,enabled,voice_consent_required,voice_sample_bucket,updated_at").eq("id", true).limit(1).maybeSingle();
