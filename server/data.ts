@@ -11,6 +11,34 @@ import { summarizeUsage } from "./lib/usageSummary";
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 export function registerDataRoutes(app: Hono<AppEnv>) {
+  // What the assistant can do, without a model name: the panel and the public pages may both ask.
+  // The counts come from the database, so "0 ready" always has a reason.
+  app.get("/api/models", async c => {
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: chips } = await svc.from("ai_model_categories").select("category,model_id,enabled").eq("enabled", true).limit(20_000);
+    const { data: models } = await svc.from("ai_models").select("id,enabled,provider_connection_id").eq("enabled", true).limit(2000);
+    const { data: providers } = await svc.from("provider_connections").select("id,enabled").eq("enabled", true).limit(100);
+    const { data: keys } = await svc.from("ai_provider_keys").select("provider_connection_id,status").eq("status", "active").limit(2000);
+    const connected = new Set((keys ?? []).map(row => String(row.provider_connection_id)));
+    const readyModels = new Set((models ?? []).filter(row => connected.has(String(row.provider_connection_id))).map(row => String(row.id)));
+    const readyByCategory: Record<string, number> = {};
+    for (const category of ["chat", "coding", "image", "video", "music", "voice"]) readyByCategory[category] = 0;
+    for (const chip of chips ?? []) {
+      const category = String(chip.category);
+      if (!(category in readyByCategory)) continue;
+      if (!readyModels.has(String(chip.model_id))) continue;
+      readyByCategory[category] += 1;
+    }
+    return c.json({
+      assistant: "دستیار هوشمند SK",
+      available: Object.fromEntries(Object.entries(readyByCategory).map(([category, count]) => [category, count > 0])),
+      ready: readyByCategory,
+      providersConnected: (providers ?? []).filter(row => connected.has(String(row.id))).length,
+      note: "نام مدل‌ها نمایش داده نمی‌شود؛ فقط آمادگی هر گروه.",
+    });
+  });
+
   app.get("/api/profile", async c => {
     const session = await requireMember(c);
     const { data, error } = await session.client.from("profiles").select("id,display_name,preferred_language,role,email_verified_at,suspended_at,avatar_url").eq("id", session.user.id).maybeSingle();

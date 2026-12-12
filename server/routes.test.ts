@@ -10,6 +10,7 @@ const registered = new Set(routes.map(key));
 /** Routes that must exist for the panel and the public pages to work. */
 const REQUIRED: Array<[string, string]> = [
   ["GET", "/api/health"],
+  ["GET", "/api/models"],
   ["GET", "/api/profile"],
   ["GET", "/api/profile/avatar"],
   ["POST", "/api/profile/avatar"],
