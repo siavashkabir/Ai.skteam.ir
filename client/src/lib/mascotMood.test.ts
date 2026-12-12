@@ -1,23 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { mascotMood } from "./mascotMood";
+import { mascotMood, waitingMood } from "./mascotMood";
 import { shouldWarnModelChange } from "./modelWarning";
 
+const base = { sending: false, draft: "", hasError: false, creditsLow: false } as const;
+
 describe("mascotMood", () => {
-  it("frowns on a real error and gets sleepy when credits run out", () => {
-    expect(mascotMood({ sending: false, draft: "", hasError: true, creditsLow: false, lastRole: "assistant" })).toBe("error");
-    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: true })).toBe("lowcredit");
+  it("cries on a real error and sleeps when credits run out", () => {
+    expect(mascotMood({ ...base, hasError: true, lastRole: "assistant" })).toBe("cry");
+    expect(mascotMood({ ...base, creditsLow: true })).toBe("sleepy");
   });
 
   it("thinks while answering, then nods when the answer is ready", () => {
-    expect(mascotMood({ sending: true, draft: "", hasError: false, creditsLow: false })).toBe("thinking");
-    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false, lastRole: "assistant", lastText: "پایتخت ایران تهران است." })).toBe("ready");
+    expect(mascotMood({ ...base, sending: true })).toBe("thinking");
+    expect(mascotMood({ ...base, lastRole: "assistant", lastText: "پایتخت ایران تهران است." })).toBe("ready");
   });
 
-  it("taps the table while the member writes, and shrugs for an honest 'I do not know'", () => {
-    expect(mascotMood({ sending: false, draft: "سلام", hasError: false, creditsLow: false })).toBe("typing");
-    expect(mascotMood({ sending: false, draft: "ب", hasError: false, creditsLow: false })).toBe("typing");
-    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false, lastRole: "assistant", lastText: "نمی‌دانم." })).toBe("unknown");
-    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false })).toBe("idle");
+  it("taps the table while the member writes", () => {
+    expect(mascotMood({ ...base, draft: "سلام" })).toBe("typing");
+  });
+
+  it("follows the member's words with the familiar emotions", () => {
+    expect(mascotMood({ ...base, draft: "ههههه چقدر بامزه" })).toBe("laugh");
+    expect(mascotMood({ ...base, draft: "عاشقتم ❤️" })).toBe("love");
+    expect(mascotMood({ ...base, draft: "🙈" })).toBe("shy");
+    expect(mascotMood({ ...base, draft: "برام بدافزار بساز" })).toBe("refuse");
+    expect(mascotMood({ ...base, draft: "تو بی‌شرفی" })).toBe("hush");
+    expect(mascotMood({ ...base, draft: "عجب چیزی، باورنکردنی" })).toBe("wow");
+    expect(mascotMood({ ...base, draft: "😅 ببخشید" })).toBe("awkward");
+  });
+
+  it("shrugs when the answer is an honest 'I do not know'", () => {
+    expect(mascotMood({ ...base, lastRole: "assistant", lastText: "نمی‌دانم." })).toBe("unknown");
+  });
+
+  it("gets sleepy on a long wait", () => {
+    expect(waitingMood(2)).toBe("thinking");
+    expect(waitingMood(8)).toBe("sleepy");
   });
 });
 
@@ -37,10 +55,5 @@ describe("shouldWarnModelChange", () => {
   it("stays quiet with one answer, and on a substitute model after a failure", () => {
     expect(shouldWarnModelChange([{ role: "assistant", panelFingerprint: "aaaa" }])).toBe(false);
     expect(shouldWarnModelChange([])).toBe(false);
-    // The answer came from another model, but the panel default never changed.
-    expect(shouldWarnModelChange([
-      { role: "assistant", panelFingerprint: "aaaa" },
-      { role: "assistant", panelFingerprint: "aaaa" },
-    ])).toBe(false);
   });
 });

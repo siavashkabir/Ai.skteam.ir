@@ -73,7 +73,7 @@ export default function PublicSite({ path }: { path: string }) {
   return (
     <div className="public-site" dir="rtl">
       <header className="public-header">
-        <a className="public-brand" href="/"><img src="/skteam-ring.png" alt="نشان SK Team" width={36} height={36} /><span><strong>ai.skteam</strong><small>دستیار هوشمند SK Team</small></span></a>
+        <a className="public-brand" href="/"><img src="/skteam-ring.png" alt="نشان SK Team" width={36} height={36} /><span><strong>Ai.Skteam</strong><small>دستیار هوشمند SK Team</small></span></a>
         <nav className="public-nav" aria-label="صفحه‌های عمومی">
           {NAV.map(item => <a key={item.path} href={item.path} className={item.path === `/${key}` ? "active" : ""}>{item.label}</a>)}
         </nav>

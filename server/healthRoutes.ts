@@ -9,7 +9,7 @@ import { canTranscribeModel } from "./lib/voiceModels";
 import { ROUTING_CATEGORIES } from "./lib/categories";
 
 /** Every probe answers within this window, so the whole page stays under ten seconds. */
-const PROBE_TIMEOUT_MS = 1800;
+const PROBE_TIMEOUT_MS = 3500;
 const PARALLEL = 20;
 
 const TABLES: Array<{ table: string; columns: string; label: string }> = [
@@ -65,7 +65,7 @@ async function probeRoute(app: Hono<AppEnv>, entry: RouteEntry, env: AppEnv["Bin
       new Response(null, { status: 599 }),
     );
     const code = response.status;
-    if (code === 599) return { name, status: "fail", detail: "پاسخ در ۱٫۸ ثانیه نیامد.", code };
+    if (code === 599) return { name, status: "fail", detail: `پاسخ در ${PROBE_TIMEOUT_MS / 1000} ثانیه نیامد.`, code };
     const verdict = routeStatus(code, entry);
     return { name, status: verdict.status, detail: verdict.detail, code };
   } catch (error) {

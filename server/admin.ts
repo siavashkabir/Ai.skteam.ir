@@ -4,7 +4,8 @@ import { env } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { validateEndpoint } from "./lib/providers";
 import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
-import { cacheSet, usageBreakdown, usageBreakdownForUser } from "./turso";
+import { cacheInvalidate, cacheSet, usageBreakdown, usageBreakdownForUser } from "./turso";
+import { routingPolicyForSave } from "./lib/routing";
 import { summarizeUsage } from "./lib/usageSummary";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
@@ -434,16 +435,28 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const auth = await requireAdmin(c);
     const body = reqBody ?? {};
     const incoming = Array.isArray(body.policies) ? body.policies : [];
+    // The panel sends database names, mobile clients send camelCase. Both must save the same model.
     for (const policy of incoming.slice(0, 20)) {
-      if (!policy || typeof policy.category !== "string") continue;
-      await auth.client.from("ai_routing_policies").upsert({ category: policy.category, selection_mode: policy.selectionMode === "manual" ? "manual" : "auto", selected_model_id: typeof policy.selectedModelId === "string" ? policy.selectedModelId : null, fallback_model_id: typeof policy.fallbackModelId === "string" ? policy.fallbackModelId : null, enabled: policy.enabled !== false, updated_by: auth.user.id, updated_at: new Date().toISOString() });
+      if (!policy || typeof policy !== "object") continue;
+      const normalized = routingPolicyForSave(policy as Record<string, unknown>);
+      if (!normalized.category) continue;
+      const { error } = await auth.client.from("ai_routing_policies").upsert({
+        ...normalized,
+        updated_by: auth.user.id,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "category" });
+      if (error) return c.json({ error: "MODEL_ROUTING_SAVE_FAILED", detail: error.message }, 502);
     }
     const refresh = body.refresh ?? {};
     const runs = Number(refresh.runsPerDay) === 2 ? 2 : 3;
     const { data, error } = await auth.client.from("ai_catalog_refresh_settings").upsert({ id: true, enabled: refresh.enabled !== false, runs_per_day: runs, updated_by: auth.user.id, updated_at: new Date().toISOString() }).select("id,enabled,runs_per_day,last_started_at,last_completed_at,last_discovered_count,last_error,updated_at").limit(1).single();
     if (error) return c.json({ error: "MODEL_ROUTING_SAVE_FAILED" }, 502);
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.models.routing.update", metadata: { policy_count: incoming.length, runs_per_day: runs } });
-    return c.json({ refresh: data });
+    // The chat reads a one-minute cache: without this the old model would answer the next message.
+    await cacheInvalidate("runtime:");
+    await cacheInvalidate("chain:");
+    const saved = await auth.client.from("ai_routing_policies").select("category,selection_mode,selected_model_id,fallback_model_id,enabled,updated_at").order("category", { ascending: true }).limit(20);
+    return c.json({ refresh: data, policies: saved.data ?? [] });
   });
 
   app.post("/api/admin/models/refresh-now", async c => {

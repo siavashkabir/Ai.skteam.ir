@@ -902,3 +902,122 @@ html, body { height: 100%; }
   font-size: 12px; color: var(--muted, #7c7f93);
 }
 .list-footer em { font-style: normal; font-weight: 600; }
+
+/* Brand: the word mark and its logo sit exactly in the middle of the box. */
+.brand-mark, .public-brand img, .auth-brand-logo { display: grid; place-items: center; }
+.brand-mark img, .public-brand img, .auth-brand-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* Sign-in card: the title and the lead text keep a clean shape, not three broken lines. */
+.auth-card h1 { font-size: clamp(19px, 3.4vw, 27px); line-height: 1.55; letter-spacing: 0; text-wrap: balance; }
+.auth-card p { line-height: 1.95; max-width: 44ch; margin-inline: auto; text-wrap: pretty; }
+.auth-card .eyebrow { display: block; letter-spacing: .04em; line-height: 1.8; }
+
+/* A drawer must cover the page: the panel never shows through its dark layer. */
+.sidebar-overlay { z-index: 39; }
+.sidebar { z-index: 40; }
+@media (max-width: 850px) {
+  .sidebar { box-shadow: -18px 0 50px rgba(0,0,0,.35); }
+  .sidebar-overlay { background: rgba(6, 12, 18, .55); }
+}
+
+/* Touch: every control that does something is at least 44 by 44 and has a glass frame. */
+.main-nav button, .sidebar-link { min-height: 44px; }
+.sidebar-link { min-height: 40px; }
+.skc-icon, .sidebar-close, .mobile-menu, .health-view .health-tabs button, .list-footer button { min-width: 44px; min-height: 44px; }
+.health-view .health-tabs button { min-height: 44px; }
+.admin-tabs button { min-height: 44px; padding: 0 14px; }
+.rule-list.is-scroll > div { min-height: 48px; }
+.member-row.is-clickable { cursor: pointer; border-radius: 10px; transition: background .15s ease; }
+.member-row.is-clickable:hover, .member-row.is-clickable:focus-visible { background: var(--paper-2, rgba(127,127,127,.10)); outline: none; }
+.member-row.is-clickable:focus-visible { box-shadow: 0 0 0 2px var(--mint-strong, #14805f) inset; }
+
+/* Phone: lists become cards. No sideways table, no squeeze. */
+@media (max-width: 700px) {
+  .rule-list.is-scroll, .package-editor.is-scroll { max-height: none; overflow: visible; }
+  .rule-list.is-scroll > div, .package-editor.is-scroll .package-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin-bottom: 10px; padding: 14px; border: 1px solid var(--line, rgba(127,127,127,.22));
+    border-radius: 14px; background: var(--white, rgba(255,255,255,.04));
+  }
+  .rule-list.is-scroll > div > strong { flex: 1 1 100%; font-size: 14px; }
+  .rule-list.is-scroll > div > span { flex: 1 1 100%; font-size: 12px; color: var(--ink-3, #7c7f93); }
+  .rule-list.is-scroll > div > button, .rule-list.is-scroll > div > a {
+    flex: 1 1 100%; min-height: 44px; width: 100%; justify-content: center;
+  }
+  .package-editor.is-scroll .package-row label { flex: 1 1 100%; }
+  .package-editor.is-scroll .package-row input, .package-editor.is-scroll .package-row select { min-height: 44px; }
+  .package-editor.is-scroll .package-row button { min-height: 44px; width: 100%; justify-content: center; }
+  .list-footer { flex-direction: column; align-items: stretch; }
+  .list-footer button { width: 100%; }
+}
+
+/* Mascot moods: one familiar emoji, one clear movement. Nothing random. */
+.sk-mascot .sk-mascot-blush, .sk-mascot .sk-mascot-tear, .sk-mascot .sk-mascot-open-mouth,
+.sk-mascot .sk-mascot-heart { opacity: 0; }
+.sk-mascot .sk-mascot-heart { transition: opacity .2s ease; }
+
+/* 😂 laugh: mouth open, the cube bounces. */
+.sk-mascot.mood-laugh .sk-mascot-open-mouth { opacity: 1; }
+.sk-mascot.mood-laugh .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-laugh .sk-mascot-body { animation: sk-mascot-breathe 4.2s ease-in-out infinite, sk-mascot-bounce .6s ease-in-out infinite; }
+
+/* 😍 love: hearts and a soft glow. */
+.sk-mascot.mood-love .sk-mascot-heart { opacity: 1; animation: sk-mascot-float 2.2s ease-in-out infinite; }
+.sk-mascot.mood-love .sk-mascot-blush { opacity: .55; }
+.sk-mascot.mood-love .sk-mascot-mouth { d: path("M52 42q8 9 16 0"); }
+
+/* 🙈 shy: one hand over the eyes, pink cheeks, head down. */
+.sk-mascot.mood-shy .sk-mascot-arm-left { animation: sk-mascot-cover-eye 3.4s ease-in-out infinite; }
+.sk-mascot.mood-shy .sk-mascot-blush { opacity: .7; }
+.sk-mascot.mood-shy .sk-mascot-body { animation: sk-mascot-breathe 5s ease-in-out infinite, sk-mascot-head-down 3.4s ease-in-out infinite; }
+
+/* 🙉 refuse: both hands over the ears and the head says no. */
+.sk-mascot.mood-refuse .sk-mascot-arm-left { animation: sk-mascot-cover-ear-left 2.6s ease-in-out infinite; }
+.sk-mascot.mood-refuse .sk-mascot-arm-right { animation: sk-mascot-cover-ear-right 2.6s ease-in-out infinite; }
+.sk-mascot.mood-refuse .sk-mascot-body { animation: sk-mascot-breathe 4.2s ease-in-out infinite, sk-mascot-say-no 1.3s ease-in-out infinite; }
+
+/* 🤫 hush: one finger on the lips, then the polite answer. */
+.sk-mascot.mood-hush .sk-mascot-arm-left { animation: sk-mascot-finger-lips 2.8s ease-in-out infinite; }
+.sk-mascot.mood-hush .sk-mascot-mouth { d: path("M54 45h12"); }
+
+/* 😮 wow: mouth open, eyes wide. */
+.sk-mascot.mood-wow .sk-mascot-open-mouth { opacity: 1; }
+.sk-mascot.mood-wow .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-wow .sk-mascot-eye { animation: sk-mascot-blink 5.6s ease-in-out infinite, sk-mascot-wide 1.6s ease-in-out infinite; }
+
+/* 😢 cry: a frown and one tear. */
+.sk-mascot.mood-cry .sk-mascot-tear { opacity: 1; animation: sk-mascot-tear-drop 1.8s ease-in-out infinite; }
+.sk-mascot.mood-cry .sk-mascot-mouth { d: path("M52 47q8-7 16 0"); }
+.sk-mascot.mood-cry .sk-mascot-brows { opacity: 1; }
+.sk-mascot.mood-error .sk-mascot-tear, .sk-mascot.mood-error .sk-mascot-mouth { opacity: 1; }
+
+/* 😅 awkward: one hand up, a small wavy mouth. */
+.sk-mascot.mood-awkward .sk-mascot-arm-right { animation: sk-mascot-tap .8s ease-in-out infinite alternate; }
+.sk-mascot.mood-awkward .sk-mascot-mouth { d: path("M52 44q4 3 8 0t8 0"); }
+
+/* Long wait: yawn, arms up, then settle back down. */
+.sk-mascot.is-long .sk-mascot-arm-left { animation: sk-mascot-stretch-left 3.2s ease-in-out infinite; }
+.sk-mascot.is-long .sk-mascot-arm-right { animation: sk-mascot-stretch-right 3.2s ease-in-out infinite; }
+.sk-mascot.is-long .sk-mascot-body { animation: sk-mascot-yawn 3.2s ease-in-out infinite; }
+.sk-mascot.is-long .sk-mascot-open-mouth { opacity: 1; }
+.sk-mascot.is-long .sk-mascot-mouth { opacity: 0; }
+
+@keyframes sk-mascot-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes sk-mascot-head-down { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2.2px); } }
+@keyframes sk-mascot-cover-eye { 0% { transform: rotate(0); } 30%, 70% { transform: rotate(96deg); } 100% { transform: rotate(0); } }
+@keyframes sk-mascot-cover-ear-left { 0% { transform: rotate(0); } 40%, 70% { transform: rotate(76deg); } 100% { transform: rotate(0); } }
+@keyframes sk-mascot-cover-ear-right { 0% { transform: rotate(0); } 40%, 70% { transform: rotate(-76deg); } 100% { transform: rotate(0); } }
+@keyframes sk-mascot-say-no { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(3deg); } 60% { transform: rotate(-3deg); } }
+@keyframes sk-mascot-finger-lips { 0% { transform: rotate(0); } 40%, 75% { transform: rotate(64deg); } 100% { transform: rotate(0); } }
+@keyframes sk-mascot-wide { 0%, 100% { transform: scale(1.05); } 50% { transform: scale(1.22); } }
+@keyframes sk-mascot-tear-drop { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(6px); opacity: 0; } }
+@keyframes sk-mascot-stretch-left { 0%, 100% { transform: rotate(0); } 45%, 65% { transform: rotate(-64deg) translateY(-6px); } }
+@keyframes sk-mascot-stretch-right { 0%, 100% { transform: rotate(0); } 45%, 65% { transform: rotate(64deg) translateY(-6px); } }
+@keyframes sk-mascot-yawn { 0%, 100% { transform: translateY(0); } 45%, 65% { transform: translateY(-4px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-mascot .sk-mascot-heart, .sk-mascot .sk-mascot-tear, .sk-mascot .sk-mascot-open-mouth { animation: none !important; }
+  .sk-mascot.mood-laugh .sk-mascot-open-mouth, .sk-mascot.mood-wow .sk-mascot-open-mouth,
+  .sk-mascot.mood-cry .sk-mascot-tear, .sk-mascot.mood-love .sk-mascot-heart { opacity: 1; }
+  .sk-mascot.mood-shy .sk-mascot-blush, .sk-mascot.mood-love .sk-mascot-blush { opacity: .6; }
+}
