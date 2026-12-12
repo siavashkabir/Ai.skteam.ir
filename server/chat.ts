@@ -414,8 +414,13 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
     if (error) return c.json({ error: "MESSAGES_READ_FAILED" }, 502);
     const rows = (data ?? []).reverse().map(row => {
-      const model = (row.metadata as { model?: string } | null)?.model;
-      return { ...row, modelFingerprint: row.actor === "assistant" && model ? modelFingerprint(model) : null };
+      const meta = row.metadata as { model?: string; panel?: string | null } | null;
+      return {
+        ...row,
+        modelFingerprint: row.actor === "assistant" && meta?.model ? modelFingerprint(meta.model) : null,
+        // The panel default at answer time. Only a change of this mark is worth a warning.
+        panelFingerprint: row.actor === "assistant" ? meta?.panel ?? null : null,
+      };
     });
     return c.json({ messages: rows, limit });
   });

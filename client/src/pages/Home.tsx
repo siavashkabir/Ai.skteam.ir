@@ -483,7 +483,47 @@ function AdminView() {
 
 function AdminOverview() {
   const language = useUiLanguage();
-  return <><div className="metrics-grid admin-metrics"><MetricCard icon={Users} label="اعضای فعال" value="۰" detail="دادهٔ واقعی پس از auth مستقل" tone="coral" /><MetricCard icon={MessageSquare} label="درخواست‌ها" value="۰" detail="بدون اجرای AI ثبت‌شده" tone="mint" /><MetricCard icon={CreditCard} label="سفارش‌های در انتظار" value="۰" detail="درگاه پرداخت فعال نیست" tone="gold" /><MetricCard icon={Shield} label="هشدار امنیتی" value="—" detail="بعد از audit واقعی محاسبه می‌شود" tone="violet" /></div><div className="admin-grid"><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">{tr("systemStatus", language)}</span><h2>{tr("activationBoundaries", language)}</h2></div><StatusPill status="disabled" /></div>{[{ icon: KeyRound, title: "Providerهای هوش مصنوعی", text: "کلید API و endpoint برای هیچ provider ثبت نشده است." }, { icon: UploadCloud, title: "Storage خصوصی", text: "آپلود واقعی تا انتخاب storage و policy نگهداری متوقف است." }, { icon: CreditCard, title: "پرداخت", text: "adapter درگاه و webhook معتبر هنوز تعریف نشده‌اند." }].map((item) => <div className="admin-check" key={item.title}><span className="check-icon"><item.icon size={17} /></span><div><strong>{item.title}</strong><small>{item.text}</small></div><ArrowUpRight size={15} /></div>)}</div><div className="admin-panel audit-panel"><div className="card-title-row"><div><span className="eyebrow">audit log</span><h2>{tr("auditBoundary", language)}</h2></div><Activity size={18} /></div><div className="empty-audit"><ShieldCheck size={25} /><strong>{tr("sensitiveEvents", language)}</strong><span>ثبت audit بدون مقدار secret، بعد از فعال‌سازی backend انجام می‌شود.</span></div></div></div></>;
+  type Overview = {
+    members: number; activeMembers: number; openTickets: number; pendingOrders: number;
+    quotas: { members: number; configured: number }; ledgerEntries: number;
+    usage: { configured: boolean; requests: number; tokens: number };
+  };
+  const [data, setData] = useState<Overview | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void authenticatedFetch("/api/admin/overview").then(async response => {
+      if (response.ok) setData((await response.json()) as Overview);
+      else setFailed(true);
+    });
+  }, []);
+  const count = (value: number | undefined) => (value === undefined ? "…" : formatCount(value, language === "fa" ? "fa-IR" : language === "tr" ? "tr-TR" : "en-US"));
+  const suspended = data ? Math.max(data.members - data.activeMembers, 0) : 0;
+  const membersDetail = failed
+    ? "خواندن داده انجام نشد؛ دوباره صفحه را باز کن."
+    : data === null
+      ? "در حال خواندن از دیتابیس…"
+      : data.members === 0
+        ? "هنوز هیچ پروفایلی ثبت نشده است."
+        : `${count(data.members)} پروفایل ثبت‌شده${suspended ? ` · ${count(suspended)} تعلیق‌شده` : " · بدون تعلیق"}`;
+  const usageDetail = failed
+    ? "وضعیت مصرف خوانده نشد."
+    : data === null
+      ? "در حال خواندن لاگ مصرف…"
+      : !data.usage.configured
+        ? "لاگ مصرف به Turso وصل نیست؛ عددی جعل نمی‌شود."
+        : data.usage.requests === 0
+          ? "هنوز مصرفی ثبت نشده است."
+          : `${count(data.usage.tokens)} توکن امروز`;
+  return <><div className="metrics-grid admin-metrics">
+    <MetricCard icon={Users} label="اعضای فعال" value={count(data?.activeMembers)} detail={membersDetail} tone="coral" />
+    <MetricCard icon={MessageSquare} label="درخواست‌های امروز" value={count(data?.usage.requests)} detail={usageDetail} tone="mint" />
+    <MetricCard icon={CreditCard} label="سفارش‌های در انتظار" value={count(data?.pendingOrders)} detail={data === null ? "در حال خواندن…" : data.pendingOrders === 0 ? "هیچ سفارشی در انتظار تأیید نیست." : "برای تأیید دستی به تب پرداخت برو."} tone="gold" />
+    <MetricCard icon={Shield} label="تیکت‌های باز" value={count(data?.openTickets)} detail={data === null ? "در حال خواندن…" : data.openTickets === 0 ? "تیکت بازی نیست." : "در تب صندوق پیام پاسخ بده."} tone="violet" />
+  </div><div className="admin-grid"><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">{tr("systemStatus", language)}</span><h2>{tr("activationBoundaries", language)}</h2></div><StatusPill status={failed ? "disabled" : "ready"} /></div>
+    <div className="admin-check"><span className="check-icon"><Users size={17} /></span><div><strong>سقف توکن تعیین‌شده</strong><small>{data === null ? "در حال خواندن…" : data.quotas.configured === 0 ? "برای هیچ عضوی سقف تعیین نشده است؛ از تب اعضا سقف بگذار." : `برای ${count(data.quotas.configured)} عضو سقف تعیین شده است.`}</small></div><ArrowUpRight size={15} /></div>
+    <div className="admin-check"><span className="check-icon"><KeyRound size={17} /></span><div><strong>Providerهای هوش مصنوعی</strong><small>{data === null ? "در حال خواندن…" : data.usage.requests > 0 ? "درخواست واقعی ثبت شده است؛ کلیدها کار می‌کنند." : "هنوز درخواستی ثبت نشده؛ کلید و مدل پیش‌فرض را بررسی کن."}</small></div><ArrowUpRight size={15} /></div>
+    <div className="admin-check"><span className="check-icon"><CreditCard size={17} /></span><div><strong>دفترکل اعتبار</strong><small>{data === null ? "در حال خواندن…" : data.ledgerEntries === 0 ? "هنوز رکوردی در دفترکل نیست." : `${count(data.ledgerEntries)} رکورد در دفترکل ثبت شده است.`}</small></div><ArrowUpRight size={15} /></div>
+  </div><div className="admin-panel audit-panel"><div className="card-title-row"><div><span className="eyebrow">audit log</span><h2>{tr("auditBoundary", language)}</h2></div><Activity size={18} /></div><div className="empty-audit"><ShieldCheck size={25} /><strong>{tr("sensitiveEvents", language)}</strong><span>رویدادهای حساس از تب امنیت خوانده می‌شوند؛ در این کارت عددی حدس زده نمی‌شود.</span></div></div></div></>;
 }
 
 function AdminModels() {
@@ -547,16 +587,24 @@ function AdminModels() {
 function AdminMembers() {
   const language = useUiLanguage();
   const [members, setMembers] = useState<Array<{ id: string; display_name: string | null; role: string; email_verified_at: string | null; suspended_at: string | null }>>([]);
+  const [summary, setSummary] = useState<{ members: number; activeMembers: number; quotas: { members: number; configured: number }; usage: { configured: boolean; requests: number; tokens: number } } | null>(null);
+  const [failed, setFailed] = useState(false);
   const [quotaMemberId, setQuotaMemberId] = useState<string | null>(null);
-  const loadMembers = async () => { const response = await authenticatedFetch("/api/admin/members"); if (response.ok) { const payload = await response.json() as { members: typeof members }; setMembers(payload.members); } };
+  const loadMembers = async () => {
+    const [response, overview] = await Promise.all([authenticatedFetch("/api/admin/members"), authenticatedFetch("/api/admin/overview")]);
+    if (response.ok) { const payload = await response.json() as { members: typeof members }; setMembers(payload.members); } else setFailed(true);
+    if (overview.ok) setSummary(await overview.json() as NonNullable<typeof summary>);
+  };
   useEffect(() => { void loadMembers(); }, []);
+  const number = (value: number | undefined) => (value === undefined ? "…" : value.toLocaleString("fa-IR"));
+  const quotaText = summary === null ? "در حال خواندن…" : summary.quotas.configured === 0 ? "سقف تعیین نشده است" : `${number(summary.quotas.configured)} عضو سقف دارد`;
   return <div className="admin-grid single-wide">
     {quotaMemberId && (
       <div className="admin-panel">
-        <UserQuotaForm memberId={quotaMemberId} language={language} onSaved={() => setQuotaMemberId(null)} />
+        <UserQuotaForm memberId={quotaMemberId} language={language} onSaved={() => { setQuotaMemberId(null); void loadMembers(); }} />
       </div>
     )}
-    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{tr("noMembers", language)}</strong><p>عضوهای واقعی پس از ثبت‌نام و تأیید ایمیل از Supabase خوانده می‌شوند.</p></div> : <div className="rule-list">{members.map((member) => <div key={member.id}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button variant="outline" size="sm" onClick={() => setQuotaMemberId(member.id)}>سهمیه</Button></div>)}</div>}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>{tr("initialAmount", language)}</span><strong>{tr("notSet", language)}</strong><span>{tr("renewalCycle", language)}</span><strong>{tr("notSet", language)}</strong><span>{tr("warningThreshold", language)}</span><strong>{tr("notSet", language)}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
+    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{failed ? "خواندن اعضا انجام نشد؛ دوباره تلاش کن." : tr("noMembers", language)}</strong><p>{failed ? "اتصال به سرور برقرار نشد." : "هنوز پروفایلی در این پنل ثبت نشده است."}</p></div> : <div className="rule-list">{members.map((member) => <div key={member.id}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button variant="outline" size="sm" onClick={() => setQuotaMemberId(member.id)}>سهمیه</Button></div>)}</div>}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>اعضای فعال</span><strong>{summary === null ? "…" : `${number(summary.activeMembers)} از ${number(summary.members)}`}</strong><span>سقف توکن</span><strong>{quotaText}</strong><span>مصرف امروز</span><strong>{summary === null ? "…" : !summary.usage.configured ? "لاگ مصرف وصل نیست" : summary.usage.requests === 0 ? "هنوز مصرفی ثبت نشده" : `${number(summary.usage.requests)} درخواست`}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
 }
 
 function AdminSecurity() {

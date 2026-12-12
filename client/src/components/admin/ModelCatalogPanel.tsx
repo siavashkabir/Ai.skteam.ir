@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Loader2, Music2, Plus, RefreshCw, Save, Star, TriangleAlert } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { canTranscribe } from "@/lib/voiceTranscription";
 
 type Language = "fa" | "en" | "tr";
 type Category = "chat" | "coding" | "image" | "video" | "music" | "voice";
@@ -179,6 +180,17 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
               <div className={`catalog-category-card${rows.length === 0 ? " is-empty" : ""}`} key={category}>
                 <strong>{text(...CATEGORY_LABELS[category])} · {rows.length.toLocaleString("fa-IR")}</strong>
                 <small>{reason}</small>
+                {category === "voice" && <small className="catalog-voice-flag">{(() => {
+                  const transcribers = on.filter(model => canTranscribe(model.catalogKey));
+                  if (transcribers.length === 0) {
+                    return text("هیچ مدل فعالی رونویسی صدا نمی‌کند؛ صدای عضو به مدل چت نمی‌رود و پیام «رونویسی فعال نیست» می‌بیند.",
+                      "No enabled model transcribes audio. Member voice is not sent to the chat model; the member is told transcription is off.",
+                      "Etkin hiçbir model sesi metne çevirmiyor. Üye sesi sohbet modeline gitmez; üyeye çevirinin kapalı olduğu söylenir.");
+                  }
+                  return text(`${transcribers.length} مدل رونویسی می‌کند: ${transcribers.map(model => model.catalogKey).join("، ")}`,
+                    `${transcribers.length} model transcribes audio: ${transcribers.map(model => model.catalogKey).join(", ")}`,
+                    `${transcribers.length} model sesi metne çevirir: ${transcribers.map(model => model.catalogKey).join(", ")}`);
+                })()}</small>}
               </div>
             );
           })}
@@ -195,6 +207,14 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
                   {model.keyCount > 0
                     ? text(`${model.keyCount} کلید فعال${model.keyHint ? ` (${model.keyHint})` : ""}`, `${model.keyCount} active key${model.keyHint ? ` (${model.keyHint})` : ""}`, `${model.keyCount} etkin anahtar${model.keyHint ? ` (${model.keyHint})` : ""}`)
                     : text("بدون کلید فعال", "no active key", "etkin anahtar yok")}
+                  {model.categories.some(item => item.category === "voice") && (
+                    <span className={`catalog-voice-flag${canTranscribe(model.catalogKey) ? " can" : ""}`}>
+                      {" · "}
+                      {canTranscribe(model.catalogKey)
+                        ? text("رونویسی صدا", "transcribes audio", "sesi metne çevirir")
+                        : text("رونویسی نمی‌کند", "no transcription", "çeviri yapmaz")}
+                    </span>
+                  )}
                 </small>
               </div>
 

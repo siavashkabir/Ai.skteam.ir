@@ -4,7 +4,7 @@ import { env } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { validateEndpoint } from "./lib/providers";
 import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
-import { cacheSet } from "./turso";
+import { cacheSet, usageBreakdown } from "./turso";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { classifyModel } from "./providerDiscovery";
@@ -419,6 +419,38 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const verification = await auth.client.auth.mfa.verify({ factorId, challengeId: challenge.data.id, code });
     if (verification.error) return c.json({ error: "MFA_VERIFY_FAILED" }, 401);
     return c.json({ verified: true });
+  });
+
+  // Real numbers for the admin overview. A zero always carries the reason, never a dash.
+  app.get("/api/admin/overview", async c => {
+    await requireAdmin(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const count = async (query: PromiseLike<{ count: number | null }>): Promise<number> => {
+      const { count: value } = await query;
+      return Number(value ?? 0);
+    };
+    const [members, activeMembers, openTickets, pendingOrders, quotaRows, quotaMembers, ledgerUsers] = await Promise.all([
+      count(svc.from("profiles").select("id", { count: "exact", head: true })),
+      count(svc.from("profiles").select("id", { count: "exact", head: true }).is("suspended_at", null)),
+      count(svc.from("support_tickets").select("id", { count: "exact", head: true }).eq("status", "open")),
+      count(svc.from("orders").select("id", { count: "exact", head: true }).eq("status", "pending")),
+      count(svc.from("user_quotas").select("owner_id", { count: "exact", head: true }).not("daily_token_limit", "is", null)),
+      count(svc.from("user_quotas").select("owner_id", { count: "exact", head: true })),
+      count(svc.from("credits_ledger").select("id", { count: "exact", head: true })),
+    ]);
+    // Usage is kept in Turso; without it the overview says so instead of showing a false zero.
+    const rows = await usageBreakdown(1).catch(() => null);
+    const today = new Date().toISOString().slice(0, 10);
+    const todayRows = (rows ?? []).filter(row => row.day === today);
+    const requests = todayRows.reduce((sum, row) => sum + row.requests, 0);
+    const tokens = todayRows.reduce((sum, row) => sum + row.tokens, 0);
+    return c.json({
+      members, activeMembers, openTickets, pendingOrders,
+      quotas: { members: quotaMembers, configured: quotaRows },
+      ledgerEntries: ledgerUsers,
+      usage: { configured: rows !== null, requests, tokens },
+    });
   });
 
   app.get("/api/admin/members", async c => {

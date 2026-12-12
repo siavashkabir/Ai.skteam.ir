@@ -688,3 +688,36 @@ html, body { height: 100%; }
   .provider-wizard { padding: 14px; border-radius: 14px; }
   .provider-wizard-grid { grid-template-columns: 1fr; }
 }
+
+/* Profile picture: the file input stays in the page and only looks hidden. A display:none input
+   does not always deliver its change event on a phone browser. */
+.sk-avatar-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  opacity: 0.01;
+}
+.sk-avatar-button { cursor: pointer; }
+.sk-avatar-editor .sk-avatar-actions label.sk-ghost { display: inline-flex; align-items: center; }
+
+/* Voice category: which model turns audio into text. */
+.catalog-voice-flag { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.5; color: var(--muted, #7c7f93); }
+.catalog-voice-flag.can { color: var(--mint-strong, #14805f); font-weight: 600; }
+
+/* Chat mascot: one small SVG in the top bar, no animation loop. */
+.skc-mascot { color: var(--coral, #e2664f); display: inline-flex; align-items: center; margin-inline-start: auto; }
+.skc-mascot svg { display: block; }
+.skc-mascot.mood-happy { color: var(--mint-strong, #14805f); }
+.skc-mascot.mood-sad { color: var(--muted, #8a8d9e); }
+.skc-mascot.mood-curious { color: var(--gold-strong, #b07a12); }
+.skc-mascot.mood-surprised { color: var(--violet-strong, #6b4ad1); }
+@media (max-width: 640px) {
+  .skc-mascot svg { width: 34px; height: 30px; }
+}
