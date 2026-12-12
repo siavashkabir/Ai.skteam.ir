@@ -63,8 +63,15 @@ export async function callOnce(input: { target: Target; apiKey: string; messages
     }
     const promptText = messages.map(m => m.content).join("\n");
     if (!streaming) {
-      const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } };
-      const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
+      const payload = (await response.json()) as { choices?: Array<{ message?: { content?: unknown; reasoning_content?: string } }>; usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } };
+      // Some models answer with parts or put the text in reasoning_content (e.g. gpt-oss on Workers AI).
+      const rawContent = payload.choices?.[0]?.message?.content;
+      const contentText = typeof rawContent === "string"
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent.map(part => (part && typeof part === "object" && typeof (part as { text?: string }).text === "string" ? (part as { text: string }).text : "")).join("")
+          : "";
+      const text = (contentText.trim() || String(payload.choices?.[0]?.message?.reasoning_content ?? "").trim());
       if (!text) throw new ChatError(502, "AI_EMPTY_RESPONSE");
       return { text, usage: resolveUsage(payload.usage, { promptText, completionText: text }), aborted: false };
     }

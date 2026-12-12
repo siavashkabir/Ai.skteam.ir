@@ -24,6 +24,8 @@ const REQUIRED: Array<[string, string]> = [
   ["PUT", "/api/admin/assistant-profiles/:kind"],
   ["GET", "/api/admin/media-providers"],
   ["POST", "/api/admin/media-providers"],
+  ["POST", "/api/admin/media-providers/:id/test"],
+  ["POST", "/api/admin/models/test-call"],
   ["POST", "/api/media/jobs/:id/run"],
   ["GET", "/api/invite"],
   ["POST", "/api/invite/claim"],

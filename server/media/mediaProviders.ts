@@ -38,14 +38,19 @@ const workersAi: MediaAdapter = {
   label: "Cloudflare Workers AI",
   kinds: ["image", "voice"],
   matches: connection => isCloudflareAi(connection),
-  build: ({ endpoint, model, apiKey, prompt }) => {
+  build: ({ endpoint, model, apiKey, prompt, kind }) => {
     const base = cloudflareAccountBase(endpoint);
-    if (!base || !model) return null;
+    if (!base) return null;
+    // A text model (the chat default) cannot draw: an image job uses the image model.
+    const imageModel = "@cf/black-forest-labs/flux-1-schnell";
+    const voiceModel = "@cf/openai/whisper-large-v3-turbo";
+    const chosen = kind === "image" ? imageModel : kind === "voice" ? voiceModel : model;
+    if (!chosen) return null;
     return {
-      url: `${base}/ai/run/${model.replace(/^\/+/, "")}`,
+      url: `${base}/ai/run/${chosen.replace(/^\/+/, "")}`,
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify(kind === "image" ? { prompt, steps: 4 } : { prompt }),
     };
   },
   parse: (payload, kind) => {
@@ -65,12 +70,17 @@ const everypixel: MediaAdapter = {
   label: "Everypixel",
   kinds: ["video", "image"],
   matches: connection => /everypixel/i.test(`${connection.provider_name ?? ""} ${connection.display_name ?? ""} ${connection.endpoint ?? ""}`),
-  build: ({ endpoint, apiKey, prompt }) => ({
-    url: endpoint,
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Client-ID ${apiKey}` },
-    body: JSON.stringify({ query: prompt, per_page: 1 }),
-  }),
+  // Everypixel takes HTTP Basic auth (Client ID:Client Secret). Its video API analyses a video,
+  // it does not render one, so a generation job reports "link only" instead of a fake file.
+  build: ({ endpoint, apiKey, prompt }) => {
+    const base = endpoint.replace(/\/+$/, "");
+    return {
+      url: `${base}/keywords?url=${encodeURIComponent(prompt)}&num_keywords=3`,
+      method: "GET",
+      headers: { Authorization: `Basic ${btoa(apiKey)}` },
+      body: null,
+    };
+  },
   parse: (payload, kind) => {
     const record = (payload ?? {}) as { data?: Array<{ url?: string; image?: string; video?: string; preview?: string }>; url?: string };
     const first = record.data?.[0];
@@ -87,14 +97,18 @@ const musicApi: MediaAdapter = {
   label: "MusicAPI",
   kinds: ["music", "voice"],
   matches: connection => /musicapi|music api/i.test(`${connection.provider_name ?? ""} ${connection.display_name ?? ""} ${connection.endpoint ?? ""}`),
-  build: ({ endpoint, apiKey, prompt }) => ({
-    url: endpoint,
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ prompt, title: prompt.slice(0, 60) }),
-  }),
+  // MusicAPI: POST /sonic/create returns a task id, then /sonic/task/<id> returns the audio URL.
+  build: ({ endpoint, apiKey, prompt }) => {
+    const base = endpoint.replace(/\/+$/, "");
+    return {
+      url: `${base}/sonic/create`,
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ custom_mode: false, mv: "sonic-v5", gpt_description_prompt: prompt.slice(0, 200) }),
+    };
+  },
   parse: (payload, kind) => {
-    const record = (payload ?? {}) as { audio?: string; audio_url?: string; url?: string; data?: Array<{ audio_url?: string; url?: string }> };
+    const record = (payload ?? {}) as { audio?: string; audio_url?: string; url?: string; task_id?: string; data?: Array<{ audio_url?: string; url?: string }> };
     const link = record.audio_url ?? record.audio ?? record.url ?? record.data?.[0]?.audio_url ?? record.data?.[0]?.url ?? null;
     if (typeof link === "string" && link.startsWith("data:")) {
       return [{ kind, bytes: base64Bytes(link), mimeType: "audio/mpeg", extension: "mp3" }];

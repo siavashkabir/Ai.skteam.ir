@@ -6,6 +6,7 @@ import { createServiceRoleClient } from "../supabase";
 import { validateEndpoint } from "../lib/providers";
 import { addProviderKey } from "../providerKeys";
 import { adapterFor, generateMedia, MEDIA_ADAPTERS, MEDIA_KINDS, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { testMediaConnection } from "./mediaTest";
 
 const isKind = (value: unknown): value is MediaKind => typeof value === "string" && (MEDIA_KINDS as string[]).includes(value);
 
@@ -106,6 +107,30 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
     const { error } = await auth.client.from("provider_connections").update(patch).eq("id", id);
     if (error) return c.json({ error: "MEDIA_PROVIDER_SAVE_FAILED" }, 502);
     return c.json({ ok: true });
+  });
+
+  // Admin smoke test: one cheap request with the stored key, no job and no credits.
+  app.post("/api/admin/media-providers/:id/test", async c => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_PROVIDER" }, 400);
+    const body = await readBody(c);
+    const kind = isKind(body?.kind) ? body.kind : "image";
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: connection } = await svc
+      .from("provider_connections")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
+      .eq("id", id)
+      .maybeSingle();
+    if (!connection) return c.json({ error: "PROVIDER_NOT_FOUND" }, 404);
+    const result = await testMediaConnection(svc, connection as MediaConnection, kind);
+    await auth.client.from("audit_logs").insert({
+      actor_id: auth.user.id,
+      action: "admin.media_provider.test",
+      metadata: { provider_id: id, kind, ok: result.ok, status: result.status },
+    });
+    return c.json(result, result.ok ? 200 : 502);
   });
 
   // Runs one reserved media job through the fallback chain and stores the first finished file.

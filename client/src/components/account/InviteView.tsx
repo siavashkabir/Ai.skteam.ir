@@ -46,7 +46,7 @@ export default function InviteView() {
     <div className="page-view invite-view">
       <div className="admin-panel">
         <div className="card-title-row">
-          <div><span className="eyebrow">دعوت دوستان</span><h1>دوستت را دعوت کن، هر دو اعتبار بگیرید</h1></div>
+          <div><span className="eyebrow">دعوت دوستان</span><h2>دوستت را دعوت کن، هر دو اعتبار بگیرید</h2></div>
           <Gift size={20} />
         </div>
         <p className="panel-lead">{data.rewardRule} پاداش هر دعوت: {data.rewardCredits.toLocaleString("fa-IR")} اعتبار برای هر دو نفر.</p>

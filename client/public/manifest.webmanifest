@@ -10,9 +10,16 @@
   "dir": "rtl",
   "lang": "fa",
   "icons": [
-    { "src": "/favicon.ico", "sizes": "any", "type": "image/x-icon" },
-    { "src": "/skteam-ring.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "/og-image.png", "sizes": "1200x630", "type": "image/png" }
+    {
+      "src": "/skteam-ring.png",
+      "sizes": "702x699",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
   ]
 }

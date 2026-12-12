@@ -11,6 +11,7 @@ import AuthPage from "./pages/Auth";
 import Landing from "./pages/Landing";
 import PublicSite, { PUBLIC_PATHS } from "./pages/PublicSite";
 import { applySeo, seoForPanel } from "./lib/seo";
+import { APP_PATHS } from "./lib/appRoutes";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
 // NOTE: About pages
@@ -19,11 +20,14 @@ import { isSupabaseConfigured, supabase } from "./lib/supabase";
 // - A page imported above is fetched on every load, and Preview requests each source file
 //   separately, so the number of requests grows with the number of pages
 
+
+
 function Router({ isAdmin, onSignOut }: { isAdmin: boolean; onSignOut: () => void }) {
-  // make sure to consider if you need authentication for certain routes
+  const home = () => <Home isAdmin={isAdmin} onSignOut={onSignOut} />;
   return (
     <Switch>
-      <Route path="/" component={() => <Home isAdmin={isAdmin} onSignOut={onSignOut} />} />
+      <Route path="/" component={home} />
+      {APP_PATHS.map(path => <Route key={path} path={path} component={home} />)}
       <Route path={"/404"} component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />
@@ -95,7 +99,9 @@ function AuthGate() {
   if (loading) return <div className="auth-shell"><div className="auth-card"><span className="eyebrow">دستیار هوشمند SK</span><h1>در حال بررسی نشست…</h1></div></div>;
   // Public pages carry their own title, description and JSON-LD; the panel and the sign-in page
   // tell search engines not to index them.
-  if (isPublicPage) return <PublicSite path={pathname} />;
+  // A signed-in member who opens /invite, /coding or /media gets the app section, not the public page.
+  const memberSection = session !== null && ["/invite", "/coding", "/media"].includes(pathname);
+  if (isPublicPage && !memberSection) return <PublicSite path={pathname} />;
   if (!session) {
     if (pathname === "/login" || pathname === "/signup") {
       applySeo({ title: "ورود یا ساخت حساب | SK Team", description: "ورود به پنل خصوصی دستیار هوشمند SK Team.", path: pathname, robots: "noindex, nofollow" });

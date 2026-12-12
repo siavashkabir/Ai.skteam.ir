@@ -139,6 +139,11 @@ const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", 
 function initialView(): ViewKey {
   const fromHash = window.location.hash.replace(/^#\/?/, "").split("/")[0] as ViewKey;
   if (viewKeys.includes(fromHash)) return fromHash;
+  // A direct link such as /credits opens the usage page, /coding opens the coding studio.
+  const fromPath = window.location.pathname.replace(/^\//, "").split("/")[0];
+  const pathAlias: Record<string, ViewKey> = { credits: "usage", login: "chat", signup: "chat", settings: "settings", help: "help" };
+  if (fromPath && viewKeys.includes(fromPath as ViewKey)) return fromPath as ViewKey;
+  if (pathAlias[fromPath]) return pathAlias[fromPath];
   const saved = localStorage.getItem("sk-active-view") as ViewKey | null;
   return saved && viewKeys.includes(saved) ? saved : "chat";
 }
@@ -734,6 +739,8 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
     </aside>
     {sidebarOpen && <button className="sidebar-overlay" aria-label={tr("closeMenu", language)} onClick={() => setSidebarOpen(false)} />}
     <main className="main-area">
+      {/* One h1 per page, also on the panel; the visible title lives in the top bar. */}
+      <h1 style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{pageTitle}</h1>
       {previewMember && (
         <div className="member-preview-bar" role="status">
           <span>پیش‌نمایش حساب عضو: <strong dir="auto">{previewMember.displayName || "بدون نام"}</strong> · {previewMember.role === "member" ? "عضو" : previewMember.role}</span>
