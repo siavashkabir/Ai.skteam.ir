@@ -13,6 +13,7 @@ import { registerRouterAdminRoutes } from "./routerAdmin";
 import { registerAdminEnhancementRoutes } from "./adminEnhancements";
 import { registerAdminConsoleRoutes } from "./adminConsoleRoutes";
 import { registerModelCatalogRoutes } from "./modelCatalog";
+import { registerAdminHealthRoutes } from "./healthRoutes";
 import { registerProviderDetectRoutes } from "./providers/detectRoutes";
 import { registerRunRoutes } from "./runRoutes";
 import { registerAgentRoutes } from "./agent/agentRoutes";
@@ -101,6 +102,8 @@ registerPaymentRoutes(app);
 registerTeamRoutes(app);
 registerMonitoringRoutes(app);
 registerPushRoutes(app);
+// Registered last so it can see every route above it.
+registerAdminHealthRoutes(app);
 
 // `/api/v1/<name>` is the stable path for mobile clients; it maps to the same handlers as `/api/<name>`.
 for (const name of ["profile", "workspaces", "inbox", "usage", "orders", "packages"]) {

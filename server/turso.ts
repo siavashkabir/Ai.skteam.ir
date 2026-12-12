@@ -162,3 +162,28 @@ export async function usageBreakdown(days: number, db: SqlRunner | null = getTur
     }));
   } catch { return null; }
 }
+
+export async function usageBreakdownForUser(userId: string, days: number, db: SqlRunner | null = getTurso(), now = Date.now()): Promise<UsageBreakdownRow[] | null> {
+  if (!db) return null;
+  try {
+    await ensureSchema(db);
+    const since = now - Math.min(Math.max(Math.floor(days), 1), 90) * 86_400_000;
+    const result = await db.execute({
+      sql: `SELECT date(ts / 1000, 'unixepoch') AS day, model, category, COUNT(*) AS requests,
+                   COALESCE(SUM(total_tokens), 0) AS tokens, COALESCE(SUM(credits), 0) AS credits,
+                   SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS failures
+            FROM usage_logs WHERE ts >= ? AND user_id = ? GROUP BY day, model, category ORDER BY day DESC LIMIT 500`,
+      args: [since, userId],
+    });
+    return result.rows.map(row => ({
+      day: String(row.day),
+      model: row.model === null || row.model === undefined ? null : String(row.model),
+      category: String(row.category ?? "chat"),
+      requests: Number(row.requests),
+      tokens: Number(row.tokens),
+      credits: Number(row.credits),
+      failures: Number(row.failures),
+    }));
+  } catch { return null; }
+}
+

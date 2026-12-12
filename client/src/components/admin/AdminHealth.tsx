@@ -1,0 +1,95 @@
+import { useCallback, useEffect, useState } from "react";
+import { RefreshCw, ShieldCheck } from "lucide-react";
+import { authenticatedFetch } from "@/lib/api";
+
+type Status = "ok" | "warn" | "fail";
+type Check = { name: string; status: Status; detail: string; code?: number | string };
+type Group = { key: string; label: string; status: Status; checks: Check[] };
+type Report = {
+  percent: number;
+  totals: { ok: number; warn: number; fail: number; routes: number };
+  groups: Group[];
+  durationMs: number;
+  checkedAt: string;
+};
+
+const STATUS_TEXT: Record<Status, string> = { ok: "سالم", warn: "هشدار", fail: "خراب" };
+
+/** One page that tests the panel for the owner: routes, tables, reads, keys and numbers. */
+export default function AdminHealth() {
+  const [report, setReport] = useState<Report | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await authenticatedFetch("/api/admin/health");
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; detail?: string };
+        setError(payload.detail ?? payload.error ?? `HTTP ${response.status}`);
+        return;
+      }
+      setReport((await response.json()) as Report);
+    } catch (cause) {
+      setError(String((cause as Error).message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => { void run(); }, [run]);
+
+  const tone = report === null ? "warn" : report.percent >= 90 ? "ok" : report.percent >= 60 ? "warn" : "fail";
+
+  return (
+    <div className="admin-grid single-wide health-view">
+      <div className="admin-panel health-head">
+        <div className="card-title-row">
+          <div><span className="eyebrow">SK Team</span><h2>سلامت پنل</h2></div>
+          <ShieldCheck size={19} />
+        </div>
+        <p className="panel-lead">همهٔ مسیرها، جدول‌ها، خواندن داده، کلیدها و اعداد یک‌جا تست می‌شوند. هیچ دادهٔ واقعی تغییر نمی‌کند.</p>
+        <div className={`health-score is-${tone}`}>
+          <strong>{report === null ? "…" : `${report.percent}%`}</strong>
+          <div>
+            <span>سلامت کلی</span>
+            <small>
+              {report === null
+                ? "در حال تست…"
+                : `${report.totals.ok} سالم · ${report.totals.warn} هشدار · ${report.totals.fail} خراب · ${report.totals.routes} مسیر · ${(report.durationMs / 1000).toFixed(1)} ثانیه`}
+            </small>
+          </div>
+          <button className="sk-primary" onClick={() => void run()} disabled={busy}>
+            <RefreshCw size={15} className={busy ? "spin" : ""} />{busy ? "در حال تست…" : "تست دوباره"}
+          </button>
+        </div>
+        {error && <div className="provider-wizard-alert" role="alert" dir="auto">تست انجام نشد: {error}</div>}
+        {report && <p className="health-stamp">آخرین تست: {new Date(report.checkedAt).toLocaleString("fa-IR")}</p>}
+      </div>
+
+      {report?.groups.map(group => (
+        <div className="admin-panel health-group" key={group.key}>
+          <div className="card-title-row">
+            <div><span className="eyebrow">{group.checks.length} مورد</span><h2>{group.label}</h2></div>
+            <span className={`status-pill status-${group.status === "ok" ? "ready" : "disabled"}`}>{STATUS_TEXT[group.status]}</span>
+          </div>
+          <div className="health-list">
+            {group.checks.map((check, index) => (
+              <div className={`health-item is-${check.status}`} key={`${check.name}-${index}`}>
+                <span className="health-dot" aria-hidden="true" />
+                <div>
+                  <strong dir="auto">{check.name}</strong>
+                  <small dir="auto">{check.detail}</small>
+                  {check.code !== undefined && <em>{String(check.code)}</em>}
+                </div>
+                <span className={`status-pill status-${check.status === "ok" ? "ready" : "disabled"}`}>{STATUS_TEXT[check.status]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
