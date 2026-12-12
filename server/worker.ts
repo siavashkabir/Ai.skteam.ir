@@ -13,6 +13,7 @@ import { registerRouterAdminRoutes } from "./routerAdmin";
 import { registerAdminEnhancementRoutes } from "./adminEnhancements";
 import { registerAdminConsoleRoutes } from "./adminConsoleRoutes";
 import { registerModelCatalogRoutes } from "./modelCatalog";
+import { registerAdminHealthRoutes } from "./healthRoutes";
 import { registerProviderDetectRoutes } from "./providers/detectRoutes";
 import { registerRunRoutes } from "./runRoutes";
 import { registerAgentRoutes } from "./agent/agentRoutes";
@@ -24,6 +25,9 @@ import { registerMediaWorkerRoutes } from "./media/mediaWorkerRoutes";
 import { registerPaymentRoutes } from "./payments/paymentRoutes";
 import { registerTeamRoutes } from "./teams/teamRoutes";
 import { registerMonitoringRoutes } from "./monitoring/monitoringRoutes";
+import { runHealthAlerts } from "./monitoring/healthAlerts";
+import { registerInviteRoutes } from "./inviteRoutes";
+import { registerMediaProviderRoutes } from "./media/mediaProviderRoutes";
 import { registerPushRoutes } from "./push/pushRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 
@@ -35,6 +39,7 @@ import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 setTursoFactory((url, authToken) => createClient({ url, authToken }) as unknown as SqlRunner);
 
 const app = new Hono<AppEnv>();
+export { app };
 
 app.use("*", async (c, next) => {
   bindEnv(c.env);
@@ -97,10 +102,14 @@ registerVoiceRoutes(app);
 registerTranscribeRoutes(app);
 registerMediaRoutes(app);
 registerMediaWorkerRoutes(app);
+registerMediaProviderRoutes(app);
+registerInviteRoutes(app);
 registerPaymentRoutes(app);
 registerTeamRoutes(app);
 registerMonitoringRoutes(app);
 registerPushRoutes(app);
+// Registered last so it can see every route above it.
+registerAdminHealthRoutes(app);
 
 // `/api/v1/<name>` is the stable path for mobile clients; it maps to the same handlers as `/api/<name>`.
 for (const name of ["profile", "workspaces", "inbox", "usage", "orders", "packages"]) {
@@ -125,6 +134,9 @@ export default {
   // Cron Trigger (every 30 minutes): refresh the AI model catalog when the admin's schedule says it is due.
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }) {
     bindEnv(env);
+    // Every five minutes: cheap health checks, one open alert per problem, and the model catalog
+    // refresh only when its own daily schedule says it is due.
+    ctx.waitUntil(runHealthAlerts().catch(() => ({ opened: 0, closed: 0 })));
     ctx.waitUntil(runScheduledCatalogRefresh());
   },
 };

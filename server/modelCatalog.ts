@@ -2,9 +2,13 @@ import type { Hono } from "hono";
 import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { cacheInvalidate, usageSummary } from "./turso";
+import { ROUTING_CATEGORIES } from "./lib/categories";
 
-/** The six categories the owner can put a model in. A model may be in several at once. */
-export const MODEL_CATEGORIES = ["chat", "coding", "image", "video", "music", "voice"] as const;
+/**
+ * The six categories the owner can put a model in. A model may be in several at once.
+ * Defined once in `lib/categories.ts` and re-exported here for the panel routes.
+ */
+export const MODEL_CATEGORIES = ROUTING_CATEGORIES;
 export type ModelCategory = (typeof MODEL_CATEGORIES)[number];
 
 /** Fixed price units for non-token work (images, video seconds, music tracks, audio minutes). */

@@ -23,6 +23,16 @@ export default function AuthPage({ initialMode }: Props) {
     const result = mode === "signin"
       ? await supabase.auth.signInWithPassword({ email: email.trim(), password })
       : await supabase.auth.signUp({ email: email.trim(), password, options: { data: { name: name.trim() }, emailRedirectTo: window.location.origin } });
+    // A saved invite code is claimed right after sign-up; a failure never blocks the account.
+    const inviteCode = localStorage.getItem("sk-invite-code");
+    if (!result.error && inviteCode) {
+      const { data: session } = await supabase.auth.getSession();
+      if (session.session) {
+        const { authenticatedFetch } = await import("@/lib/api");
+        const claimed = await authenticatedFetch("/api/invite/claim", { method: "POST", body: JSON.stringify({ code: inviteCode }) }).catch(() => null);
+        if (claimed?.ok) localStorage.removeItem("sk-invite-code");
+      }
+    }
     setNotice(result.error ? result.error.message : mode === "signup" ? "حساب ساخته شد. اگر تأیید ایمیل فعال است، ایمیل خود را بررسی کنید." : "ورود انجام شد.");
     setBusy(false);
   };

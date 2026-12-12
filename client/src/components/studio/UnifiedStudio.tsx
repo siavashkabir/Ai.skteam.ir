@@ -1,11 +1,13 @@
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Clock3 } from "lucide-react";
 import { studioModes, labelFor } from "./studioRegistry";
 import type { StudioModeKey } from "@/types/studio";
 import { type Language } from "@/lib/i18n";
 
-export default function UnifiedStudio({ language }: { language: Language }) {
-  const [active, setActive] = useState<StudioModeKey>("chat");
+export default function UnifiedStudio({ language, initialMode }: { language: Language; initialMode?: StudioModeKey }) {
+  const [active, setActive] = useState<StudioModeKey>(initialMode ?? "chat");
+  // A section link (coding, media) opens that mode, not the chat from last time.
+  useEffect(() => { if (initialMode) setActive(initialMode); }, [initialMode]);
   const current = studioModes.find((m) => m.key === active) ?? studioModes[0];
   const ActiveComponent = current.component;
 

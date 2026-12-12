@@ -14,6 +14,7 @@ import { createRouter, type KeyClaim, type RouterDeps } from "./router";
 import { callOnce } from "./provider";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, logUsage } from "./turso";
+import { grantInviteReward } from "./lib/invite";
 import { attachmentContext } from "./lib/attachments";
 
 const MAX_MESSAGE_LENGTH = 50_000;
@@ -273,6 +274,8 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     try {
       const result = await executeChatTurn(prepared, { signal: c.req.raw.signal });
       logOutcome(c, session.user.id, category, startedAt, result);
+      // The first real answer is what pays an invite reward to both sides (idempotent, best effort).
+      if (!isAdmin) { try { c.executionCtx.waitUntil(grantInviteReward(svc, session.user.id)); } catch { void grantInviteReward(svc, session.user.id); } }
       return c.json({ conversationId: result.conversationId, messageId: result.messageId, message: result.text, tokens: result.tokens });
     } catch (error) {
       logOutcome(c, session.user.id, category, startedAt, null, error instanceof ChatError ? error.code : "AI_REQUEST_FAILED");
@@ -316,6 +319,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       flush();
       send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens });
       logOutcome(c, session.user.id, category, startedAt, result);
+      if (!isAdmin) void grantInviteReward(svc, session.user.id);
     } catch (error) {
       flush();
       const code = error instanceof ChatError ? error.code : "AI_REQUEST_FAILED";

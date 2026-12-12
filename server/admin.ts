@@ -4,10 +4,12 @@ import { env } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { validateEndpoint } from "./lib/providers";
 import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
-import { cacheSet, usageBreakdown } from "./turso";
+import { cacheSet, usageBreakdown, usageBreakdownForUser } from "./turso";
+import { summarizeUsage } from "./lib/usageSummary";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
-import { classifyModel } from "./providerDiscovery";
+import { listProviderModels } from "./providers/modelList";
+import { ROUTING_CATEGORIES, normalizeCategory, type RoutingCategory } from "./lib/categories";
 
 const BUILTIN_PROVIDERS = [
   "Cloudflare", "DeepSeek", "Gemini", "Groq", "HuggingFace", "Mistral", "OpenRouter", "SambaNova", "xAI/Grok", "Apinex",
@@ -62,36 +64,38 @@ export async function refreshProviderCatalogs() {
     const key = claim ? await decryptSecret(claim.r_ciphertext as string, providerKeyAad(claim.r_id as string, provider.id as string)) : null;
     if (!key) continue;
     try {
-      const response = await fetch(`${provider.endpoint.replace(/\/$/, "")}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) });
-      await service.rpc("report_provider_key_result", { p_key_id: claim.r_id, p_status: response.status, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
-      if (!response.ok) continue;
-      const payload = await response.json() as { data?: Array<{ id?: string; name?: string; description?: string; capabilities?: Record<string, unknown> }> };
-      const rows: Array<Record<string, unknown>> = [];
-      for (const model of (payload.data ?? []).slice(0, 500)) {
-        const catalogKey = model.id || model.name;
-        if (!catalogKey) continue;
-        const category = classifyModel(catalogKey);
-        rows.push({ provider_connection_id: provider.id, catalog_key: catalogKey, capabilities: model.capabilities ?? {}, category, availability_status: "available", source: "provider-catalog", discovered_at: new Date().toISOString(), description: model.description ?? null });
-      }
-      // One request per provider (a Worker may only make a limited number of subrequests).
+      // Cloudflare Workers AI has no /models endpoint: the adapter reads its search API instead.
+      const listing = await listProviderModels(provider, key);
+      await service.rpc("report_provider_key_result", { p_key_id: claim.r_id, p_status: listing.status, p_tokens: 0, p_retry_after_seconds: null, p_error: listing.error });
+      if (!listing.ok) continue;
+      const rows: Array<Record<string, unknown>> = listing.models.map(model => ({
+        provider_connection_id: provider.id,
+        catalog_key: model.key,
+        capabilities: model.capabilities,
+        category: model.categories[0] ?? "chat",
+        availability_status: "available",
+        source: "provider-catalog",
+        discovered_at: new Date().toISOString(),
+        description: model.description,
+      }));
+      const categoriesByKey = new Map(listing.models.map(model => [model.key, model.categories]));
       if (rows.length) {
         await service.from("ai_models").upsert(rows, { onConflict: "provider_connection_id,catalog_key" });
         const { data: saved } = await service
           .from("ai_models")
-          .select("id,category")
+          .select("id,catalog_key,category")
           .eq("provider_connection_id", provider.id)
-          .limit(500);
-        const toCategory = (value: string) => value === "content" || value === "other" ? "chat"
-          : value === "media" ? "video"
-            : value === "image-media" ? "image"
-              : value === "voice-music" ? "voice"
-                : value;
-        const categoryRows = (saved ?? []).map(row => ({
-          model_id: String((row as { id: string }).id),
-          category: toCategory(String((row as { category?: string }).category ?? "chat")),
-          sort_order: 100,
-          enabled: true,
-        })).filter(row => ["chat", "coding", "image", "video", "music", "voice"].includes(row.category));
+          .limit(1000);
+        const categoryRows = (saved ?? []).flatMap(row => {
+          const key = String((row as { catalog_key: string }).catalog_key);
+          const groups = categoriesByKey.get(key) ?? [normalizeCategory((row as { category?: string }).category) ?? "chat"];
+          return groups.map(category => ({
+            model_id: String((row as { id: string }).id),
+            category,
+            sort_order: 100,
+            enabled: true,
+          }));
+        }).filter(row => (ROUTING_CATEGORIES as readonly string[]).includes(row.category));
         if (categoryRows.length) {
           await service.from("ai_model_categories").upsert(categoryRows, { onConflict: "category,model_id" });
         }
@@ -251,14 +255,23 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   // ---- Two assistant profiles (member and admin); only admins read or write them ---------------
   app.get("/api/admin/assistant-profiles", async c => {
-    const auth = await requireAdmin(c);
-    const { data, error } = await auth.client
+    await requireAdmin(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    // One source of truth: the old personality row only fills an empty admin profile, once.
+    const legacy = await svc.from("admin_ai_profiles").select("assistant_name,system_prompt,response_style,language_policy").eq("id", true).maybeSingle();
+    await svc.rpc("seed_assistant_admin_profile").then(() => undefined, () => undefined);
+    const { data, error } = await svc
       .from("assistant_profiles")
       .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
       .order("kind", { ascending: true })
       .limit(10);
-    if (error) return c.json({ error: "ASSISTANT_PROFILES_READ_FAILED" }, 502);
-    return c.json({ profiles: data ?? [] });
+    if (error) return c.json({ error: "ASSISTANT_PROFILES_READ_FAILED", detail: error.message }, 502);
+    return c.json({
+      profiles: data ?? [],
+      legacyAvailable: Boolean(legacy.data?.system_prompt?.trim()),
+      singleSource: "پرامپت‌ها فقط در همین بخش ذخیره می‌شوند؛ تب قدیمی «شخصیت هوش مصنوعی» حذف شده است.",
+    });
   });
 
   app.put("/api/admin/assistant-profiles/:kind", async c => {
@@ -292,12 +305,17 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       updated_at: new Date().toISOString(),
     };
     delete patch.update_at_placeholder;
-    const { data, error } = await auth.client
+    // Service role: the row belongs to the panel, not to one login, and RLS must not block a save.
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data, error } = await svc
       .from("assistant_profiles")
       .upsert(patch, { onConflict: "kind" })
       .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
       .single();
-    if (error || !data) return c.json({ error: "ASSISTANT_PROFILE_SAVE_FAILED" }, 502);
+    if (error || !data) {
+      return c.json({ error: "ASSISTANT_PROFILE_SAVE_FAILED", detail: error?.message ?? "ذخیره پروفایل برنگشت." }, 502);
+    }
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.assistant_profile.update", metadata: { kind } });
     return c.json({ profile: data });
   });
@@ -319,11 +337,54 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     return c.json({ settings: data });
   });
 
+  /**
+   * The complete model list plus counts computed by the database.
+   * The old 500-row order-by-category page stopped before the coding group, so the panel showed
+   * "0 ready models". The list is now read page by page until the end, and the counts come from here.
+   */
+  const catalogSnapshot = async (client: Parameters<typeof keyCounts>[0]) => {
+    const columns = "id,provider_connection_id,catalog_key,capabilities,enabled,visible_to_member,category,availability_status,source,discovered_at,description";
+    const models: Array<Record<string, unknown>> = [];
+    const pageSize = 1000;
+    for (let page = 0; page < 10; page += 1) {
+      const { data, error } = await client.from("ai_models").select(columns).order("catalog_key", { ascending: true }).range(page * pageSize, page * pageSize + pageSize - 1);
+      if (error) return { error: error.message } as const;
+      models.push(...((data ?? []) as Array<Record<string, unknown>>));
+      if ((data ?? []).length < pageSize) break;
+    }
+    const { data: chips, error: chipsError } = await client.from("ai_model_categories").select("category,model_id,enabled").limit(20_000);
+    if (chipsError) return { error: chipsError.message } as const;
+    const counts = Object.fromEntries(ROUTING_CATEGORIES.map(category => [category, 0])) as Record<RoutingCategory, number>;
+    for (const chip of chips ?? []) {
+      const category = normalizeCategory(chip.category);
+      if (category && chip.enabled === true) counts[category] += 1;
+    }
+    const ready = Object.fromEntries(ROUTING_CATEGORIES.map(category => [category, 0])) as Record<RoutingCategory, number>;
+    const modelRows = new Map(models.map(row => [String(row.id), row]));
+    const keys = await keyCounts(client);
+    for (const chip of chips ?? []) {
+      const category = normalizeCategory(chip.category);
+      if (!category || chip.enabled !== true) continue;
+      const model = modelRows.get(String(chip.model_id));
+      if (!model || model.enabled !== true) continue;
+      const active = keys.get(String(model.provider_connection_id))?.active ?? 0;
+      if (active > 0) ready[category] += 1;
+    }
+    return { models, counts, ready, total: models.length };
+  };
+
   app.get("/api/admin/models/catalog", async c => {
     const auth = await requireAdmin(c);
-    const { data, error } = await auth.client.from("ai_models").select("id,provider_connection_id,catalog_key,capabilities,enabled,visible_to_member,category,availability_status,source,discovered_at,description").order("category", { ascending: true }).limit(500);
-    if (error) return c.json({ error: "MODEL_CATALOG_READ_FAILED" }, 502);
-    return c.json({ models: data ?? [] });
+    const snapshot = await catalogSnapshot(auth.client);
+    if ("error" in snapshot) return c.json({ error: "MODEL_CATALOG_READ_FAILED", detail: snapshot.error }, 502);
+    return c.json({
+      models: snapshot.models,
+      total: snapshot.total,
+      counts: snapshot.counts,
+      ready: snapshot.ready,
+      categories: ROUTING_CATEGORIES,
+      source: "ai_model_categories",
+    });
   });
 
   app.get("/api/admin/capabilities", async c => {
@@ -359,7 +420,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       auth.client.from("ai_catalog_refresh_settings").select("id,enabled,runs_per_day,last_started_at,last_completed_at,last_discovered_count,last_error,updated_at").eq("id", true).limit(1).maybeSingle(),
     ]);
     if (policiesError || refreshError) return c.json({ error: "MODEL_ROUTING_READ_FAILED" }, 502);
-    return c.json({ policies: policies ?? [], refresh });
+    const snapshot = await catalogSnapshot(auth.client);
+    return c.json({
+      policies: policies ?? [],
+      refresh,
+      categories: ROUTING_CATEGORIES,
+      ...("error" in snapshot ? { counts: null, ready: null } : { counts: snapshot.counts, ready: snapshot.ready, total: snapshot.total }),
+    });
   });
 
   app.put("/api/admin/models/routing", async c => {
@@ -450,6 +517,39 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       quotas: { members: quotaMembers, configured: quotaRows },
       ledgerEntries: ledgerUsers,
       usage: { configured: rows !== null, requests, tokens },
+    });
+  });
+
+  // One member's real numbers, used by the member preview in the owner panel.
+  app.get("/api/admin/members/:id/overview", async c => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_MEMBER" }, 400);
+    const svc = createServiceRoleClient();
+    const client = svc ?? auth.client;
+    const { data: profile } = await client
+      .from("profiles")
+      .select("id,display_name,role,avatar_url,suspended_at")
+      .eq("id", id)
+      .maybeSingle();
+    if (!profile) return c.json({ error: "PROFILE_NOT_FOUND" }, 404);
+    const { data: balance } = svc ? await svc.rpc("credit_balance", { p_owner: id }) : { data: null };
+    const rows = await usageBreakdownForUser(id, 7);
+    const view = summarizeUsage(rows ?? [], new Date().toISOString().slice(0, 10));
+    const avatar = typeof profile.avatar_url === "string" && profile.avatar_url.startsWith("file:")
+      ? profile.avatar_url.slice(5)
+      : null;
+    return c.json({
+      member: {
+        id: profile.id,
+        displayName: profile.display_name,
+        role: profile.role,
+        avatarFileId: avatar,
+        suspended: Boolean(profile.suspended_at),
+      },
+      balance: balance === null || balance === undefined ? null : Number(balance),
+      usageConfigured: rows !== null,
+      ...view,
     });
   });
 
