@@ -553,11 +553,19 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     });
   });
 
+  // Paged so the list has a real end: `total` is the full count, `hasMore` closes the list.
   app.get("/api/admin/members", async c => {
     const auth = await requireAdmin(c);
-    const { data, error } = await auth.client.from("profiles").select("id,display_name,role,preferred_language,email_verified_at,suspended_at,created_at").order("created_at", { ascending: false }).limit(200);
+    const limit = Math.min(Math.max(Number(c.req.query("limit")) || 25, 1), 100);
+    const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+    const { data, error, count } = await auth.client
+      .from("profiles")
+      .select("id,display_name,role,preferred_language,email_verified_at,suspended_at,created_at", { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(offset, offset + limit - 1);
     if (error) return c.json({ error: "MEMBERS_READ_FAILED" }, 502);
-    return c.json({ members: data ?? [] });
+    const total = count ?? null;
+    return c.json({ members: data ?? [], limit, offset, total, hasMore: total === null ? (data?.length ?? 0) === limit : offset + (data?.length ?? 0) < total });
   });
 
   app.post("/api/admin/inbox", async c => {

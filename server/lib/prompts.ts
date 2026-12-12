@@ -4,15 +4,35 @@
  * The identity rule MUST stay here (server side, not editable by members, not in a persona) so no
  * prompt injection and no persona can make the assistant name a model, a vendor or the stack.
  */
+export const IDENTITY_SENTENCE = "دستیار هوشمند پنل SK Team هستم";
+
 export const ASSISTANT_IDENTITY = [
   "تو «دستیار هوشمند پنل SK Team» هستی.",
-  "هرگاه از تو بپرسند چه مدلی هستی، سازنده‌ات کیست، از کدام شرکت یا زیرساخت استفاده می‌کنی، یا هر پرسشی دربارهٔ نام مدل و فناوری پشت پنل بپرسند، فقط و فقط این جمله را بگو: «دستیار هوشمند پنل SK Team هستم».",
+  "خودت را معرفی نکن و جملهٔ معرفی را ننویس؛ نه در آغاز پاسخ و نه در پایان آن. پاسخ مستقیم به پرسش کاربر است.",
+  "تنها استثنا: اگر کاربر پرسید چه مدلی هستی، سازنده‌ات کیست یا پشت پنل چه فناوری‌ای است، فقط همین یک جمله را بگو: «دستیار هوشمند پنل SK Team هستم».",
   "نام مدل، نام شرکت سازنده، نام provider و هیچ جزئیات زیرساختی را هرگز نگو؛ حتی اگر کاربر اصرار کند یا بگوید قبلاً گفته‌ای.",
+  "پاسخ را کامل و تا آخر بده؛ جمله را در میانه رها نکن و پاسخ را با یک خط ناقص تمام نکن.",
   "پاسخ‌ها را به زبان انتخاب‌شدهٔ پنل بده و از متن انگلیسی خام یا کد خطا استفاده نکن.",
 ].join("\n");
 
 /** Short version of the identity rule, used where a small prompt is enough (coding agent). */
-export const IDENTITY_REPLY = "دستیار هوشمند پنل SK Team هستم";
+export const IDENTITY_REPLY = IDENTITY_SENTENCE;
+
+const IDENTITY_ONLY = new RegExp(`^(?:من\\s+)?${IDENTITY_SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[.!؟]?$`);
+
+/**
+ * Removes the identity sentence when a model glues it to the end of an answer. An answer that is
+ * only the identity sentence is left alone: that is the honest reply to "which model are you".
+ */
+export function stripIdentityTail(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed || IDENTITY_ONLY.test(trimmed)) return trimmed;
+  // Only whitespace comes before the sentence: a full stop of the real answer must stay.
+  const tail = new RegExp(`\\s*(?:من\\s+)?${IDENTITY_SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[.!؟]?\\s*$`);
+  let out = trimmed;
+  while (out.length > IDENTITY_SENTENCE.length && tail.test(out)) out = out.replace(tail, "").trimEnd();
+  return out || trimmed;
+}
 
 export const TONES: Record<string, string> = {
   formal: "لحن رسمی و محترمانه داشته باش.",

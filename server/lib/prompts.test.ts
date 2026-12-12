@@ -5,7 +5,8 @@ describe("assistant identity rule", () => {
   it("always names only the SK Team panel assistant", () => {
     expect(ASSISTANT_IDENTITY).toContain("دستیار هوشمند پنل SK Team هستم");
     // The fixed answer is the only identity the model may give.
-    expect(ASSISTANT_IDENTITY).toContain("فقط و فقط این جمله");
+    expect(ASSISTANT_IDENTITY).toContain("تنها استثنا");
+    expect(ASSISTANT_IDENTITY).toContain("خودت را معرفی نکن");
     expect(ASSISTANT_IDENTITY).not.toMatch(/gpt|openai|anthropic|gemini|claude/i);
   });
 });

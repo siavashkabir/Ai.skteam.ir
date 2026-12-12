@@ -67,6 +67,7 @@ export default function AdminBilling({ language = "fa" }: { language?: Language 
   const [card, setCard] = useState({ cardNumber: "", cardHolder: "" });
   const [cardState, setCardState] = useState<"loading" | "ready">("loading");
   const [packages, setPackages] = useState<PackageRow[]>([]);
+  const [packageTotal, setPackageTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -80,8 +81,9 @@ export default function AdminBilling({ language = "fa" }: { language?: Language 
       setCard({ cardNumber: payload.payment.cardNumber ?? "", cardHolder: payload.payment.cardHolder ?? "" });
     }
     if (packagesResponse.ok) {
-      const payload = (await packagesResponse.json()) as { packages: PackageRow[] };
+      const payload = (await packagesResponse.json()) as { packages: PackageRow[]; total?: number };
       setPackages(payload.packages ?? []);
+      setPackageTotal(payload.total ?? null);
     }
     setCardState("ready");
   }, []);
@@ -168,7 +170,7 @@ export default function AdminBilling({ language = "fa" }: { language?: Language 
           </button>
         </div>
         {packages.length === 0 && <div className="sk-empty">{t("empty")}</div>}
-        <div className="package-editor">
+        <div className="package-editor is-scroll">
           {packages.map((row, index) => (
             <div className="package-row" key={`${row.code}-${index}`}>
               <label>
@@ -214,6 +216,12 @@ export default function AdminBilling({ language = "fa" }: { language?: Language 
             </div>
           ))}
         </div>
+        {packages.length > 0 && (
+          <div className="list-footer">
+            <span>{packageTotal === null ? `${packages.length.toLocaleString("fa-IR")} بسته` : `${packages.length.toLocaleString("fa-IR")} از ${packageTotal.toLocaleString("fa-IR")} بسته`}</span>
+            <em>{packageTotal !== null && packages.length >= packageTotal ? "پایان لیست" : "بیشتر از این نیست"}</em>
+          </div>
+        )}
         {packages.length > 0 && (
           <div className="provider-wizard-actions" style={{ marginTop: 12 }}>
             <button className="sk-primary catalog-btn" onClick={() => void savePackages(packages, "all")} disabled={busy !== null}>

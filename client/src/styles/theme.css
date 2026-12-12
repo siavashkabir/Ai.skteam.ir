@@ -432,7 +432,7 @@
   border-radius: 8px;
   cursor: pointer;
 }
-.sk-audit-list { display: grid; gap: 2px; }
+.sk-audit-list { display: grid; gap: 2px; max-height: 380px; overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 4px; }
 .sk-audit-list article {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;

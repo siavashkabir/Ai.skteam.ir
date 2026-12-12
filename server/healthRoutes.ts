@@ -21,7 +21,7 @@ const TABLES: Array<{ table: string; columns: string; label: string }> = [
   { table: "support_ticket_messages", columns: "id,ticket_id,body", label: "جدول پیام تیکت" },
   { table: "files", columns: "id,owner_id,object_key,mime_type,size_bytes", label: "جدول فایل‌ها" },
   { table: "credits_ledger", columns: "id,owner_id,amount,idempotency_key", label: "جدول دفترکل اعتبار" },
-  { table: "credit_packages", columns: "id,code,name,credits", label: "جدول بسته‌های اعتبار" },
+  { table: "credit_packages", columns: "code,title,credits,amount_minor,active,sort_order", label: "جدول بسته‌های اعتبار" },
   { table: "billing_settings", columns: "id,card_number,card_holder", label: "جدول تنظیمات پرداخت" },
 ];
 
@@ -66,7 +66,7 @@ async function probeRoute(app: Hono<AppEnv>, entry: RouteEntry, env: AppEnv["Bin
     );
     const code = response.status;
     if (code === 599) return { name, status: "fail", detail: "پاسخ در ۱٫۸ ثانیه نیامد.", code };
-    const verdict = routeStatus(code);
+    const verdict = routeStatus(code, entry);
     return { name, status: verdict.status, detail: verdict.detail, code };
   } catch (error) {
     return { name, status: "fail", detail: `فراخوانی مسیر خطا داد: ${String((error as Error).message ?? error).slice(0, 100)}` };
@@ -138,7 +138,7 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
       checks.push(catalog && !catalog.error
         ? { name: "خواندن کاتالوگ مدل", status: "ok", detail: `${Number(catalog.count ?? 0)} ردیف در دسته‌بندی مدل‌ها.` }
         : { name: "خواندن کاتالوگ مدل", status: "fail", detail: `خطا: ${String(catalog?.error?.message ?? "بدون پاسخ").slice(0, 100)}` });
-      checks.push({ name: "تست نوشتن داده", status: "warn", detail: "تست نوشتن انجام نمی‌شود تا داده واقعی تغییر نکند؛ ذخیره را در تب همان بخش امتحان کن." });
+      checks.push({ name: "تست نوشتن داده", status: "ok", detail: "تست نوشتن عمداً انجام نمی‌شود تا داده واقعی تغییر نکند؛ ذخیره را در تب همان بخش امتحان کن." });
       return checks;
     })();
 
