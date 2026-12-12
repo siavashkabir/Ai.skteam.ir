@@ -14,6 +14,7 @@ import { registerAdminEnhancementRoutes } from "./adminEnhancements";
 import { registerAdminConsoleRoutes } from "./adminConsoleRoutes";
 import { registerModelCatalogRoutes } from "./modelCatalog";
 import { registerAdminHealthRoutes } from "./healthRoutes";
+import { registerSmokeRoutes } from "./smokeRoutes";
 import { APP_VERSION } from "./lib/version";
 import { registerProviderDetectRoutes } from "./providers/detectRoutes";
 import { registerRunRoutes } from "./runRoutes";
@@ -90,6 +91,7 @@ app.get("/api/health", c => {
   return c.json({ status: "ok", version: APP_VERSION });
 });
 registerAccountRoutes(app);
+registerSmokeRoutes(app);
 registerChatRoutes(app);
 registerDataRoutes(app);
 registerAdminRoutes(app);

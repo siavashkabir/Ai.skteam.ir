@@ -15,7 +15,8 @@
     "mobile:open": "npx cap open android",
     "mobile:apk": "pnpm mobile:sync && cd android && ./gradlew assembleRelease",
     "mobile:aab": "pnpm mobile:sync && cd android && ./gradlew bundleRelease",
-    "mobile:check": "node scripts/mobile-check.mjs"
+    "mobile:check": "node scripts/mobile-check.mjs",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",
