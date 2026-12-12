@@ -2,5 +2,11 @@ User-agent: *
 Allow: /
 Disallow: /admin
 Disallow: /api/
+Disallow: /login
+Disallow: /signup
+Disallow: /chat
+Disallow: /studio
+Disallow: /coding?
+Disallow: /invite?
 
 Sitemap: https://ai.skteam.ir/sitemap.xml

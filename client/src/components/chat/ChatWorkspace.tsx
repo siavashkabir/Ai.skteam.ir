@@ -9,6 +9,7 @@ import { authenticatedFetch } from "@/lib/api";
 import { ChatApiError, streamChat } from "@/lib/chatStream";
 import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
 import ChatMascot from "./ChatMascot";
+import LocalModelPanel from "./LocalModelPanel";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
 
@@ -518,6 +519,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         </div>
 
         <div className="skc-composer-wrap">
+          <LocalModelPanel language={language} />
           {notice && (
             <div className="skc-notice is-error" role="alert">
               <span dir="auto">{notice}</span>

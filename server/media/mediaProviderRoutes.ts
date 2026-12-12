@@ -1,0 +1,167 @@
+import type { Hono } from "hono";
+import type { AppEnv } from "../env";
+import { env } from "../env";
+import { isUuid, readBody, requireAdmin, requireUser } from "../lib/api";
+import { createServiceRoleClient } from "../supabase";
+import { validateEndpoint } from "../lib/providers";
+import { addProviderKey } from "../providerKeys";
+import { adapterFor, generateMedia, MEDIA_ADAPTERS, MEDIA_KINDS, type MediaConnection, type MediaKind } from "./mediaProviders";
+
+const isKind = (value: unknown): value is MediaKind => typeof value === "string" && (MEDIA_KINDS as string[]).includes(value);
+
+/**
+ * Media providers are plug-ins: an owner adds a name, an endpoint, a model and a key.
+ * A known adapter (Workers AI, Everypixel, MusicAPI) is picked by name; anything else uses the
+ * OpenAI-compatible adapter. No code change is needed to add another key.
+ */
+export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
+  app.get("/api/admin/media-providers", async c => {
+    const auth = await requireAdmin(c);
+    const { data, error } = await auth.client
+      .from("provider_connections")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,health_status,last_error,metadata")
+      .order("created_at", { ascending: true })
+      .limit(100);
+    if (error) return c.json({ error: "MEDIA_PROVIDERS_READ_FAILED" }, 502);
+    const providers = (data ?? []).map(row => {
+      const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+      const adapter = adapterFor({ ...row, metadata });
+      const kinds = Array.isArray(metadata.media_kinds) ? metadata.media_kinds : adapter.kinds;
+      return {
+        id: row.id,
+        providerName: row.provider_name,
+        displayName: row.display_name,
+        endpoint: row.endpoint,
+        model: row.default_model,
+        enabled: row.enabled === true,
+        health: row.health_status,
+        lastError: row.last_error,
+        adapter: adapter.id,
+        adapterLabel: adapter.label,
+        kinds,
+        order: Number(metadata.media_order ?? 100),
+        isMedia: metadata.media === true || adapter.id !== "generic",
+      };
+    }).filter(row => row.isMedia);
+    return c.json({ providers, adapters: MEDIA_ADAPTERS.map(a => ({ id: a.id, label: a.label, kinds: a.kinds })), kinds: MEDIA_KINDS });
+  });
+
+  app.post("/api/admin/media-providers", async c => {
+    const body = await readBody(c);
+    const auth = await requireAdmin(c);
+    const providerName = typeof body?.providerName === "string" ? body.providerName.trim().slice(0, 80) : "";
+    const endpoint = validateEndpoint(typeof body?.endpoint === "string" ? body.endpoint : "");
+    const kinds = Array.isArray(body?.kinds) ? body.kinds.filter(isKind) : [];
+    const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+    const model = typeof body?.model === "string" ? body.model.trim().slice(0, 200) : "";
+    const order = Number(body?.order);
+    if (!providerName) return c.json({ error: "PROVIDER_NAME_REQUIRED" }, 400);
+    if (!endpoint) return c.json({ error: "INVALID_ENDPOINT" }, 400);
+    if (kinds.length === 0) return c.json({ error: "MEDIA_KIND_REQUIRED" }, 400);
+    if (!apiKey) return c.json({ error: "API_KEY_REQUIRED" }, 400);
+    if (!env.SUPABASE_SERVICE_ROLE_KEY?.trim() || !env.SK_PROVIDER_ENCRYPTION_KEY?.trim()) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+
+    const metadata = {
+      media: true,
+      media_kinds: kinds,
+      media_order: Number.isFinite(order) ? Math.round(order) : 100,
+      adapter: typeof body?.adapter === "string" ? body.adapter.trim().slice(0, 40) : undefined,
+    };
+    const { data: created, error } = await svc
+      .from("provider_connections")
+      .insert({
+        provider_name: providerName,
+        display_name: typeof body?.displayName === "string" && body.displayName.trim() ? body.displayName.trim().slice(0, 80) : providerName,
+        endpoint,
+        api_type: "openai-compatible",
+        default_model: model || null,
+        enabled: true,
+        health_status: "configured",
+        metadata,
+        created_by: auth.user.id,
+      })
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
+      .maybeSingle();
+    if (error || !created) return c.json({ error: "MEDIA_PROVIDER_CREATE_FAILED", detail: error?.message ?? null }, 502);
+    const added = await addProviderKey(svc, { providerId: String(created.id), label: "media", apiKey, createdBy: auth.user.id });
+    if ("error" in added) {
+      await svc.from("provider_connections").delete().eq("id", created.id);
+      return c.json({ error: added.error }, 502);
+    }
+    await svc.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.media_provider.create", metadata: { provider_id: created.id, kinds } });
+    return c.json({ provider: { ...created, adapter: adapterFor({ ...created, metadata }).id, kinds } }, 201);
+  });
+
+  app.patch("/api/admin/media-providers/:id", async c => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_PROVIDER" }, 400);
+    const body = await readBody(c);
+    const patch: Record<string, unknown> = {};
+    if (typeof body?.enabled === "boolean") patch.enabled = body.enabled;
+    if (typeof body?.order === "number") patch.metadata = { media_order: Math.round(body.order) };
+    if (Object.keys(patch).length === 0) return c.json({ error: "NO_CHANGES" }, 400);
+    const { error } = await auth.client.from("provider_connections").update(patch).eq("id", id);
+    if (error) return c.json({ error: "MEDIA_PROVIDER_SAVE_FAILED" }, 502);
+    return c.json({ ok: true });
+  });
+
+  // Runs one reserved media job through the fallback chain and stores the first finished file.
+  app.post("/api/media/jobs/:id/run", async c => {
+    const session = await requireUser(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_JOB" }, 400);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: job } = await svc
+      .from("media_jobs")
+      .select("id,owner_id,kind,status,prompt,params,reservation_id")
+      .eq("id", id)
+      .eq("owner_id", session.user.id)
+      .maybeSingle();
+    if (!job) return c.json({ error: "JOB_NOT_FOUND" }, 404);
+    if (["succeeded", "failed", "cancelled"].includes(String(job.status))) return c.json({ job });
+    const kind = String(job.kind).split(".")[0];
+    if (!isKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+
+    const { data: connections } = await svc
+      .from("provider_connections")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
+      .eq("enabled", true)
+      .limit(100);
+    const result = await generateMedia(svc, {
+      kind,
+      prompt: String(job.prompt ?? ""),
+      spec: (job.params ?? {}) as Record<string, unknown>,
+      connections: (connections ?? []) as MediaConnection[],
+    });
+
+    if (!result.ok) {
+      const summary = result.attempts.map(attempt => `${attempt.provider}: ${attempt.error}`).join(" · ").slice(0, 400);
+      await svc.from("media_jobs").update({ status: "failed", error: summary || "MEDIA_PROVIDER_NOT_READY", completed_at: new Date().toISOString() }).eq("id", id);
+      if (job.reservation_id) await svc.rpc("release_credit_reservation", { p_reservation_id: job.reservation_id, p_reason: "media provider failed" });
+      return c.json({ error: "MEDIA_PROVIDER_NOT_READY", detail: summary }, 502);
+    }
+
+    const path = `${session.user.id}/media/${id}.${result.output.extension}`;
+    const upload = await svc.storage.from("sk-private-files").upload(path, result.output.bytes, { contentType: result.output.mimeType, upsert: true });
+    if (upload.error) {
+      await svc.from("media_jobs").update({ status: "failed", error: "MEDIA_UPLOAD_FAILED", completed_at: new Date().toISOString() }).eq("id", id);
+      return c.json({ error: "MEDIA_UPLOAD_FAILED" }, 502);
+    }
+    const { data: output } = await svc.from("media_job_outputs").insert({
+      job_id: id,
+      owner_id: session.user.id,
+      kind: result.output.kind,
+      storage_path: path,
+      mime_type: result.output.mimeType,
+      size_bytes: result.output.bytes.byteLength,
+      metadata: { provider: result.provider, adapter: result.adapter },
+    }).select("id,kind,storage_path,mime_type,size_bytes,metadata").maybeSingle();
+    await svc.from("media_jobs").update({ status: "succeeded", completed_at: new Date().toISOString(), error: null }).eq("id", id);
+    if (job.reservation_id) await svc.rpc("commit_credit_reservation", { p_reservation_id: job.reservation_id });
+    return c.json({ job: { id, status: "succeeded" }, output: output ?? null, provider: result.provider });
+  });
+}

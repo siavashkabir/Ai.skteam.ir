@@ -1,14 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "./supabase";
-import { MODEL_CATEGORIES } from "./modelCatalog";
-
-/** Old single category names map onto the six categories the panel uses. */
-const legacyCategory = (value: string): string =>
-  value === "content" || value === "other" ? "chat"
-    : value === "media" ? "video"
-      : value === "image-media" ? "image"
-        : value === "voice-music" ? "voice"
-          : value;
+import { ROUTING_CATEGORIES, normalizeCategory } from "./lib/categories";
+import { listProviderModels } from "./providers/modelList";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheSet } from "./turso";
 
@@ -32,16 +25,7 @@ export type DiscoveryResult = {
   error: string | null;
 };
 
-export function classifyModel(catalogKey: string): string {
-  const key = catalogKey.toLowerCase();
-  if (/(embed|embedding|rerank)/.test(key)) return "other";
-  if (/(flux|sdxl|stable-diffusion|dall-e|imagen|image)/.test(key)) return "image";
-  if (/(sora|veo|runway|kling|video)/.test(key)) return "media";
-  if (/(suno|lyria|musicgen|song|music)/.test(key)) return "music";
-  if (/(tts|whisper|audio|voice|speech|realtime)/.test(key)) return "voice";
-  if (/(codestral|coder|code|developer)/.test(key)) return "coding";
-  return "chat";
-}
+export { classifyModelName as classifyModel } from "./lib/categories";
 
 function firstClaim(data: unknown): ClaimedKey | null {
   if (!Array.isArray(data) || data.length === 0) return null;
@@ -217,51 +201,31 @@ export async function discoverProviderModels(
   }
 
   try {
-    const response = await fetch(
-      `${String(provider.endpoint).replace(/\/+$/, "")}/models`,
-      {
-        headers: { Authorization: `Bearer ${claimed.plaintext}` },
-        signal: AbortSignal.timeout(20_000),
-      },
-    );
+    // One adapter for every provider: Cloudflare Workers AI answers its search API, the rest /models.
+    const listing = await listProviderModels({ provider_name: String((provider as { provider_name?: string }).provider_name ?? ""), endpoint: String(provider.endpoint) }, claimed.plaintext);
 
     await reportKey(
       service,
       claimed.id,
-      response.status,
-      response.ok ? null : `HTTP_${response.status}`,
+      listing.status,
+      listing.error,
     );
 
-    if (!response.ok) {
-      return { discovered: 0, autoChatModel: null, error: "PROVIDER_LIST_FAILED" };
+    if (!listing.ok) {
+      return { discovered: 0, autoChatModel: null, error: listing.error ?? "PROVIDER_LIST_FAILED" };
     }
+    const categoriesByKey = new Map(listing.models.map(model => [model.key, model.categories]));
 
-    const payload = (await response.json()) as {
-      data?: ProviderModel[];
-      models?: ProviderModel[];
-    };
-
-    const sourceModels = Array.isArray(payload.data)
-      ? payload.data
-      : Array.isArray(payload.models)
-        ? payload.models
-        : [];
-
-    const rows: Array<Record<string, unknown>> = [];
-    for (const model of sourceModels.slice(0, 500)) {
-      const catalogKey = model.id || model.name;
-      if (!catalogKey) continue;
-      rows.push({
-        provider_connection_id: providerId,
-        catalog_key: catalogKey,
-        capabilities: model.capabilities ?? {},
-        category: classifyModel(catalogKey),
-        availability_status: "available",
-        source: "provider-catalog",
-        discovered_at: new Date().toISOString(),
-        description: model.description ?? null,
-      });
-    }
+    const rows: Array<Record<string, unknown>> = listing.models.map(model => ({
+      provider_connection_id: providerId,
+      catalog_key: model.key,
+      capabilities: model.capabilities,
+      category: model.categories[0] ?? "chat",
+      availability_status: "available",
+      source: "provider-catalog",
+      discovered_at: new Date().toISOString(),
+      description: model.description,
+    }));
 
     if (rows.length > 0) {
       const { error } = await service
@@ -275,17 +239,16 @@ export async function discoverProviderModels(
       // The chain reads ai_model_categories, so every discovered model must enter its category list.
       const { data: savedModels } = await service
         .from("ai_models")
-        .select("id,category")
+        .select("id,catalog_key,category")
         .eq("provider_connection_id", providerId)
-        .limit(500);
+        .limit(1000);
       const categoryRows = (savedModels ?? [])
-        .map((row) => ({
-          model_id: String((row as { id: string }).id),
-          category: legacyCategory(String((row as { category?: string }).category ?? "chat")),
-          sort_order: 100,
-          enabled: true,
-        }))
-        .filter((row) => MODEL_CATEGORIES.includes(row.category as never));
+        .flatMap((row) => {
+          const key = String((row as { catalog_key?: string }).catalog_key ?? "");
+          const groups = categoriesByKey.get(key) ?? [normalizeCategory((row as { category?: string }).category) ?? "chat"];
+          return groups.map(category => ({ model_id: String((row as { id: string }).id), category, sort_order: 100, enabled: true }));
+        })
+        .filter((row) => ROUTING_CATEGORIES.includes(row.category as never));
       if (categoryRows.length > 0) {
         await service.from("ai_model_categories").upsert(categoryRows, { onConflict: "category,model_id" });
       }

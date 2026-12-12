@@ -8,6 +8,23 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# The HTML shell is cached briefly so a deploy is visible within minutes and crawlers still get it fast.
+/
+  Cache-Control: public, max-age=300
+  X-Robots-Tag: index, follow
+/index.html
+  Cache-Control: public, max-age=300
+
+# Sign-in and panel pages stay out of search results.
+/login
+  X-Robots-Tag: noindex, nofollow
+/signup
+  X-Robots-Tag: noindex, nofollow
+/admin
+  X-Robots-Tag: noindex, nofollow
+/admin/*
+  X-Robots-Tag: noindex, nofollow
+
 # The coding agent (WebContainers) needs cross-origin isolation, only on its own routes.
 /agent
   Cross-Origin-Opener-Policy: same-origin

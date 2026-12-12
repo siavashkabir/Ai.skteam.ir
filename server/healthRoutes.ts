@@ -6,6 +6,7 @@ import { usageBreakdown } from "./turso";
 import { keyCounts } from "./providerKeys";
 import { healthPercent, routeStatus, worstStatus, type HealthCheck, type CheckStatus } from "./lib/health";
 import { canTranscribeModel } from "./lib/voiceModels";
+import { ROUTING_CATEGORIES } from "./lib/categories";
 
 /** Every probe answers within this window, so the whole page stays under ten seconds. */
 const PROBE_TIMEOUT_MS = 1800;
@@ -176,6 +177,45 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
       return checks;
     })();
 
+    // The panel's "X ready models" must match the database: one row per group, computed the same way
+    // the routing chain computes it (chip enabled + model enabled + a provider with an active key).
+    const routingPromise = (async (): Promise<HealthCheck[]> => {
+      const [models, chips, counts] = await Promise.all([
+        withTimeout(Promise.resolve(svc.from("ai_models").select("id,enabled,provider_connection_id").limit(2000)), null),
+        withTimeout(Promise.resolve(svc.from("ai_model_categories").select("category,model_id,enabled").limit(20_000)), null),
+        withTimeout(keyCounts(svc), new Map()),
+      ]);
+      const checks: HealthCheck[] = [];
+      if (!models || models.error || !chips || chips.error) {
+        return [{ name: "مقایسهٔ مدل‌های آماده", status: "fail", detail: `خواندن کاتالوگ خطا داد: ${String(models?.error?.message ?? chips?.error?.message ?? "بدون پاسخ").slice(0, 100)}` }];
+      }
+      const modelRows = new Map(((models.data ?? []) as Array<{ id: string; enabled: boolean; provider_connection_id: string | null }>).map(row => [String(row.id), row]));
+      const readyByCategory = new Map<string, number>();
+      const listedByCategory = new Map<string, number>();
+      for (const chip of (chips.data ?? []) as Array<{ category: string; model_id: string; enabled: boolean }>) {
+        if (chip.enabled !== true) continue;
+        listedByCategory.set(chip.category, (listedByCategory.get(chip.category) ?? 0) + 1);
+        const model = modelRows.get(String(chip.model_id));
+        if (!model || model.enabled !== true) continue;
+        if ((counts.get(String(model.provider_connection_id))?.active ?? 0) === 0) continue;
+        readyByCategory.set(chip.category, (readyByCategory.get(chip.category) ?? 0) + 1);
+      }
+      for (const category of ROUTING_CATEGORIES) {
+        const ready = readyByCategory.get(category) ?? 0;
+        const listed = listedByCategory.get(category) ?? 0;
+        checks.push({
+          name: `مدل آماده در گروه ${category}`,
+          status: ready > 0 ? "ok" : category === "chat" ? "fail" : "warn",
+          detail: ready > 0
+            ? `${ready} مدل با کلید فعال از ${listed} مدل در این گروه.`
+            : listed > 0
+              ? `${listed} مدل در گروه است، ولی کلید فعالی برای ارائه‌دهنده‌اش نیست.`
+              : "هیچ مدلی در این گروه ثبت نشده است.",
+        });
+      }
+      return checks;
+    })();
+
     const numbersPromise = (async (): Promise<HealthCheck[]> => {
       const [members, active, tickets, orders, voice, chatModels] = await Promise.all([
         withTimeout(Promise.resolve(svc.from("profiles").select("id", { head: true, count: "exact" })), null),
@@ -200,13 +240,14 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
       ];
     })();
 
-    const [routeChecks, tableChecks, readChecks, keyChecks, numberChecks] = await Promise.all([
-      routeChecksPromise, tableChecksPromise, readsPromise, keysPromise, numbersPromise,
+    const [routeChecks, tableChecks, readChecks, keyChecks, numberChecks, routingChecks] = await Promise.all([
+      routeChecksPromise, tableChecksPromise, readsPromise, keysPromise, numbersPromise, routingPromise,
     ]);
 
     const groups: Array<{ key: string; label: string; checks: HealthCheck[]; status: CheckStatus }> = [
       { key: "routes", label: "مسیرهای API", checks: routeChecks, status: worstStatus(routeChecks) },
       { key: "database", label: "جدول‌ها و خواندن داده", checks: [...tableChecks, ...readChecks], status: worstStatus([...tableChecks, ...readChecks]) },
+      { key: "routing", label: "مدل‌های آماده هر گروه", checks: routingChecks, status: worstStatus(routingChecks) },
       { key: "keys", label: "کلیدها و مدل‌ها", checks: keyChecks, status: worstStatus(keyChecks) },
       { key: "numbers", label: "اعداد", checks: numberChecks, status: worstStatus(numberChecks) },
     ];

@@ -9,6 +9,8 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import AuthPage from "./pages/Auth";
 import Landing from "./pages/Landing";
+import PublicSite, { PUBLIC_PATHS } from "./pages/PublicSite";
+import { applySeo, seoForPanel } from "./lib/seo";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
 // NOTE: About pages
@@ -54,6 +56,15 @@ function AuthGate() {
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [session, setSession] = useState<Session | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  // The route lives outside wouter: public pages never depend on the session.
+  const pathname = typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
+  const isPublicPage = PUBLIC_PATHS.includes(pathname);
+
+  // A ?ref= code is kept until sign-up finishes, so the invite is not lost.
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref) localStorage.setItem("sk-invite-code", ref.trim().toUpperCase().slice(0, 24));
+  }, []);
 
   useEffect(() => {
     const client = supabase;
@@ -82,7 +93,17 @@ function AuthGate() {
   }, []);
 
   if (loading) return <div className="auth-shell"><div className="auth-card"><span className="eyebrow">دستیار هوشمند SK</span><h1>در حال بررسی نشست…</h1></div></div>;
-  if (!session) return <PublicEntry />;
+  // Public pages carry their own title, description and JSON-LD; the panel and the sign-in page
+  // tell search engines not to index them.
+  if (isPublicPage) return <PublicSite path={pathname} />;
+  if (!session) {
+    if (pathname === "/login" || pathname === "/signup") {
+      applySeo({ title: "ورود یا ساخت حساب | SK Team", description: "ورود به پنل خصوصی دستیار هوشمند SK Team.", path: pathname, robots: "noindex, nofollow" });
+      return <AuthPage initialMode={pathname === "/signup" ? "signup" : "signin"} />;
+    }
+    return <PublicEntry />;
+  }
+  seoForPanel();
   return <Router isAdmin={isAdmin} onSignOut={() => { void supabase?.auth.signOut(); }} />;
 }
 

@@ -73,6 +73,25 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
     return c.json({ avatarFileId: fileId });
   });
 
+  // The browser may ask for the picture directly. No picture is a normal answer, not 404:
+  // the client then shows the first letter of the name on a coloured background.
+  app.get("/api/profile/avatar", async c => {
+    const session = await requireMember(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const target = typeof c.req.query("userId") === "string" && isUuid(c.req.query("userId")) ? String(c.req.query("userId")) : session.user.id;
+    if (target !== session.user.id) {
+      const { data: actor } = await session.client.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+      if (actor?.role !== "admin" && actor?.role !== "super_admin") return c.json({ error: "FORBIDDEN" }, 403);
+    }
+    const { data: profile } = await svc.from("profiles").select("avatar_url,display_name").eq("id", target).maybeSingle();
+    const fileId = typeof profile?.avatar_url === "string" && profile.avatar_url.startsWith("file:") ? profile.avatar_url.slice(5) : null;
+    if (!fileId) return c.json({ avatarFileId: null, url: null, initial: String(profile?.display_name ?? "").trim().slice(0, 1) || null });
+    const { data: file } = await svc.from("files").select("object_key").eq("id", fileId).maybeSingle();
+    const { data: signed } = file?.object_key ? await svc.storage.from("sk-private-files").createSignedUrl(String(file.object_key), 3600) : { data: null };
+    return c.json({ avatarFileId: fileId, url: signed?.signedUrl ?? null, initial: String(profile?.display_name ?? "").trim().slice(0, 1) || null });
+  });
+
   app.delete("/api/profile/avatar", async c => {
     const session = await requireMember(c);
     const svc = createServiceRoleClient();
