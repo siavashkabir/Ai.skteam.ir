@@ -129,13 +129,13 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
   // ---- Credit packages (the admin URL; `/api/admin/packages` stays for older clients) -----------
   app.get("/api/admin/billing/packages", async c => {
     const auth = await requireAdmin(c);
-    const { data, error } = await auth.client
+    const { data, error, count } = await auth.client
       .from("credit_packages")
-      .select(PACKAGE_FIELDS)
+      .select(PACKAGE_FIELDS, { count: "exact" })
       .order("sort_order", { ascending: true })
       .limit(100);
     if (error) return c.json({ error: "PACKAGES_READ_FAILED" }, 502);
-    return c.json({ packages: data ?? [] });
+    return c.json({ packages: data ?? [], total: count ?? (data?.length ?? 0) });
   });
 
   app.put("/api/admin/billing/packages", async c => {

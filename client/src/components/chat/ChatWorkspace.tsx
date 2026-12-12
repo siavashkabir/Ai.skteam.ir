@@ -100,6 +100,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
+  const [mountedAt] = useState(() => Date.now());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
@@ -475,7 +476,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
           <button className="skc-icon skc-only-mobile" aria-label={t("menu")} onClick={() => setSidebarOpen(true)}><Menu size={18} /></button>
           <strong dir="auto">{conversations.find(c => c.id === activeId)?.title ?? t("newChat")}</strong>
           {sending && <span className="skc-typing" role="status" aria-live="polite"><i /><i /><i /><span>{t("thinking")}</span></span>}
-          <ChatMascot mood={mood} language={language} />
+          <ChatMascot mood={mood} language={language} greetKey={`${activeId ?? "new"}-${mountedAt}`} />
         </div>
         <div className="skc-scroll">
           {messages.length === 0 && !loadingMessages && (

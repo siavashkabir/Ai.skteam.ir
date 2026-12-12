@@ -14,6 +14,7 @@ import { registerAdminEnhancementRoutes } from "./adminEnhancements";
 import { registerAdminConsoleRoutes } from "./adminConsoleRoutes";
 import { registerModelCatalogRoutes } from "./modelCatalog";
 import { registerAdminHealthRoutes } from "./healthRoutes";
+import { APP_VERSION } from "./lib/version";
 import { registerProviderDetectRoutes } from "./providers/detectRoutes";
 import { registerRunRoutes } from "./runRoutes";
 import { registerAgentRoutes } from "./agent/agentRoutes";
@@ -83,7 +84,11 @@ app.use("/api/admin/*", async (c, next) => {
   if (c.req.method !== "GET" && c.res.status < 300) c.executionCtx.waitUntil(cacheInvalidate("runtime:"));
 });
 
-app.get("/api/health", c => c.json({ status: "ok" }));
+// Public liveness summary: status and version only. Every other fact needs a token.
+app.get("/api/health", c => {
+  c.header("Cache-Control", "public, max-age=60");
+  return c.json({ status: "ok", version: APP_VERSION });
+});
 registerAccountRoutes(app);
 registerChatRoutes(app);
 registerDataRoutes(app);

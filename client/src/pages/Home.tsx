@@ -591,11 +591,25 @@ function AdminMembers() {
   const [members, setMembers] = useState<Array<{ id: string; display_name: string | null; role: string; email_verified_at: string | null; suspended_at: string | null }>>([]);
   const [summary, setSummary] = useState<{ members: number; activeMembers: number; quotas: { members: number; configured: number }; usage: { configured: boolean; requests: number; tokens: number } } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [quotaMemberId, setQuotaMemberId] = useState<string | null>(null);
-  const loadMembers = async () => {
-    const [response, overview] = await Promise.all([authenticatedFetch("/api/admin/members"), authenticatedFetch("/api/admin/overview")]);
-    if (response.ok) { const payload = await response.json() as { members: typeof members }; setMembers(payload.members); } else setFailed(true);
-    if (overview.ok) setSummary(await overview.json() as NonNullable<typeof summary>);
+  const PAGE = 25;
+  const loadMembers = async (offset = 0) => {
+    if (offset > 0) setLoadingMore(true);
+    const [response, overview] = await Promise.all([
+      authenticatedFetch(`/api/admin/members?limit=${PAGE}&offset=${offset}`),
+      offset === 0 ? authenticatedFetch("/api/admin/overview") : Promise.resolve(null),
+    ]);
+    if (response.ok) {
+      const payload = await response.json() as { members: typeof members; total?: number | null; hasMore?: boolean };
+      setMembers(current => (offset === 0 ? payload.members : [...current, ...payload.members]));
+      setTotal(payload.total ?? null);
+      setHasMore(Boolean(payload.hasMore));
+    } else setFailed(true);
+    if (overview?.ok) setSummary(await overview.json() as NonNullable<typeof summary>);
+    setLoadingMore(false);
   };
   useEffect(() => { void loadMembers(); }, []);
   const number = (value: number | undefined) => (value === undefined ? "…" : value.toLocaleString("fa-IR"));
@@ -606,7 +620,7 @@ function AdminMembers() {
         <UserQuotaForm memberId={quotaMemberId} language={language} onSaved={() => { setQuotaMemberId(null); void loadMembers(); }} />
       </div>
     )}
-    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{failed ? "خواندن اعضا انجام نشد؛ دوباره تلاش کن." : tr("noMembers", language)}</strong><p>{failed ? "اتصال به سرور برقرار نشد." : "هنوز پروفایلی در این پنل ثبت نشده است."}</p></div> : <div className="rule-list">{members.map((member) => <div key={member.id}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button variant="outline" size="sm" onClick={() => setQuotaMemberId(member.id)}>سهمیه</Button><Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id }))}>پیش‌نمایش</Button></div>)}</div>}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>اعضای فعال</span><strong>{summary === null ? "…" : `${number(summary.activeMembers)} از ${number(summary.members)}`}</strong><span>سقف توکن</span><strong>{quotaText}</strong><span>مصرف امروز</span><strong>{summary === null ? "…" : !summary.usage.configured ? "لاگ مصرف وصل نیست" : summary.usage.requests === 0 ? "هنوز مصرفی ثبت نشده" : `${number(summary.usage.requests)} درخواست`}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
+    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{failed ? "خواندن اعضا انجام نشد؛ دوباره تلاش کن." : tr("noMembers", language)}</strong><p>{failed ? "اتصال به سرور برقرار نشد." : "هنوز پروفایلی در این پنل ثبت نشده است."}</p></div> : <div className="rule-list is-scroll">{members.map((member) => <div key={member.id}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button variant="outline" size="sm" onClick={() => setQuotaMemberId(member.id)}>سهمیه</Button><Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id }))}>پیش‌نمایش</Button></div>)}</div>}{members.length > 0 && (<div className="list-footer"><span>{total === null ? `${members.length.toLocaleString("fa-IR")} عضو` : `${members.length.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")} عضو`}</span>{hasMore ? <Button variant="outline" size="sm" onClick={() => void loadMembers(members.length)} disabled={loadingMore}>{loadingMore ? "در حال بارگذاری…" : "نمایش بیشتر"}</Button> : <em>پایان لیست</em>}</div>)}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>اعضای فعال</span><strong>{summary === null ? "…" : `${number(summary.activeMembers)} از ${number(summary.members)}`}</strong><span>سقف توکن</span><strong>{quotaText}</strong><span>مصرف امروز</span><strong>{summary === null ? "…" : !summary.usage.configured ? "لاگ مصرف وصل نیست" : summary.usage.requests === 0 ? "هنوز مصرفی ثبت نشده" : `${number(summary.usage.requests)} درخواست`}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
 }
 
 function AdminSecurity() {

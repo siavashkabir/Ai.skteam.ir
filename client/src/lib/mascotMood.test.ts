@@ -3,19 +3,20 @@ import { mascotMood } from "./mascotMood";
 import { shouldWarnModelChange } from "./modelWarning";
 
 describe("mascotMood", () => {
-  it("looks sad on a real error or an empty purse", () => {
-    expect(mascotMood({ sending: false, draft: "", hasError: true, creditsLow: false, lastRole: "assistant" })).toBe("sad");
-    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: true })).toBe("sad");
+  it("frowns on a real error and gets sleepy when credits run out", () => {
+    expect(mascotMood({ sending: false, draft: "", hasError: true, creditsLow: false, lastRole: "assistant" })).toBe("error");
+    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: true })).toBe("lowcredit");
   });
 
-  it("follows the chat: thinking, then happy after an answer", () => {
-    expect(mascotMood({ sending: true, draft: "", hasError: false, creditsLow: false })).toBe("curious");
-    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false, lastRole: "assistant" })).toBe("happy");
+  it("thinks while answering, then nods when the answer is ready", () => {
+    expect(mascotMood({ sending: true, draft: "", hasError: false, creditsLow: false })).toBe("thinking");
+    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false, lastRole: "assistant", lastText: "پایتخت ایران تهران است." })).toBe("ready");
   });
 
-  it("is curious for a question and surprised for a tiny request", () => {
-    expect(mascotMood({ sending: false, draft: "چرا؟", hasError: false, creditsLow: false })).toBe("curious");
-    expect(mascotMood({ sending: false, draft: "ب", hasError: false, creditsLow: false })).toBe("surprised");
+  it("taps the table while the member writes, and shrugs for an honest 'I do not know'", () => {
+    expect(mascotMood({ sending: false, draft: "سلام", hasError: false, creditsLow: false })).toBe("typing");
+    expect(mascotMood({ sending: false, draft: "ب", hasError: false, creditsLow: false })).toBe("typing");
+    expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false, lastRole: "assistant", lastText: "نمی‌دانم." })).toBe("unknown");
     expect(mascotMood({ sending: false, draft: "", hasError: false, creditsLow: false })).toBe("idle");
   });
 });

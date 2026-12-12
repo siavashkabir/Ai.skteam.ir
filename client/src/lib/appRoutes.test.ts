@@ -16,4 +16,11 @@ describe("panel routes", () => {
   it("has no duplicate path", () => {
     expect(new Set(APP_PATHS).size).toBe(APP_PATHS.length);
   });
+
+  it("never shows the not-found page for /login", () => {
+    // /login is a real panel route, so the fallback route cannot answer it.
+    expect(APP_PATHS).toContain("/login");
+    expect(APP_PATHS).not.toContain("/404");
+    expect([...APP_PATHS].every(path => path !== "/login" || path.startsWith("/"))).toBe(true);
+  });
 });

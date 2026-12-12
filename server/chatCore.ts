@@ -2,6 +2,7 @@ import { buildModelMessages, makeTitle, type ModelMessage } from "./lib/chatCont
 import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing";
 import type { Target } from "./lib/providers";
 import { modelFingerprint } from "./lib/fingerprint";
+import { stripIdentityTail } from "./lib/prompts";
 
 /** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
 export class ChatError extends Error {
@@ -95,13 +96,15 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   const routed = await prepared.router(messages, options.signal, options.onDelta);
   const rate = resolveModelRate(runtime.modelCredits, routed.target.model, runtime.creditsPer1k);
   const credits = tokensToCredits(routed.usage.totalTokens, rate);
+  // A model may repeat the identity sentence at the end of an answer. The saved answer never has it.
+  const answer = stripIdentityTail(routed.text);
 
   let messageId: string | null = null;
-  if (routed.text.trim()) {
+  if (answer.trim()) {
     // `panel` is the default model the panel would pick now. The answer itself may come from a
     // substitute model after a failure; only a real default change must warn the member.
     const panelModel = runtime.chain[0]?.model;
-    messageId = await store.saveAssistantMessage(conversationId, routed.text, {
+    messageId = await store.saveAssistantMessage(conversationId, answer, {
       model: routed.target.model, provider: routed.target.provider, tokens: routed.usage.totalTokens,
       partial: routed.aborted, attempts: routed.attempts,
       panel: panelModel ? modelFingerprint(panelModel) : null,
@@ -111,7 +114,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
     await store.settleUsage({ messageId, providerId: routed.target.providerId, tokens: routed.usage.totalTokens, credits });
   }
   return {
-    conversationId, messageId, text: routed.text, tokens: routed.usage.totalTokens, partial: routed.aborted,
+    conversationId, messageId, text: answer, tokens: routed.usage.totalTokens, partial: routed.aborted,
     usage: routed.usage, credits: messageId ? credits : 0, provider: routed.target.provider, model: routed.target.model, keyId: routed.keyId, attempts: routed.attempts,
   };
 }

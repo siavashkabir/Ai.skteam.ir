@@ -97,7 +97,8 @@ ${languageRule}`);
       // The owner may run hotter (more creative); members get a safer, more repeatable default.
       temperature: kind === "admin" ? clamp(profile.data?.temperature, 0, 2, 0.9) : clamp(profile.data?.temperature, 0, 2, 0.6),
       topP: clamp(profile.data?.top_p, 0.1, 1, 0.9),
-      maxTokens: Math.round(clamp(profile.data?.max_tokens, 64, 16_384, 2048)),
+      // 512 is the floor: an answer cut after one line is worse than a higher bill. 4096 is the default.
+      maxTokens: Math.round(clamp(profile.data?.max_tokens, 512, 16_384, 4096)),
     },
   };
   if (chain.length > 0) await cacheSet(cacheKey, runtime, RUNTIME_TTL_SECONDS);

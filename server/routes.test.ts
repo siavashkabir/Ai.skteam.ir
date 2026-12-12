@@ -51,10 +51,14 @@ describe("every important route is registered", () => {
     expect(response.status).toBe(404);
   });
 
-  it("keeps the public health route free of authentication", async () => {
+  it("keeps the public health route free of authentication and short", async () => {
     const response = await app.request("https://ai.skteam.ir/api/health");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: "ok" });
+    const body = await response.json() as Record<string, unknown>;
+    // Only a summary is public: status and version. Every other fact needs a token.
+    expect(Object.keys(body).sort()).toEqual(["status", "version"]);
+    expect(body.status).toBe("ok");
+    expect(typeof body.version).toBe("string");
   });
 
   it("refuses a protected route without a session", async () => {
