@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ExternalLink, KeyRound, Loader2, RefreshCw, ServerCog, Sparkles, Zap } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { clearProviderDraft, readProviderDraft, saveProviderDraft } from "@/lib/providerDraft";
 
 type Language = "fa" | "en" | "tr";
 
@@ -29,7 +30,6 @@ type Draft = {
   manual: boolean;
 };
 
-const DRAFT_KEY = "sk-provider-wizard-v2";
 const EMPTY: Draft = { apiKey: "", slug: "", providerName: "", displayName: "", endpoint: "", apiType: "openai-compatible", defaultModel: "", manual: false };
 
 const STRINGS: Record<Language, Record<string, string>> = {
@@ -112,9 +112,8 @@ export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Pr
   const t = (key: string) => STRINGS[language][key] ?? STRINGS.fa[key] ?? key;
   const [draft, setDraft] = useState<Draft>(() => {
     try {
-      const saved = sessionStorage.getItem(DRAFT_KEY);
-      if (!saved) return EMPTY;
-      return { ...EMPTY, ...(JSON.parse(saved) as Partial<Draft>) };
+      const saved = readProviderDraft<Partial<Draft>>(localStorage);
+      return saved ? { ...EMPTY, ...saved, apiKey: "" } : EMPTY;
     } catch { return EMPTY; }
   });
   const [presets, setPresets] = useState<Preset[]>([]);
@@ -128,7 +127,7 @@ export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Pr
 
   // Draft survives a trip to the vendor page (back/forward or a reload) and is cleared after saving.
   useEffect(() => {
-    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* private mode */ }
+    saveProviderDraft(localStorage, draft as unknown as Record<string, unknown>);
   }, [draft]);
 
   const loadPresets = useCallback(async () => {
@@ -266,7 +265,7 @@ export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Pr
           : payload.error === "SERVICE_ROLE_NOT_CONFIGURED" ? t("saveFailed") : t("saveFailed"));
         return;
       }
-      sessionStorage.removeItem(DRAFT_KEY);
+      clearProviderDraft(localStorage);
       // Fill the catalog for the new provider; a failure here must not undo the save.
       const discovered = await authenticatedFetch(`/api/admin/providers/${payload.provider.id}/discover`, { method: "POST" })
         .then(async res => (res.ok ? ((await res.json()) as { discovered?: number }).discovered ?? 0 : 0))
@@ -429,7 +428,7 @@ export default function ProviderWizard({ onDone, onCancel, language = "fa" }: Pr
           {phase === "saving" ? <Loader2 size={15} className="spin" /> : <Check size={15} />}
           {phase === "saving" ? t("saving") : t("save")}
         </button>
-        <button className="sk-ghost" onClick={() => { sessionStorage.removeItem(DRAFT_KEY); onCancel(); }} disabled={phase === "saving"}>
+        <button className="sk-ghost" onClick={() => { clearProviderDraft(localStorage); onCancel(); }} disabled={phase === "saving"}>
           {t("cancel")}
         </button>
       </div>
