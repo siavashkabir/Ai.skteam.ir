@@ -14,6 +14,8 @@ export async function collectAlerts(): Promise<{ checks: AlertCheck[]; ok: boole
   const checks: AlertCheck[] = [];
 
   const { data: providers } = await svc.from("provider_connections").select("id,provider_name,display_name,enabled").eq("enabled", true).limit(50);
+  const nameOf = (provider: { provider_name?: string | null; display_name?: string | null }) =>
+    String(provider.display_name || provider.provider_name || "ارائه‌دهندهٔ بدون نام");
   const counts = await keyCounts(svc);
   for (const provider of providers ?? []) {
     const active = counts.get(String(provider.id))?.active ?? 0;
@@ -21,7 +23,7 @@ export async function collectAlerts(): Promise<{ checks: AlertCheck[]; ok: boole
       checks.push({
         kind: `provider-key:${String(provider.id)}`,
         severity: "fail",
-        summary: `هیچ کلید فعالی برای ${String(provider.display_name ?? provider.provider_name)} نیست.`,
+        summary: `هیچ کلید فعالی برای ${nameOf(provider)} نیست.`,
         detail: { providerId: provider.id, provider: provider.provider_name },
       });
     }
