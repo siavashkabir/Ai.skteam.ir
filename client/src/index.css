@@ -1021,3 +1021,36 @@ html, body { height: 100%; }
   .sk-mascot.mood-cry .sk-mascot-tear, .sk-mascot.mood-love .sk-mascot-heart { opacity: 1; }
   .sk-mascot.mood-shy .sk-mascot-blush, .sk-mascot.mood-love .sk-mascot-blush { opacity: .6; }
 }
+
+/* Smoke table: button, result, reason, date. Green and red numbers only. */
+.smoke-panel .smoke-summary { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.smoke-panel .smoke-summary strong { font-size: 13px; }
+.smoke-panel .smoke-summary .is-ok { color: var(--mint-strong, #14805f); }
+.smoke-panel .smoke-summary .is-fail { color: #c0392b; }
+.smoke-panel .smoke-summary small { color: var(--muted, #7c7f93); }
+.smoke-table { display: grid; gap: 2px; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; margin-top: 10px; }
+.smoke-row { display: grid; grid-template-columns: minmax(120px, 1.1fr) 64px minmax(0, 2fr) 70px; gap: 10px; align-items: start; padding: 9px 10px; border-radius: 10px; font-size: 12px; border: 1px solid var(--border, rgba(127,127,127,.18)); }
+.smoke-row > span { min-width: 0; word-break: break-word; }
+.smoke-head { font-weight: 700; background: var(--surface-2, rgba(127,127,127,.08)); position: sticky; top: 0; z-index: 1; }
+.smoke-row.is-ok .smoke-mark { color: var(--mint-strong, #14805f); font-weight: 700; }
+.smoke-row.is-fail .smoke-mark { color: #c0392b; font-weight: 700; }
+.smoke-row.is-fail { border-color: rgba(192,57,43,.4); }
+.smoke-row.is-skip { opacity: .65; }
+.smoke-panel code { font-family: var(--sk-font-mono, monospace); font-size: 11px; background: var(--surface-2, rgba(127,127,127,.1)); padding: 2px 6px; border-radius: 6px; }
+@media (max-width: 640px) {
+  .smoke-row { grid-template-columns: 1fr auto; }
+  .smoke-row > span:nth-child(3) { grid-column: 1 / -1; }
+  .smoke-row > span:nth-child(4) { display: none; }
+}
+
+/* Every row action in a phone card is a real button, not bare text. */
+@media (max-width: 700px) {
+  .rule-list.is-scroll > div > button,
+  .rule-list.is-scroll > div > a {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 600;
+    color: var(--text, #e9eef0); background: var(--surface-2, rgba(127,127,127,.14));
+    border: 1px solid var(--border, rgba(127,127,127,.32)); border-radius: 12px;
+  }
+  .rule-list.is-scroll > div > button:active, .rule-list.is-scroll > div > a:active { transform: scale(.99); }
+}

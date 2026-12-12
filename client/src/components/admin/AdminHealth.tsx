@@ -5,6 +5,8 @@ import { authenticatedFetch } from "@/lib/api";
 type Status = "ok" | "warn" | "fail";
 type Check = { name: string; status: Status; detail: string; code?: number | string };
 type Group = { key: string; label: string; status: Status; checks: Check[] };
+type SmokeResult = { name: string; ok: boolean; reason: string; persisted?: boolean; skipped?: boolean };
+type SmokeRun = { id: string; started_at: string; finished_at: string | null; target: string; passed: number; failed: number; results: SmokeResult[] };
 type Report = {
   percent: number;
   totals: { ok: number; warn: number; fail: number; routes: number };
@@ -23,6 +25,7 @@ export default function AdminHealth() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("issues");
   const [copied, setCopied] = useState(false);
+  const [smoke, setSmoke] = useState<SmokeRun | null>(null);
 
   const run = useCallback(async () => {
     setBusy(true);
@@ -35,6 +38,11 @@ export default function AdminHealth() {
         return;
       }
       setReport((await response.json()) as Report);
+      const smokeResponse = await authenticatedFetch("/api/admin/smoke/latest");
+      if (smokeResponse.ok) {
+        const payload = (await smokeResponse.json()) as { runs: SmokeRun[] };
+        setSmoke(payload.runs?.[0] ?? null);
+      }
     } catch (cause) {
       setError(String((cause as Error).message ?? cause));
     } finally {
@@ -134,6 +142,45 @@ export default function AdminHealth() {
               ? "هیچ هشدار یا خرابی‌ای نیست."
               : `${counts.issues} مورد نیاز به بررسی دارد.`}
         </p>
+      </div>
+
+      <div className="admin-panel smoke-panel">
+        <div className="card-title-row">
+          <div>
+            <span className="eyebrow">اسموک تست دکمه‌ها</span>
+            <h2>دکمه — نتیجه — دلیل</h2>
+          </div>
+          {smoke && (
+            <span className="smoke-summary">
+              <strong className="is-ok">{smoke.passed} سبز</strong>
+              <strong className={smoke.failed > 0 ? "is-fail" : "is-ok"}>{smoke.failed} قرمز</strong>
+              <small>{new Date(smoke.finished_at ?? smoke.started_at).toLocaleString("fa-IR")}</small>
+            </span>
+          )}
+        </div>
+        <p className="panel-lead">
+          این جدول از آخرین اجرای اسموک تست پس از دیپلوی می‌آید: هر دکمه زده شده و مقدارش بعد از خواندن دوباره سنجیده شده است.
+          برای اجرای دوباره: <code dir="ltr">node scripts/smoke.mjs</code>
+        </p>
+        {!smoke && <div className="sk-empty">هنوز نتیجه‌ای ثبت نشده است.</div>}
+        {smoke && (
+          <div className="smoke-table" role="table" aria-label="نتیجهٔ اسموک تست">
+            <div className="smoke-row smoke-head" role="row">
+              <span role="columnheader">دکمه / قابلیت</span>
+              <span role="columnheader">نتیجه</span>
+              <span role="columnheader">دلیل</span>
+              <span role="columnheader">ماندن داده</span>
+            </div>
+            {smoke.results.map((row, index) => (
+              <div className={`smoke-row ${row.skipped ? "is-skip" : row.ok ? "is-ok" : "is-fail"}`} role="row" key={`${row.name}-${index}`}>
+                <span role="cell" dir="auto">{row.name}</span>
+                <span role="cell" className="smoke-mark">{row.skipped ? "—" : row.ok ? "سبز" : "قرمز"}</span>
+                <span role="cell" dir="auto">{row.reason}</span>
+                <span role="cell">{row.skipped ? "—" : row.persisted ? "بله" : "—"}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {report && groups.length === 0 && (

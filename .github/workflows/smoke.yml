@@ -1,0 +1,30 @@
+# Runs the post-deploy smoke test: every button through the real API, then a saved report.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   SMOKE_ADMIN_EMAIL, SMOKE_ADMIN_PASSWORD, SMOKE_MEMBER_EMAIL, SMOKE_MEMBER_PASSWORD
+# Optional: SUPABASE_ANON_KEY, SMOKE_BASE
+name: smoke
+
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [deployed]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the smoke test
+        env:
+          SMOKE_ADMIN_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
+          SMOKE_ADMIN_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
+          SMOKE_MEMBER_EMAIL: ${{ secrets.SMOKE_MEMBER_EMAIL }}
+          SMOKE_MEMBER_PASSWORD: ${{ secrets.SMOKE_MEMBER_PASSWORD }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SMOKE_BASE: ${{ secrets.SMOKE_BASE }}
+        run: node scripts/smoke.mjs
