@@ -8,6 +8,9 @@ import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
 import { ChatApiError, streamChat } from "@/lib/chatStream";
 import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
+import ChatMascot from "./ChatMascot";
+import { mascotMood } from "@/lib/mascotMood";
+import { shouldWarnModelChange } from "@/lib/modelWarning";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null };
@@ -26,6 +29,8 @@ const strings: Record<Language, Record<string, string>> = {
     micDenied: "دسترسی به میکروفون داده نشد. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.",
     micUnsupported: "این مرورگر ضبط صدا را پشتیبانی نمی‌کند. فایل صوتی را پیوست کن.",
     micFailed: "ضبط یا ارسال صدا انجام نشد. دوباره تلاش کن.",
+    voiceNotConfigured: "رونویسی صدا در پنل فعال نشده است. صوت ارسال نشد؛ متن پیام را بنویس یا به مدیر بگو در دستهٔ «صدا» یک مدل رونویسی فعال کند.",
+    voiceUnreadable: "صدا ضبط شد ولی رونویسی نشد. دوباره ضبط کن یا متن پیام را بنویس.",
     recording: "در حال ضبط…", stopRecording: "پایان ضبط", voiceMessage: "پیام صوتی",
     modelChanged: "مدل پیش‌فرض پنل عوض شده است. مدل جدید لحن و زبان جواب‌های قبلی را کپی می‌کند.",
     startNewChat: "گفت‌گوی تازه", retry: "تلاش دوباره",
@@ -49,6 +54,8 @@ const strings: Record<Language, Record<string, string>> = {
     micDenied: "Microphone access was refused. Allow it in the browser settings and try again.",
     micUnsupported: "This browser cannot record audio. Attach an audio file instead.",
     micFailed: "Recording or sending the voice message failed. Try again.",
+    voiceNotConfigured: "Voice transcription is not active in the panel. The audio was not sent; type the message, or ask the admin to turn on a transcription model in the Voice category.",
+    voiceUnreadable: "The audio was recorded but not transcribed. Record again or type the message.",
     recording: "Recording…", stopRecording: "Stop recording", voiceMessage: "Voice message",
     modelChanged: "The panel default model has changed. The new model copies the tone and language of old answers.",
     startNewChat: "New chat", retry: "Try again",
@@ -72,6 +79,8 @@ const strings: Record<Language, Record<string, string>> = {
     micDenied: "Mikrofon izni verilmedi. Tarayıcı ayarlarından izin verip tekrar deneyin.",
     micUnsupported: "Bu tarayıcı ses kaydını desteklemiyor. Bir ses dosyası ekleyin.",
     micFailed: "Ses kaydı veya gönderimi başarısız oldu. Tekrar deneyin.",
+    voiceNotConfigured: "Ses metne çevirme panelde açık değil. Ses gönderilmedi; mesajı yazın veya yöneticiden Ses kategorisinde bir model açmasını isteyin.",
+    voiceUnreadable: "Ses kaydedildi ama metne çevrilmedi. Tekrar kaydedin veya mesajı yazın.",
     recording: "Kaydediliyor…", stopRecording: "Kaydı bitir", voiceMessage: "Sesli mesaj",
     modelChanged: "Panelin varsayılan modeli değişti. Yeni model eski cevapların dilini ve üslubunu kopyalar.",
     startNewChat: "Yeni sohbet", retry: "Tekrar dene",
@@ -106,9 +115,8 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const [notice, setNotice] = useState<string | null>(null);
   // Set when the last upload failed: the same files stay in the list, so one tap tries again.
   const [retryAction, setRetryAction] = useState<null | (() => void)>(null);
-  // A conversation keeps the model it started with; the panel warns when the default has changed.
-  const [conversationModel, setConversationModel] = useState<string | null>(null);
-  const [currentModel, setCurrentModel] = useState<string | null>(null);
+  // The panel warns only when the admin default model changed between two answers of this chat.
+  const [modelWarning, setModelWarning] = useState(false);
   const [recording, setRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -149,8 +157,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; modelFingerprint?: string | null; metadata?: { partial?: boolean } | null }> };
       if (activeIdRef.current !== id) return;
       const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
-      const lastAnswer = [...rows].reverse().find(m => m.actor === "assistant" && m.modelFingerprint);
-      setConversationModel(lastAnswer?.modelFingerprint ?? null);
+      setModelWarning(false);
       // A member message counts as read once the assistant has answered after it (server data).
       setMessages(rows.map((m, index) => ({
         id: m.id,
@@ -176,15 +183,18 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     void openConversation(conversations[0].id);
   }, [conversations, activeId, search, showArchived, openConversation]);
 
-  const loadCurrentModel = useCallback(async () => {
-    const response = await authenticatedFetch("/api/v1/chat/current-model");
+  // Runs only when a new assistant answer arrived, and reads the marks from the stored messages.
+  const checkModelChange = useCallback(async (id: string) => {
+    const response = await authenticatedFetch(`/api/v1/conversations/${id}/messages?limit=6`);
     if (!response.ok) return;
-    const payload = (await response.json()) as { fingerprint: string | null };
-    setCurrentModel(payload.fingerprint ?? null);
+    const payload = (await response.json()) as { messages: Array<{ actor: string; panelFingerprint?: string | null }> };
+    const marks = payload.messages
+      .filter(row => row.actor === "member" || row.actor === "assistant")
+      .map(row => ({ role: row.actor === "member" ? "user" : "assistant", panelFingerprint: row.panelFingerprint ?? null }));
+    setModelWarning(shouldWarnModelChange(marks));
   }, []);
 
   useEffect(() => { void loadBalance(); }, [loadBalance]);
-  useEffect(() => { void loadCurrentModel(); }, [loadCurrentModel]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages]);
 
   // The composer grows with the text, up to a limit, then scrolls.
@@ -198,7 +208,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const newChat = () => {
     abortRef.current?.abort();
     setActiveId(undefined);
-    setConversationModel(null);
+    setModelWarning(false);
     setMessages([]);
     setSidebarOpen(false);
     setMenuOpen(false);
@@ -211,6 +221,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     if (!data.session) { setMessages(current => [...current, { id: `e-${Date.now()}`, role: "error", text: t("UNAUTHORIZED") }]); return; }
     const controller = new AbortController();
     abortRef.current = controller;
+    let answered = false;
     const streamingId = `a-${Date.now()}`;
     setSending(true);
     setMessages(current => [...current, { id: streamingId, role: "assistant", text: "" }]);
@@ -222,7 +233,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         onEvent: event => {
           if (event.type === "start") { setActiveId(event.conversationId); activeIdRef.current = event.conversationId; }
           else if (event.type === "delta") setMessages(current => current.map(m => m.id === streamingId ? { ...m, text: m.text + event.text } : m));
-          else if (event.type === "done" && event.messageId) setMessages(current => current.map(m => m.id === streamingId ? { ...m, id: event.messageId! } : m));
+          else if (event.type === "done" && event.messageId) { answered = true; setMessages(current => current.map(m => m.id === streamingId ? { ...m, id: event.messageId! } : m)); }
           else if (event.type === "error") setMessages(current => [...current.filter(m => !(m.id === streamingId && !m.text)), { id: `e-${Date.now()}`, role: "error", text: errorText(event.error) }]);
         },
       });
@@ -238,9 +249,9 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       setSending(false);
       void loadConversations();
       void loadBalance();
-      void loadCurrentModel();
+      if (answered && activeIdRef.current) void checkModelChange(activeIdRef.current);
     }
-  }, [errorText, loadBalance, loadConversations, loadCurrentModel, t]);
+  }, [checkModelChange, errorText, loadBalance, loadConversations, t]);
 
   const send = async () => {
     const text = draft.trim();
@@ -312,20 +323,30 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       setSending(false);
       return;
     }
-    // A transcription model in the voice category turns the audio into text for the model.
+    // The audio must become text first. A chat model that cannot read audio must never get the raw file.
+    let supported = false;
     let transcript = "";
     try {
       const response = await authenticatedFetch("/api/v1/voice/transcribe", { method: "POST", body: JSON.stringify({ fileId: attachmentId }) });
-      if (response.ok) {
-        const payload = (await response.json()) as { text?: string | null };
-        transcript = payload.text?.trim() ?? "";
-      }
-    } catch { /* the audio itself is still attached */ }
-    const label = t("voiceMessage");
-    const text = transcript ? `${label}\n${transcript}` : label;
+      const payload = (await response.json().catch(() => ({}))) as { supported?: boolean; text?: string | null };
+      supported = response.ok && payload.supported === true;
+      transcript = payload.text?.trim() ?? "";
+    } catch { /* treated as not transcribed below */ }
+    if (!supported) {
+      setSending(false);
+      setNotice(t("voiceNotConfigured"));
+      return;
+    }
+    if (!transcript) {
+      setSending(false);
+      setNotice(t("voiceUnreadable"));
+      return;
+    }
+    // The transcript is what the member sees and what the model reads.
+    const text = transcript;
     setSending(false);
-    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: [file.name] }]);
-    await run({ message: text, attachmentIds: attachmentId ? [attachmentId] : [] });
+    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text }]);
+    await run({ message: text });
   };
 
   const startRecording = async () => {
@@ -387,6 +408,17 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     if (id && value) await patchConversation(id, { title: value });
   };
 
+  const mood = useMemo(() => {
+    const last = messages[messages.length - 1];
+    return mascotMood({
+      sending,
+      draft,
+      hasError: last?.role === "error",
+      creditsLow: balance !== null && balance <= 0,
+      lastRole: last ? (last.role === "error" ? "error" : last.role) : null,
+      lastText: last?.text ?? "",
+    });
+  }, [balance, draft, messages, sending]);
   const lastAssistantIndex = useMemo(() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "assistant") return i; return -1; }, [messages]);
   const canRegenerate = Boolean(!sending && activeId && lastAssistantIndex === messages.length - 1 && messages.length > 0);
   const lastUserIndex = useMemo(() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "user") return i; return -1; }, [messages]);
@@ -433,6 +465,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
           <button className="skc-icon skc-only-mobile" aria-label={t("menu")} onClick={() => setSidebarOpen(true)}><Menu size={18} /></button>
           <strong dir="auto">{conversations.find(c => c.id === activeId)?.title ?? t("newChat")}</strong>
           {sending && <span className="skc-typing" role="status" aria-live="polite"><i /><i /><i /><span>{t("thinking")}</span></span>}
+          <ChatMascot mood={mood} language={language} />
         </div>
         <div className="skc-scroll">
           {messages.length === 0 && !loadingMessages && (
@@ -489,10 +522,11 @@ export default function ChatWorkspace({ language }: { language: Language }) {
               <button className="skc-retry" onClick={stopRecording}>{t("stopRecording")}</button>
             </div>
           )}
-          {Boolean(activeId && conversationModel && currentModel && conversationModel !== currentModel) && (
+          {modelWarning && activeId && (
             <div className="skc-model-change" role="status">
               <span>{t("modelChanged")}</span>
-              <button onClick={newChat}>{t("startNewChat")}</button>
+              <button onClick={() => { setModelWarning(false); newChat(); }}>{t("startNewChat")}</button>
+              <button aria-label={t("close")} onClick={() => setModelWarning(false)}><X size={13} /></button>
             </div>
           )}
           {pending.length > 0 && (

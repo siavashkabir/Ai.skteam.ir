@@ -1,20 +1,29 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "./env";
-import { readBody, requireMember } from "./lib/api";
+import { isUuid, readBody, requireMember } from "./lib/api";
 import { makeWorkspaceSlug } from "./lib/slug";
 import { createServiceRoleClient } from "./supabase";
 import { grantFreeCredits } from "./lib/freeGrant";
+import { usageBreakdown } from "./turso";
+import { summarizeUsage } from "./lib/usageSummary";
+
+/** Profile pictures stay small so a phone picture still loads fast. */
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 export function registerDataRoutes(app: Hono<AppEnv>) {
   app.get("/api/profile", async c => {
     const session = await requireMember(c);
-    const { data, error } = await session.client.from("profiles").select("id,display_name,preferred_language,role,email_verified_at,suspended_at").eq("id", session.user.id).maybeSingle();
+    const { data, error } = await session.client.from("profiles").select("id,display_name,preferred_language,role,email_verified_at,suspended_at,avatar_url").eq("id", session.user.id).maybeSingle();
     if (error) return c.json({ error: "PROFILE_READ_FAILED" }, 502);
     // Every client loads the profile right after sign-in, so this is the reliable place to make sure
     // a new member actually received the joining credits (the database trigger may not exist yet).
     const svc = createServiceRoleClient();
     const credits = svc ? await grantFreeCredits(svc, session.user.id).catch(() => null) : null;
-    return c.json({ profile: data, credits });
+    // The avatar is a private file: the client gets the file id and asks for a short-lived URL.
+    const avatar = typeof data?.avatar_url === "string" && data.avatar_url.startsWith("file:")
+      ? data.avatar_url.slice(5)
+      : null;
+    return c.json({ profile: { ...data, avatar_file_id: avatar }, credits });
   });
 
   app.patch("/api/profile", async c => {
@@ -27,6 +36,65 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
     const { data, error } = await session.client.from("profiles").update(update).eq("id", session.user.id).select("id,display_name,preferred_language,role").single();
     if (error || !data) return c.json({ error: "PROFILE_UPDATE_FAILED" }, 502);
     return c.json({ profile: data });
+  });
+
+  // ---- Profile picture: a private file that belongs to the account (or set by an admin) --------
+  app.post("/api/profile/avatar", async c => {
+    const session = await requireMember(c);
+    const body = await readBody(c);
+    const fileId = typeof body.fileId === "string" ? body.fileId : "";
+    if (!isUuid(fileId)) return c.json({ error: "INVALID_FILE" }, 400);
+
+    // A member may change only their own picture; an admin may change any member's picture.
+    const targetId = isUuid(body.userId) && body.userId !== session.user.id ? body.userId : session.user.id;
+    if (targetId !== session.user.id) {
+      const { data: actor } = await session.client.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+      if (actor?.role !== "super_admin" && actor?.role !== "admin") return c.json({ error: "FORBIDDEN" }, 403);
+      const { data: target } = await session.client.from("profiles").select("id").eq("id", targetId).maybeSingle();
+      if (!target) return c.json({ error: "PROFILE_NOT_FOUND" }, 404);
+    }
+
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: file } = await svc
+      .from("files")
+      .select("id,owner_id,mime_type,size_bytes")
+      .eq("id", fileId)
+      .maybeSingle();
+    if (!file) return c.json({ error: "FILE_NOT_FOUND" }, 404);
+    // Only the picture of the account owner is accepted, so nobody can point at another member's file.
+    // The picture may be uploaded by the account owner or by the admin who sets it.
+    if (file.owner_id !== targetId && file.owner_id !== session.user.id) return c.json({ error: "FILE_NOT_OWNED" }, 403);
+    if (!String(file.mime_type ?? "").startsWith("image/")) return c.json({ error: "NOT_AN_IMAGE" }, 415);
+    if (Number(file.size_bytes ?? 0) > MAX_AVATAR_BYTES) return c.json({ error: "IMAGE_TOO_LARGE" }, 413);
+
+    const { error } = await svc.from("profiles").update({ avatar_url: `file:${fileId}` }).eq("id", targetId);
+    if (error) return c.json({ error: "AVATAR_SAVE_FAILED" }, 502);
+    return c.json({ avatarFileId: fileId });
+  });
+
+  app.delete("/api/profile/avatar", async c => {
+    const session = await requireMember(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { error } = await svc.from("profiles").update({ avatar_url: null }).eq("id", session.user.id);
+    if (error) return c.json({ error: "AVATAR_SAVE_FAILED" }, 502);
+    return c.body(null, 204);
+  });
+
+  // ---- Usage numbers for the member: today and the last seven days, by category only -----------
+  app.get("/api/usage/summary", async c => {
+    const session = await requireMember(c);
+    const rows = await usageBreakdown(7);
+    const svc = createServiceRoleClient();
+    const { data: total } = svc ? await svc.rpc("credit_balance", { p_owner: session.user.id }) : { data: null };
+    const today = new Date().toISOString().slice(0, 10);
+    const view = summarizeUsage(rows ?? [], today);
+    return c.json({
+      configured: rows !== null,
+      balance: total !== null && total !== undefined ? Number(total) : null,
+      ...view,
+    });
   });
 
   app.get("/api/workspaces", async c => {

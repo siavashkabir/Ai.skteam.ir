@@ -58,6 +58,8 @@ export function uploadMessage(language: Language, code: string): string {
 }
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+/** A profile picture must stay small: phones take large photos. */
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 const ALLOWED = (type: string) => {
   const value = type.toLowerCase();

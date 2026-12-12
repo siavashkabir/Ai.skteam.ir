@@ -1,6 +1,7 @@
 import { buildModelMessages, makeTitle, type ModelMessage } from "./lib/chatContext";
 import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing";
 import type { Target } from "./lib/providers";
+import { modelFingerprint } from "./lib/fingerprint";
 
 /** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
 export class ChatError extends Error {
@@ -97,7 +98,14 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
 
   let messageId: string | null = null;
   if (routed.text.trim()) {
-    messageId = await store.saveAssistantMessage(conversationId, routed.text, { model: routed.target.model, provider: routed.target.provider, tokens: routed.usage.totalTokens, partial: routed.aborted, attempts: routed.attempts });
+    // `panel` is the default model the panel would pick now. The answer itself may come from a
+    // substitute model after a failure; only a real default change must warn the member.
+    const panelModel = runtime.chain[0]?.model;
+    messageId = await store.saveAssistantMessage(conversationId, routed.text, {
+      model: routed.target.model, provider: routed.target.provider, tokens: routed.usage.totalTokens,
+      partial: routed.aborted, attempts: routed.attempts,
+      panel: panelModel ? modelFingerprint(panelModel) : null,
+    });
     if (prepared.replacedMessageId) await store.deleteMessage(prepared.replacedMessageId);
     await store.touchConversation(conversationId);
     await store.settleUsage({ messageId, providerId: routed.target.providerId, tokens: routed.usage.totalTokens, credits });
