@@ -721,3 +721,32 @@ html, body { height: 100%; }
 @media (max-width: 640px) {
   .skc-mascot svg { width: 34px; height: 30px; }
 }
+
+/* Panel health: one column on a phone, plain colour marks, no animation. */
+.health-view .health-score { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border-radius: 16px; background: var(--surface-2, rgba(127,127,127,0.08)); margin: 10px 0; }
+.health-view .health-score strong { font-size: 30px; line-height: 1; }
+.health-view .health-score.is-ok strong { color: var(--mint-strong, #14805f); }
+.health-view .health-score.is-warn strong { color: var(--gold-strong, #b07a12); }
+.health-view .health-score.is-fail strong { color: #c0392b; }
+.health-view .health-score div { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 160px; }
+.health-view .health-score small { color: var(--muted, #7c7f93); font-size: 12px; line-height: 1.6; }
+.health-view .health-stamp { font-size: 12px; color: var(--muted, #7c7f93); margin: 6px 0 0; }
+.health-view .health-list { display: grid; gap: 8px; margin-top: 8px; }
+.health-view .health-item { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,0.2)); }
+.health-view .health-item div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.health-view .health-item strong { font-size: 13px; word-break: break-word; }
+.health-view .health-item small { font-size: 12px; color: var(--muted, #7c7f93); line-height: 1.6; word-break: break-word; }
+.health-view .health-item em { font-size: 11px; color: var(--muted, #7c7f93); font-style: normal; }
+.health-view .health-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; background: var(--muted, #8a8d9e); }
+.health-view .health-item.is-ok .health-dot { background: #14805f; }
+.health-view .health-item.is-warn .health-dot { background: #b07a12; }
+.health-view .health-item.is-fail .health-dot { background: #c0392b; }
+@media (max-width: 640px) {
+  .health-view .health-item { grid-template-columns: 10px 1fr; }
+  .health-view .health-item .status-pill { grid-column: 2; justify-self: start; }
+}
+
+/* Member preview: a thin bar that says this is not the owner's own account. */
+.member-preview-bar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; padding: 8px 14px; font-size: 12.5px; background: var(--gold-soft, rgba(176,122,18,0.14)); border-bottom: 1px solid var(--border, rgba(127,127,127,0.2)); }
+.member-preview-bar button { border: 0; background: transparent; color: inherit; font-size: 12.5px; cursor: pointer; text-decoration: underline; }
+.prompt-editable-note { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--mint-strong, #14805f); }

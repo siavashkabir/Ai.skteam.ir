@@ -116,7 +116,15 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   // Set when the last upload failed: the same files stay in the list, so one tap tries again.
   const [retryAction, setRetryAction] = useState<null | (() => void)>(null);
   // The panel warns only when the admin default model changed between two answers of this chat.
+  // The owner can turn the warning off in Settings; it is on by default.
   const [modelWarning, setModelWarning] = useState(false);
+  const [bannerHidden, setBannerHidden] = useState(() => (typeof localStorage === "undefined" ? false : localStorage.getItem("sk-hide-model-banner") === "1"));
+  useEffect(() => {
+    const sync = () => setBannerHidden(localStorage.getItem("sk-hide-model-banner") === "1");
+    window.addEventListener("sk-model-banner-change", sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener("sk-model-banner-change", sync); window.removeEventListener("storage", sync); };
+  }, []);
   const [recording, setRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -185,6 +193,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
 
   // Runs only when a new assistant answer arrived, and reads the marks from the stored messages.
   const checkModelChange = useCallback(async (id: string) => {
+    if (localStorage.getItem("sk-hide-model-banner") === "1") { setModelWarning(false); return; }
     const response = await authenticatedFetch(`/api/v1/conversations/${id}/messages?limit=6`);
     if (!response.ok) return;
     const payload = (await response.json()) as { messages: Array<{ actor: string; panelFingerprint?: string | null }> };
@@ -522,7 +531,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
               <button className="skc-retry" onClick={stopRecording}>{t("stopRecording")}</button>
             </div>
           )}
-          {modelWarning && activeId && (
+          {modelWarning && activeId && !bannerHidden && (
             <div className="skc-model-change" role="status">
               <span>{t("modelChanged")}</span>
               <button onClick={() => { setModelWarning(false); newChat(); }}>{t("startNewChat")}</button>

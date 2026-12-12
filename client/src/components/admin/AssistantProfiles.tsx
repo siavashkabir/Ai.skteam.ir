@@ -56,6 +56,9 @@ const LABELS: Record<Language, Record<string, string>> = {
     historyOff: "خاموش", historySummary: "خلاصه", historyFull: "کامل",
     save: "ذخیره", reset: "بازگشت به پیش‌فرض", saved: "ذخیره شد.", failed: "ذخیره انجام نشد.",
     identity: "قاعدهٔ هویت دستیار در سرور ثابت است و در این فرم قابل حذف نیست.",
+    promptEditable: "این متن کامل قابل ویرایش است؛ هر چیزی که بنویسی در همان پیام بعدی اعمال می‌شود.",
+    onlyHere: "پرامپت عضو و مدیر فقط در همین بخش ذخیره می‌شود. تب قدیمی «شخصیت هوش مصنوعی» حذف شده است و دیگر اثری ندارد.",
+    saveFailed: "ذخیره انجام نشد:",
   },
   en: {
     title: "Two assistant profiles", lead: "One for every member, one only for the admin. Changing one never changes the other.",
@@ -66,6 +69,9 @@ const LABELS: Record<Language, Record<string, string>> = {
     historyOff: "Off", historySummary: "Summary", historyFull: "Full",
     save: "Save", reset: "Restore defaults", saved: "Saved.", failed: "Save failed.",
     identity: "The identity rule lives on the server and cannot be removed from this form.",
+    promptEditable: "This whole text is editable; the next message uses it as written.",
+    onlyHere: "Member and admin prompts live only in this section. The old AI personality tab is removed and has no effect.",
+    saveFailed: "Save failed:",
   },
   tr: {
     title: "İki asistan profili", lead: "Biri tüm üyeler, biri yalnızca yönetici için. Birini değiştirmek diğerini etkilemez.",
@@ -76,6 +82,9 @@ const LABELS: Record<Language, Record<string, string>> = {
     historyOff: "Kapalı", historySummary: "Özet", historyFull: "Tam",
     save: "Kaydet", reset: "Varsayılana dön", saved: "Kaydedildi.", failed: "Kaydetme başarısız.",
     identity: "Kimlik kuralı sunucudadır ve bu formdan kaldırılamaz.",
+    promptEditable: "Bu metnin tamamı düzenlenebilir; sonraki mesaj onu aynen kullanır.",
+    onlyHere: "Üye ve yönetici istemleri yalnızca burada saklanır. Eski yapay zeka kişiliği sekmesi kaldırıldı.",
+    saveFailed: "Kaydetme başarısız:",
   },
 };
 
@@ -121,7 +130,13 @@ export default function AssistantProfiles({ language }: { language: Language }) 
         historyMode: profile.history_mode,
       }),
     });
-    setNotice(response.ok ? t("saved") : t("failed"));
+    if (response.ok) {
+      setNotice(t("saved"));
+      await load();
+    } else {
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; detail?: string };
+      setNotice(`${t("saveFailed")} ${payload.detail ?? payload.error ?? `HTTP ${response.status}`}`);
+    }
     setBusy(false);
   };
 
@@ -191,9 +206,11 @@ export default function AssistantProfiles({ language }: { language: Language }) 
 
         <label className="wide-field">
           <span>{t("prompt")}</span>
-          <textarea rows={8} value={profile.system_prompt} onChange={event => update({ system_prompt: event.target.value })} />
+          <textarea rows={10} value={profile.system_prompt} onChange={event => update({ system_prompt: event.target.value })} />
         </label>
+        <p className="panel-lead prompt-editable-note"><CheckCircle2 size={15} /><span>{t("promptEditable")}</span></p>
         <p className="panel-lead" style={{ fontSize: 12 }}>{t("identity")}</p>
+        <p className="panel-lead" style={{ fontSize: 12 }}>{t("onlyHere")}</p>
 
         {notice && <div className="empty-note"><CheckCircle2 size={16} /><span>{notice}</span></div>}
 

@@ -4,7 +4,8 @@ import { env } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { validateEndpoint } from "./lib/providers";
 import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
-import { cacheSet, usageBreakdown } from "./turso";
+import { cacheSet, usageBreakdown, usageBreakdownForUser } from "./turso";
+import { summarizeUsage } from "./lib/usageSummary";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { classifyModel } from "./providerDiscovery";
@@ -251,14 +252,23 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   // ---- Two assistant profiles (member and admin); only admins read or write them ---------------
   app.get("/api/admin/assistant-profiles", async c => {
-    const auth = await requireAdmin(c);
-    const { data, error } = await auth.client
+    await requireAdmin(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    // One source of truth: the old personality row only fills an empty admin profile, once.
+    const legacy = await svc.from("admin_ai_profiles").select("assistant_name,system_prompt,response_style,language_policy").eq("id", true).maybeSingle();
+    await svc.rpc("seed_assistant_admin_profile").then(() => undefined, () => undefined);
+    const { data, error } = await svc
       .from("assistant_profiles")
       .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
       .order("kind", { ascending: true })
       .limit(10);
-    if (error) return c.json({ error: "ASSISTANT_PROFILES_READ_FAILED" }, 502);
-    return c.json({ profiles: data ?? [] });
+    if (error) return c.json({ error: "ASSISTANT_PROFILES_READ_FAILED", detail: error.message }, 502);
+    return c.json({
+      profiles: data ?? [],
+      legacyAvailable: Boolean(legacy.data?.system_prompt?.trim()),
+      singleSource: "پرامپت‌ها فقط در همین بخش ذخیره می‌شوند؛ تب قدیمی «شخصیت هوش مصنوعی» حذف شده است.",
+    });
   });
 
   app.put("/api/admin/assistant-profiles/:kind", async c => {
@@ -292,12 +302,17 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       updated_at: new Date().toISOString(),
     };
     delete patch.update_at_placeholder;
-    const { data, error } = await auth.client
+    // Service role: the row belongs to the panel, not to one login, and RLS must not block a save.
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data, error } = await svc
       .from("assistant_profiles")
       .upsert(patch, { onConflict: "kind" })
       .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
       .single();
-    if (error || !data) return c.json({ error: "ASSISTANT_PROFILE_SAVE_FAILED" }, 502);
+    if (error || !data) {
+      return c.json({ error: "ASSISTANT_PROFILE_SAVE_FAILED", detail: error?.message ?? "ذخیره پروفایل برنگشت." }, 502);
+    }
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.assistant_profile.update", metadata: { kind } });
     return c.json({ profile: data });
   });
@@ -450,6 +465,39 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       quotas: { members: quotaMembers, configured: quotaRows },
       ledgerEntries: ledgerUsers,
       usage: { configured: rows !== null, requests, tokens },
+    });
+  });
+
+  // One member's real numbers, used by the member preview in the owner panel.
+  app.get("/api/admin/members/:id/overview", async c => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_MEMBER" }, 400);
+    const svc = createServiceRoleClient();
+    const client = svc ?? auth.client;
+    const { data: profile } = await client
+      .from("profiles")
+      .select("id,display_name,role,avatar_url,suspended_at")
+      .eq("id", id)
+      .maybeSingle();
+    if (!profile) return c.json({ error: "PROFILE_NOT_FOUND" }, 404);
+    const { data: balance } = svc ? await svc.rpc("credit_balance", { p_owner: id }) : { data: null };
+    const rows = await usageBreakdownForUser(id, 7);
+    const view = summarizeUsage(rows ?? [], new Date().toISOString().slice(0, 10));
+    const avatar = typeof profile.avatar_url === "string" && profile.avatar_url.startsWith("file:")
+      ? profile.avatar_url.slice(5)
+      : null;
+    return c.json({
+      member: {
+        id: profile.id,
+        displayName: profile.display_name,
+        role: profile.role,
+        avatarFileId: avatar,
+        suspended: Boolean(profile.suspended_at),
+      },
+      balance: balance === null || balance === undefined ? null : Number(balance),
+      usageConfigured: rows !== null,
+      ...view,
     });
   });
 
