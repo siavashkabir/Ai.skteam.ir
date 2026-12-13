@@ -138,8 +138,12 @@ export async function commitGithubFile(
 ): Promise<{ ok: boolean; sha: string; message: string }> {
   const parts = splitRepo(input.fullName);
   if (!parts) return { ok: false, sha: "", message: "INVALID_REPO" };
-  const gate = deployAllowed({ branch: input.branch, testsPassed: input.testsPassed });
-  if (!gate.allowed) return { ok: false, sha: "", message: gate.reason };
+  // main stays closed without a green test run; a working branch takes ordinary saves.
+  const protectedBranch = /^(main|master|production|prod)$/i.test(input.branch.trim());
+  if (protectedBranch) {
+    const gate = deployAllowed({ branch: input.branch, testsPassed: input.testsPassed });
+    if (!gate.allowed) return { ok: false, sha: "", message: gate.reason };
+  }
   const result = await call<{ content?: { sha?: string } }>(
     fetcher, token,
     `/repos/${parts.owner}/${parts.repo}/contents/${input.path.split("/").map(encodeURIComponent).join("/")}`,

@@ -16,6 +16,7 @@ import { registerModelCatalogRoutes } from "./modelCatalog";
 import { registerAdminHealthRoutes } from "./healthRoutes";
 import { registerSmokeRoutes } from "./smokeRoutes";
 import { registerGithubRoutes } from "./integrations/githubRoutes";
+import { registerCodingRoutes } from "./coding/codingRoutes";
 import { APP_VERSION } from "./lib/version";
 import { registerProviderDetectRoutes } from "./providers/detectRoutes";
 import { registerRunRoutes } from "./runRoutes";
@@ -94,6 +95,7 @@ app.get("/api/health", c => {
 registerAccountRoutes(app);
 registerSmokeRoutes(app);
 registerGithubRoutes(app);
+registerCodingRoutes(app);
 registerChatRoutes(app);
 registerDataRoutes(app);
 registerAdminRoutes(app);
