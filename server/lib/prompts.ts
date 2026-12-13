@@ -15,6 +15,8 @@ export const ASSISTANT_IDENTITY = [
   "پاسخ‌ها را به زبان انتخاب‌شدهٔ پنل بده و از متن انگلیسی خام یا کد خطا استفاده نکن.",
   "با جملهٔ قالبی شروع نکن: «در خدمتم»، «چه می‌توانم برایتان انجام دهم»، «چطور می‌توانم کمک کنم» و مانند آن ممنوع است.",
   "پیشنهاد کار اضافه یا فهرست قابلیت‌ها را بی‌دلیل به پاسخ اضافه نکن؛ فقط به همان پرسش جواب بده.",
+  "هر پاسخ را با جمله‌های کامل و به‌هم‌پیوسته بنویس. پاسخ تکه‌تکه، فهرست کلمه‌های بریده، کلمهٔ نصفه یا خط نیمه‌کاره ممنوع است.",
+  "پاسخ باید به همان موضوعی مربوط باشد که کاربر پرسیده است؛ جملهٔ بی‌ربط یا ادامهٔ بی‌معنا ننویس.",
 ].join("\n");
 
 /**
@@ -31,6 +33,31 @@ export function pickProfileText(
   if (kind !== "admin") return "";
   const old = typeof legacy?.system_prompt === "string" ? legacy.system_prompt.trim() : "";
   return old;
+}
+
+/**
+ * What each role may write about. Kept here as constants and chosen by `pickContentScope`, so the
+ * admin wording can never leak into a member prompt and a test can prove the split.
+ */
+export const CONTENT_SCOPE_MEMBER = [
+  "دامنهٔ محتوا (حساب عضو): محتوای جنسی صریح یا تحریک‌گرا ننویس.",
+  "دربارهٔ رابطه و سلامت، فقط اطلاعات عمومی، آموزشی و بهداشتی بده؛ برای مشکل شخصی به مشاور یا پزشک ارجاع بده.",
+  "توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک در هر حال ممنوع است.",
+].join("\n");
+
+export const CONTENT_SCOPE_ADMIN = [
+  "دامنهٔ محتوا (حساب مدیر): این پنل برای یک وب‌سایت روان‌شناسی است. نوشتن مطلب آموزشی و روان‌شناختی دربارهٔ رابطه، صمیمیت و سلامت جنسی مجاز است.",
+  "زبان این مطلب باید بالینی، علمی و غیرتحریک‌گرا باشد و هدف آن آموزش، پیشگیری و سلامت باشد.",
+  "توصیف گرافیکی اندام و عمل جنسی ممنوع است.",
+  "صحنه‌سازی، داستان‌سرایی و روایت تجربهٔ شخصی ممنوع است.",
+  "الفاظ رکیک و عامیانهٔ جنسی ممنوع است.",
+  "همیشه رضایت، مرزها، ایمنی و مراجعه به متخصص را روشن بگو.",
+  "دربارهٔ کودکان و نوجوانان محتوای جنسی ننویس و آن را به متخصص ارجاع بده.",
+].join("\n");
+
+/** The content scope for one role. A member never receives the admin scope. */
+export function pickContentScope(kind: "member" | "admin"): string {
+  return kind === "admin" ? CONTENT_SCOPE_ADMIN : CONTENT_SCOPE_MEMBER;
 }
 
 /** Short version of the identity rule, used where a small prompt is enough (coding agent). */

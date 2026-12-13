@@ -10,6 +10,7 @@ import { ChatApiError, streamChat } from "@/lib/chatStream";
 import { finishStream, repairEmptyAnswers, type ChatRow } from "@/lib/chatTurn";
 import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
 import ChatMascot from "./ChatMascot";
+import RobotAvatar from "./RobotAvatar";
 import LocalModelPanel from "./LocalModelPanel";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
@@ -39,6 +40,7 @@ const strings: Record<Language, Record<string, string>> = {
     incomplete: "پاسخ کامل نشد و اتصال قطع شد. می‌توانی دوباره تلاش کنی.",
     emptyAnswer: "دستیار پاسخی نفرستاد. دوباره تلاش کن.",
     timeout: "پاسخ دیر شد و اتصال بسته شد. دوباره تلاش کن.",
+    brokenAnswer: "پاسخ خراب و تکه‌تکه آمد و ذخیره نشد. دوباره تلاش کن.",
     uploadFailed: "بارگذاری فایل انجام نشد.", removeFile: "حذف فایل", uploading: "در حال بارگذاری",
     AI_NOT_CONFIGURED: "اتصال هوش مصنوعی هنوز آماده نیست. مدیر باید Provider را فعال کند و مدل پیش‌فرض آن را ثبت کند. پیام شما ذخیره شد.",
     INSUFFICIENT_CREDITS: "اعتبار شما کافی نیست. برای ادامه اعتبار تهیه کنید.",
@@ -67,6 +69,7 @@ const strings: Record<Language, Record<string, string>> = {
     incomplete: "The answer did not finish and the connection closed. You can try again.",
     emptyAnswer: "The assistant sent no answer. Try again.",
     timeout: "The answer took too long and the connection closed. Try again.",
+    brokenAnswer: "The answer came back broken and was not saved. Try again.",
     uploadFailed: "The file upload failed.", removeFile: "Remove file", uploading: "Uploading",
     AI_NOT_CONFIGURED: "The AI connection is not ready yet. An admin must enable a Provider and set its default model. Your message was saved.",
     INSUFFICIENT_CREDITS: "You do not have enough credits. Get more credits to continue.",
@@ -95,6 +98,7 @@ const strings: Record<Language, Record<string, string>> = {
     incomplete: "Yanıt tamamlanmadı ve bağlantı kapandı. Tekrar deneyebilirsiniz.",
     emptyAnswer: "Asistan yanıt göndermedi. Tekrar deneyin.",
     timeout: "Yanıt çok gecikti ve bağlantı kapandı. Tekrar deneyin.",
+    brokenAnswer: "Yanıt bozuk geldi ve kaydedilmedi. Tekrar deneyin.",
     uploadFailed: "Dosya yükleme başarısız oldu.", removeFile: "Dosyayı kaldır", uploading: "Yükleniyor",
     AI_NOT_CONFIGURED: "Yapay zekâ bağlantısı henüz hazır değil. Yönetici bir sağlayıcıyı etkinleştirip varsayılan modelini ayarlamalı. Mesajınız kaydedildi.",
     INSUFFICIENT_CREDITS: "Krediniz yetersiz. Devam etmek için kredi alın.",
@@ -154,6 +158,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     if (code === "EMPTY_ANSWER" || code === "AI_EMPTY_RESPONSE") return t("emptyAnswer");
     if (code === "STREAM_INCOMPLETE") return t("incomplete");
     if (code === "STREAM_TIMEOUT") return t("timeout");
+    if (code === "BROKEN_ANSWER") return t("brokenAnswer");
     // Model and provider failures stay a general sentence: no code, no model name, no vendor.
     if (code === "AI_ALL_PROVIDERS_FAILED" || code === "AI_NO_KEY_AVAILABLE" || code === "AI_UNAVAILABLE") return t("GENERIC");
     return t(code) !== code ? t(code) : t("GENERIC");
@@ -515,7 +520,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
           {messages.length === 0 && !loadingMessages && (
             <div className="skc-hero"><h2>{t("heroTitle")}</h2><p>{t("heroText")}</p></div>
           )}
-          {loadingMessages && <p className="skc-muted">{t("loading")}</p>}
+          {loadingMessages && <p className="skc-muted skc-loading"><RobotAvatar size={26} />{t("loading")}</p>}
           <div className="skc-messages">
             {messages.map((message, index) => (
               <div key={message.id} className={`skc-msg skc-${message.role}`}>

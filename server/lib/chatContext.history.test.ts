@@ -23,6 +23,19 @@ describe("model history", () => {
     expect(built).toEqual([{ role: "user", content: "سلام" }]);
   });
 
+  it("drops an old broken answer so the next model does not copy its shape", () => {
+    const broken = "لاز. رای: آخر، بیر:\nمن تو را امش و با دل با حرف ساده تا صدم.\nمیان شب هم بده — لوز:\nمگر بس.\nاین باری و «دیگر شعر نیست».";
+    const built = buildModelMessages([
+      { actor: "member", body: "سؤال تازه" },
+      { actor: "assistant", body: broken },
+      { actor: "member", body: "سؤال قبلی" },
+    ]);
+    expect(built).toEqual([
+      { role: "user", content: "سؤال قبلی" },
+      { role: "user", content: "سؤال تازه" },
+    ]);
+  });
+
   it("skips empty rows instead of sending blank turns", () => {
     const built = buildModelMessages([
       { actor: "assistant", body: "real answer" },

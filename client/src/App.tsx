@@ -13,6 +13,7 @@ import PublicSite, { PUBLIC_PATHS } from "./pages/PublicSite";
 import { applySeo, seoForPanel } from "./lib/seo";
 import { APP_PATHS } from "./lib/appRoutes";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import RobotAvatar from "./components/chat/RobotAvatar";
 
 // NOTE: About pages
 // - When the app has many pages, lazy-load them instead of importing each one above:
@@ -96,7 +97,7 @@ function AuthGate() {
     return () => { mounted = false; listener.subscription.unsubscribe(); };
   }, []);
 
-  if (loading) return <div className="auth-shell"><div className="auth-card"><span className="eyebrow">دستیار هوشمند SK</span><h1>در حال بررسی نشست…</h1></div></div>;
+  if (loading) return <div className="auth-shell"><div className="auth-card sk-wait-card"><RobotAvatar size={64} /><span className="eyebrow">دستیار هوشمند SK</span><h1>در حال بررسی نشست…</h1></div></div>;
   // Public pages carry their own title, description and JSON-LD; the panel and the sign-in page
   // tell search engines not to index them.
   // A signed-in member who opens /invite, /coding or /media gets the app section, not the public page.

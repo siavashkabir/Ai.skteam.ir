@@ -384,7 +384,7 @@ button { cursor: pointer; }
 .neon-dashboard .policy-placeholder span, .neon-dashboard .policy-placeholder strong, .neon-dashboard .detail-note { color: #aac3cf; border-color: rgba(83,190,230,.17); background: rgba(9,31,47,.55); }
 .neon-dashboard .notification-button { color: #a9c5d2; }
 .neon-dashboard .notification-button:hover { background: rgba(39,139,192,.17); }
-.neon-dashboard .top-avatar { color: #061722; background: linear-gradient(135deg,#60efff,#398cff); }
+.neon-dashboard .top-avatar { color: #e2f4fb; background: rgba(10,32,48,.55); }
 .neon-dashboard .brand-mark span { color: #031522; }
 .neon-dashboard .auth-shell { color: #e7f7ff; background: radial-gradient(circle at 70% 10%, rgba(35,153,234,.2), transparent 32%), #0a0c10; }
 .neon-dashboard .auth-card { color: #e7f7ff; background: linear-gradient(145deg, rgba(11,34,51,.96), rgba(6,20,33,.98)); border-color: rgba(83,190,230,.2); }
@@ -609,7 +609,8 @@ html, body { height: 100%; }
 
 /* --- Profile picture: one button, gallery or camera, private file --- */
 .sk-avatar { display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; background: var(--sk-brand-2); color: #fff; font-weight: 700; flex: 0 0 auto; }
-.sk-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.sk-avatar { aspect-ratio: 1 / 1; }
+.sk-avatar img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
 .sk-avatar-editor { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .sk-avatar-editor.is-compact { flex-direction: row; align-items: center; gap: 10px; }
 .sk-avatar-button { position: relative; border: 2px solid var(--sk-border); border-radius: 50%; padding: 0; background: transparent; cursor: pointer; line-height: 0; }
@@ -658,7 +659,17 @@ html, body { height: 100%; }
 @media (max-width: 600px) { .package-row { grid-template-columns: 1fr; } }
 .quota-mini-button { width: 100%; text-align: start; cursor: pointer; background: transparent; border: 1px solid var(--sk-border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
 .profile-chip { width: 100%; text-align: start; cursor: pointer; background: transparent; border: 0; display: flex; align-items: center; gap: 10px; }
-.top-avatar { display: inline-grid; place-items: center; padding: 2px; border: 0; background: transparent; cursor: pointer; border-radius: 50%; }
+/* The header picture is a circle: square box, round clip, cover fit, thin frame.
+   Without the fixed square the 44px touch rule made it a tall oval. */
+.top-avatar {
+  display: inline-grid; place-items: center; padding: 0; border: 0; background: transparent;
+  cursor: pointer; width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  aspect-ratio: 1 / 1; flex: 0 0 auto; border-radius: 50%; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(127, 127, 127, .35);
+}
+.top-avatar .sk-avatar { width: 100%; height: 100%; border-radius: 50%; overflow: hidden; }
+.top-avatar .sk-avatar img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
+.top-avatar .sk-robot-avatar { width: 100%; height: 100%; }
 /* --- Provider wizard: one add-provider flow, big touch targets, saved draft --- */
 .provider-wizard { background: var(--sk-surface); border: 1px solid var(--sk-border); border-radius: var(--sk-radius-card); padding: 20px; display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
 .provider-wizard-head { display: flex; align-items: center; gap: 10px; }
@@ -991,6 +1002,11 @@ html, body { height: 100%; }
 .sk-mascot.mood-cry .sk-mascot-brows { opacity: 1; }
 .sk-mascot.mood-error .sk-mascot-tear, .sk-mascot.mood-error .sk-mascot-mouth { opacity: 1; }
 
+/* Disappointed: brows down at the sides, mouth droops, body slumps a little. */
+.sk-mascot.mood-refuse .sk-mascot-brows { opacity: 1; }
+.sk-mascot.mood-refuse .sk-mascot-mouth { d: path("M52 47q8-7 16 0"); }
+.sk-mascot.mood-refuse .sk-mascot-body { animation: sk-mascot-slump 3.6s ease-in-out infinite; }
+
 /* 😅 awkward: one hand up, a small wavy mouth. */
 .sk-mascot.mood-awkward .sk-mascot-arm-right { animation: sk-mascot-tap .8s ease-in-out infinite alternate; }
 .sk-mascot.mood-awkward .sk-mascot-mouth { d: path("M52 44q4 3 8 0t8 0"); }
@@ -1014,6 +1030,7 @@ html, body { height: 100%; }
 @keyframes sk-mascot-stretch-left { 0%, 100% { transform: rotate(0); } 45%, 65% { transform: rotate(-64deg) translateY(-6px); } }
 @keyframes sk-mascot-stretch-right { 0%, 100% { transform: rotate(0); } 45%, 65% { transform: rotate(64deg) translateY(-6px); } }
 @keyframes sk-mascot-yawn { 0%, 100% { transform: translateY(0); } 45%, 65% { transform: translateY(-4px); } }
+@keyframes sk-mascot-slump { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(1.8px); } }
 
 @media (prefers-reduced-motion: reduce) {
   .sk-mascot .sk-mascot-heart, .sk-mascot .sk-mascot-tear, .sk-mascot .sk-mascot-open-mouth { animation: none !important; }
@@ -1155,19 +1172,17 @@ html, body { height: 100%; }
 .skc-error .skc-retry { margin-inline-start: auto; padding: 0 14px; border-radius: 10px; color: inherit; font-weight: 600; }
 .skc-retry:disabled { opacity: .5; }
 
-/* The mascot is a character now, not a badge: bigger, behind the table line, with a face bubble. */
+/* The mascot is a character, not a badge: bigger, behind the table line. All moods live on its face. */
 .sk-mascot { width: 132px; height: 101px; position: relative; }
-.sk-mascot-bubble {
-  position: absolute; inset-inline-end: -4px; top: -6px; z-index: 2;
-  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  background: rgba(255, 255, 255, .92); box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
-  font-size: 16px; line-height: 1; animation: sk-mascot-pop .35s ease both;
-}
-@keyframes sk-mascot-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @media (max-width: 860px) {
   .sk-mascot { width: 104px; height: 80px; }
-  .sk-mascot-bubble { width: 26px; height: 26px; font-size: 14px; }
 }
+
+/* The robot avatar: the same green face, in a round frame, wherever no real picture exists. */
+.sk-robot-avatar { display: inline-grid; place-items: center; flex: none; border-radius: 50%; overflow: hidden; line-height: 0; }
+.sk-robot-avatar svg { display: block; width: 100%; height: 100%; }
+.sk-wait-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.skc-loading { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Phone: a narrow drawer, a quiet top bar, and a coding page that never scrolls the page. */
 @media (max-width: 850px) {

@@ -6,7 +6,7 @@ import { createServiceRoleClient } from "./supabase";
 import { makeTitle } from "./lib/chatContext";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
-import { ASSISTANT_IDENTITY, CODING_PROMPT, pickProfileText, styleInstructions } from "./lib/prompts";
+import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, styleInstructions } from "./lib/prompts";
 import { detectLanguage, expectedLanguage, languageInstruction, matchesLanguage } from "./lib/language";
 import { modelFingerprint } from "./lib/fingerprint";
 import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
@@ -64,7 +64,8 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   });
   // The language rule sits at the start AND at the end, so a long profile or old history cannot push it out.
   const languageRule = languageInstruction(profile.data?.language_policy as string | null | undefined ?? legacy.data?.language_policy as string | null | undefined);
-  const parts = [ASSISTANT_IDENTITY, languageRule, style, profileText];
+  // The role also sets what the assistant may write about: the admin scope is never used for a member.
+  const parts = [ASSISTANT_IDENTITY, languageRule, style, pickContentScope(kind), profileText];
   if (category === "coding") parts.push(CODING_PROMPT);
   parts.push(`---
 ${languageRule}`);

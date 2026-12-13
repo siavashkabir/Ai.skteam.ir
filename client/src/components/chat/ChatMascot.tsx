@@ -35,13 +35,6 @@ const LABELS: Record<Language, Record<MascotMood, string>> = {
 
 const GREETING_MS = 2600;
 
-/** One familiar face for each mood. The bubble is the emoji the panel already uses in text. */
-export const MOOD_EMOJI: Record<MascotMood, string> = {
-  idle: "🙂", greeting: "👋", typing: "✍️", thinking: "🤔", ready: "😄",
-  laugh: "😂", love: "😍", shy: "😳", refuse: "🙅", hush: "🤫", wow: "😮",
-  cry: "😢", sleepy: "😴", unknown: "🤷", awkward: "😅", error: "😞", lowcredit: "😴",
-};
-
 /**
  * The Ai.Skteam cube robot: a green cube with a white band, sitting behind a table edge.
  * Inline SVG plus CSS keyframes only. Breathing and blinking never stop; one mood changes one
@@ -81,7 +74,6 @@ export default function ChatMascot({
 
   return (
     <span className={`sk-mascot mood-${state}${longWait ? " is-long" : ""}`} role="img" aria-label={LABELS[language][state]} title={LABELS[language][state]}>
-      <span className="sk-mascot-bubble" aria-hidden="true">{MOOD_EMOJI[state]}</span>
       <svg viewBox="0 0 120 92" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id="sk-mascot-body" x1="0" y1="0" x2="0" y2="1">
@@ -142,7 +134,6 @@ export default function ChatMascot({
           </g>
 
           <text className="sk-mascot-z" x="96" y="20" fontSize="11" fill="#e7f8ef" textAnchor="middle">z</text>
-          <text className="sk-mascot-heart" x="98" y="22" fontSize="11" fill="#ff9aa8" textAnchor="middle">♥</text>
         </g>
       </svg>
     </span>

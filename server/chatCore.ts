@@ -3,6 +3,7 @@ import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing"
 import type { Target } from "./lib/providers";
 import { modelFingerprint } from "./lib/fingerprint";
 import { stripIdentityTail } from "./lib/prompts";
+import { answerProblem, BROKEN_ANSWER_CODE } from "./lib/answerQuality";
 
 /** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
 export class ChatError extends Error {
@@ -101,6 +102,10 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   // Nothing to say and the member did not stop: this is a failure, not a silent empty answer.
   // The client must see a clear error and offer a retry, and no empty row may be saved.
   if (!answer.trim() && !routed.aborted) throw new ChatError(502, "EMPTY_ANSWER");
+  // Broken prose (word fragments, one word per line, no sentence) is a failure, not an answer:
+  // nothing is stored, nothing is charged, and the member gets an error with a retry.
+  const problem = routed.aborted ? null : answerProblem(answer);
+  if (problem === "GIBBERISH" || problem === "FRAGMENTED") throw new ChatError(502, BROKEN_ANSWER_CODE);
 
   let messageId: string | null = null;
   if (answer.trim()) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, UserRound } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import RobotAvatar from "@/components/chat/RobotAvatar";
 import { fileDownloadUrl, formatBytes, MAX_AVATAR_BYTES, uploadFile, UploadError, uploadMessage } from "@/lib/upload";
 
 type Language = "fa" | "en" | "tr";
@@ -80,12 +81,10 @@ const TEXT: Record<Language, Text> = {
   },
 };
 
-const initial = (name: string | null | undefined): string => {
-  const value = (name ?? "").trim();
-  return value ? [...value][0].toUpperCase() : "؟";
-};
-
-/** The avatar shown for one account: the private picture when there is one, else the first letter. */
+/**
+ * The avatar shown for one account: the private picture when there is one, else the panel robot.
+ * The old purple letter circle is gone everywhere; a real picture is never replaced.
+ */
 export function Avatar({ fileId, name, size = 36, className = "" }: { fileId: string | null; name: string | null; size?: number; className?: string }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -98,7 +97,7 @@ export function Avatar({ fileId, name, size = 36, className = "" }: { fileId: st
 
   return (
     <span className={`sk-avatar ${className}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden={url ? undefined : true}>
-      {url ? <img src={url} alt={name ?? ""} /> : (name ? initial(name) : <UserRound size={Math.round(size * 0.45)} />)}
+      {url ? <img src={url} alt={name ?? ""} /> : fileId ? null : <RobotAvatar size={size} />}
     </span>
   );
 }

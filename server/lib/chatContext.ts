@@ -1,3 +1,5 @@
+import { isBrokenAnswer } from "./answerQuality";
+
 export type StoredMessage = { actor: string; body: string };
 export type ModelMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -32,6 +34,8 @@ export function buildModelMessages(
     const role = item.actor === "member" ? "user" : "assistant";
     const body = role === "user" ? stripMemberPrefix(item.body) : item.body;
     if (!body.trim()) continue;
+    // An old broken answer must never be copied: the next model would repeat the same shape.
+    if (role === "assistant" && isBrokenAnswer(body)) continue;
     const cost = estimateTokens(body);
     if (kept.length === 0) {
       const maxChars = Math.max(1, Math.floor(Math.max(remaining, 1) * 3.5));

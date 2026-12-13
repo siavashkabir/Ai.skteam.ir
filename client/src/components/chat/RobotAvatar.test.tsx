@@ -1,0 +1,38 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import RobotAvatar from "./RobotAvatar";
+import { Avatar } from "@/components/account/ProfileAvatar";
+
+describe("robot avatar", () => {
+  it("draws the green robot with the white band", () => {
+    const html = renderToStaticMarkup(<RobotAvatar size={44} />);
+    expect(html).toContain("sk-robot-avatar");
+    expect(html).toContain("#23a06a");
+    expect(html).toContain('fill="#ffffff"');
+  });
+
+  it("is the default avatar when the account has no picture", () => {
+    const html = renderToStaticMarkup(<Avatar fileId={null} name="سیاوش" size={40} />);
+    expect(html).toContain("sk-robot-avatar");
+    expect(html).not.toContain("سیاوش");
+  });
+
+  it("keeps the real picture when the account has one", () => {
+    const html = renderToStaticMarkup(<Avatar fileId="file-1" name="سیاوش" size={40} />);
+    // The picture URL loads in the browser; the letter and the robot must not replace it.
+    expect(html).not.toContain("sk-robot-avatar");
+  });
+
+  it("keeps the header picture a square circle that never stretches", () => {
+    const css = readFileSync(path.resolve(import.meta.dirname, "../../index.css"), "utf8");
+    const block = css.slice(css.indexOf(".top-avatar {\n  display: inline-grid"));
+    const rule = block.slice(0, block.indexOf("}"));
+    expect(rule).toContain("width: 44px");
+    expect(rule).toContain("height: 44px");
+    expect(rule).toContain("aspect-ratio: 1 / 1");
+    expect(rule).toContain("border-radius: 50%");
+    expect(css).toContain(".top-avatar .sk-avatar img { width: 100%; height: 100%; object-fit: cover;");
+  });
+});

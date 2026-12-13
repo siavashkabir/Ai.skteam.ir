@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { answerProblem, isBrokenAnswer } from "./answerQuality";
+
+describe("answer quality", () => {
+  it("accepts normal prose", () => {
+    const answer = "برای شروع، یک فهرست کوتاه بنویس. سپس هر مورد را جدا بررسی کن و نتیجه را ذخیره کن. این کار وقت شما را کم می‌کند.";
+    expect(answerProblem(answer)).toBeNull();
+    expect(isBrokenAnswer(answer)).toBe(false);
+  });
+
+  it("accepts a fenced code answer", () => {
+    const answer = "کد زیر را در فایل بگذارید:\n\n```js\nconst a = 1;\nif (a) {\n  run();\n}\n```\n\nسپس اجرا کنید.";
+    expect(answerProblem(answer)).toBeNull();
+  });
+
+  it("accepts a markdown table", () => {
+    const answer = [
+      "| نام | مقدار |",
+      "| --- | --- |",
+      "| a | 1 |",
+      "| b | 2 |",
+      "| c | 3 |",
+    ].join("\n");
+    expect(answerProblem(answer)).toBeNull();
+  });
+
+  it("rejects the broken fragment answer from the screenshot", () => {
+    const answer = "لاز. رای: آخر، بیر:\nمن تو را امش و با دل با حرف ساده تا صدم.\nمیان شب هم بده — لوز:\nمگر بس.\nاین باری و «دیگر شعر نیست».\nتخیلت گاها سرری باد:";
+    expect(answerProblem(answer)).toBe("FRAGMENTED");
+    expect(isBrokenAnswer(answer)).toBe(true);
+  });
+
+  it("rejects letters with no sentence", () => {
+    const answer = "می‌خواهم بدانی که این موضوع بسیار مهم است و باید آن را جدی بگیری چون بدون آن هیچ کاری درست پیش نمی‌رود و همیشه مشکل ایجاد می‌شود برای همه کسانی که این مسیر را انتخاب می‌کنند";
+    expect(answerProblem(answer)).toBe("NO_SENTENCES");
+  });
+
+  it("rejects text that is mostly symbols", () => {
+    const answer = "//\\:::||| ### /// ... ::||| //\\ === --- ... /// ||| ### /// ... ::||| //\\ === --- ... /// |||";
+    expect(answerProblem(answer)).toBe("GIBBERISH");
+  });
+
+  it("reports empty text", () => {
+    expect(answerProblem("   ")).toBe("NO_TEXT");
+  });
+});
