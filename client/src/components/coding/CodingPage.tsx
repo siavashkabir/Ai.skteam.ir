@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, Download, File, Folder, GitBranch, Play, Save, Square, Terminal, Trash2 } from "lucide-react";
+import { Bot, Check, ChevronDown, Download, File, Folder, GitBranch, Keyboard, Play, Save, Square, Terminal, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/lib/api";
 
@@ -11,11 +11,65 @@ type Run = { id: string; status: string; conclusion: string | null; lines: strin
 type Step = { key: string; title: string; detail: string; status: "done" | "failed" | "waiting"; at: string };
 type DiffLine = { sign: "-" | "+" | " "; text: string };
 type AgentRun = { id: string; status: string; reason: string | null; steps: Step[]; edits: Array<{ path: string; diff: DiffLine[] }>; pr_url: string | null };
+type Language = "fa" | "en" | "tr";
+type PaneKey = "files" | "editor" | "output" | "agent";
+type Layout = Record<PaneKey, boolean>;
 
 const agentKey = (workspaceId: string) => `sk-agent-run:${workspaceId}`;
+const LAYOUT_KEY = "sk-coding-layout";
+const TAB_KEY = "sk-coding-tab";
+const DEFAULT_LAYOUT: Layout = { files: true, editor: true, output: true, agent: true };
 
-/** Four glass cards: connection, repo and files, terminal, agent. All buttons are 44px on a phone. */
-export default function CodingPage() {
+/** The pane choice belongs to the member and survives a refresh. */
+export function readLayout(raw: string | null): Layout {
+  if (!raw) return DEFAULT_LAYOUT;
+  try {
+    const parsed = JSON.parse(raw) as Partial<Layout>;
+    return {
+      files: parsed.files !== false,
+      editor: parsed.editor !== false,
+      output: parsed.output !== false,
+      agent: parsed.agent !== false,
+    };
+  } catch { return DEFAULT_LAYOUT; }
+}
+
+const strings: Record<Language, Record<string, string>> = {
+  fa: {
+    title: "کدنویسی", lead: "اتصال گیت‌هاب، مخزن و فایل‌ها، ترمینال و عامل — همه روی مخزن خودت.",
+    workspace: "فضای کاری", noWorkspace: "هنوز فضای کاری ساخته نشده", connect: "اتصال گیت‌هاب", repo: "مخزن و فایل‌ها",
+    terminal: "گزارش و ترمینال", agent: "عامل", shortcuts: "میان‌برها", close: "بستن", collapse: "بستن این ناحیه", expand: "باز کردن این ناحیه",
+    branch: "شاخهٔ کاری", readTree: "خواندن درخت", run: "اجرا", stop: "توقف", save: "ذخیره", deleteFile: "حذف فایل",
+    startAgent: "شروع عامل", jump: "پرش به آخرین خط", noRun: "هنوز اجرایی نیست.", noFile: "فایلی انتخاب نشده",
+    needConnection: "برای این کار اول گیت‌هاب را وصل کن و یک مخزن انتخاب کن.", needRepo: "اول یک مخزن انتخاب کن.",
+    tabs: "ناحیه‌ها", files: "فایل‌ها", editor: "ادیتور", output: "خروجی", agentTab: "عامل",
+  },
+  en: {
+    title: "Coding", lead: "GitHub, the repository and files, the terminal and the agent — all on your own repo.",
+    workspace: "Workspace", noWorkspace: "No workspace yet", connect: "GitHub connection", repo: "Repository and files",
+    terminal: "Report and terminal", agent: "Agent", shortcuts: "Shortcuts", close: "Close", collapse: "Close this pane", expand: "Open this pane",
+    branch: "Working branch", readTree: "Read the tree", run: "Run", stop: "Stop", save: "Save", deleteFile: "Delete file",
+    startAgent: "Start the agent", jump: "Jump to the last line", noRun: "No run yet.", noFile: "No file selected",
+    needConnection: "Connect GitHub and pick a repository first.", needRepo: "Pick a repository first.",
+    tabs: "Panes", files: "Files", editor: "Editor", output: "Output", agentTab: "Agent",
+  },
+  tr: {
+    title: "Kodlama", lead: "GitHub, depo ve dosyalar, terminal ve ajan — hepsi kendi deponuzda.",
+    workspace: "Çalışma alanı", noWorkspace: "Henüz çalışma alanı yok", connect: "GitHub bağlantısı", repo: "Depo ve dosyalar",
+    terminal: "Rapor ve terminal", agent: "Ajan", shortcuts: "Kısayollar", close: "Kapat", collapse: "Bu bölmeyi kapat", expand: "Bu bölmeyi aç",
+    branch: "Çalışma dalı", readTree: "Ağacı oku", run: "Çalıştır", stop: "Durdur", save: "Kaydet", deleteFile: "Dosyayı sil",
+    startAgent: "Ajanı başlat", jump: "Son satıra git", noRun: "Henüz çalışma yok.", noFile: "Dosya seçilmedi",
+    needConnection: "Önce GitHub'ı bağlayın ve bir depo seçin.", needRepo: "Önce bir depo seçin.",
+    tabs: "Bölmeler", files: "Dosyalar", editor: "Düzenleyici", output: "Çıktı", agentTab: "Ajan",
+  },
+};
+
+/**
+ * A Codespaces-style coding page: file sidebar, editor and a fixed output panel at the bottom.
+ * Every pane opens and closes, the choice is stored, and the page itself never scrolls on a phone.
+ */
+export default function CodingPage({ language = "fa" }: { language?: Language }) {
+  const t = (key: string) => strings[language][key] ?? strings.fa[key] ?? key;
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [github, setGithub] = useState<GithubStatus | null>(null);
@@ -33,8 +87,47 @@ export default function CodingPage() {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [layout, setLayout] = useState<Layout>(() => (typeof localStorage === "undefined" ? DEFAULT_LAYOUT : readLayout(localStorage.getItem(LAYOUT_KEY))));
+  const [tab, setTab] = useState<PaneKey>(() => {
+    if (typeof localStorage === "undefined") return "editor";
+    const saved = localStorage.getItem(TAB_KEY);
+    return saved === "files" || saved === "editor" || saved === "output" || saved === "agent" ? saved : "editor";
+  });
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const poll = useRef<number | null>(null);
   const agentPoll = useRef<number | null>(null);
+  const outputRef = useRef<HTMLPreElement | null>(null);
+  const stickToBottom = useRef(true);
+
+  const connected = Boolean(github?.connected);
+  const repoChosen = Boolean(github?.repo);
+  const canRun = connected && repoChosen;
+  const runActive = Boolean(run && !["completed", "cancelled"].includes(run.status));
+
+  const togglePane = (pane: PaneKey) => {
+    setLayout(current => {
+      const next = { ...current, [pane]: !current[pane] };
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const chooseTab = (next: PaneKey) => {
+    setTab(next);
+    localStorage.setItem(TAB_KEY, next);
+  };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "/") {
+        event.preventDefault();
+        setHelpOpen(value => !value);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -115,6 +208,7 @@ export default function CodingPage() {
 
   const openFile = async (filePath: string) => {
     setPath(filePath);
+    chooseTab("editor");
     const response = await authenticatedFetch(`/api/v1/integrations/github/file?workspaceId=${encodeURIComponent(workspaceId)}&path=${encodeURIComponent(filePath)}&ref=${encodeURIComponent(branch)}`);
     if (response.ok) { setContent((await response.json() as { text: string }).text); setMessage(`${filePath} باز شد.`); }
     else setError("فایل باز نشد.");
@@ -155,6 +249,7 @@ export default function CodingPage() {
     if (!response.ok) { setError("اجرا راه نیفتاد. ورک‌فلوی skteam-run را بررسی کن."); return; }
     const { run: created } = await response.json() as { run: Run };
     setRun(created);
+    chooseTab("output");
     setMessage("اجرا شروع شد؛ خروجی هر ۲ ثانیه تازه می‌شود.");
   };
 
@@ -185,6 +280,7 @@ export default function CodingPage() {
     const { run: created } = await response.json() as { run: { id: string } };
     localStorage.setItem(agentKey(workspaceId), created.id);
     setAgent({ id: created.id, status: "running", reason: null, steps: [], edits: [], pr_url: null });
+    chooseTab("agent");
     setMessage("عامل کار می‌کند…");
   };
 
@@ -212,22 +308,190 @@ export default function CodingPage() {
     return () => { if (agentPoll.current) window.clearInterval(agentPoll.current); };
   }, [agent]);
 
+  // The report panel follows new lines, but only while the member is already at the bottom.
+  const lines = run?.lines ?? [];
+  useEffect(() => {
+    const node = outputRef.current;
+    if (!node || !stickToBottom.current) return;
+    node.scrollTop = node.scrollHeight;
+  }, [lines.length]);
+
+  const jumpToEnd = () => {
+    const node = outputRef.current;
+    if (!node) return;
+    stickToBottom.current = true;
+    node.scrollTop = node.scrollHeight;
+  };
+
+  const columns = `${layout.files ? "250px" : "0px"} minmax(0, 1fr) ${layout.agent ? "290px" : "0px"}`;
+  const rows = layout.output ? "minmax(0, 1fr) 230px" : "minmax(0, 1fr)";
+
   return (
-    <div className="coding-page">
+    <div className="coding-page sk-coding">
       <header className="coding-head">
-        <h1>کدنویسی</h1>
-        <p>اتصال گیت‌هاب، مخزن و فایل‌ها، ترمینال و عامل — همه روی مخزن خودت.</p>
+        <div>
+          <h1>{t("title")}</h1>
+          <p>{t("lead")}</p>
+        </div>
+        <div className="coding-head-actions">
+          <label className="field-label">{t("workspace")}
+            <select value={workspaceId} onChange={event => setWorkspaceId(event.target.value)}>
+              {workspaces.length === 0 && <option value="">{t("noWorkspace")}</option>}
+              {workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <button className="sk-glass-btn coding-help-btn" onClick={() => setHelpOpen(true)} aria-label={t("shortcuts")}>
+            <Keyboard size={16} /> {t("shortcuts")} <kbd>Ctrl+/</kbd>
+          </button>
+          <button className="sk-glass-btn coding-connect-btn" aria-expanded={connectOpen} onClick={() => setConnectOpen(value => !value)}>
+            <GitBranch size={16} /> {t("connect")}
+          </button>
+        </div>
       </header>
 
-      <label className="field-label">فضای کاری
-        <select value={workspaceId} onChange={event => setWorkspaceId(event.target.value)}>
-          {workspaces.length === 0 && <option value="">—</option>}
-          {workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>
+      {(message || error) && (
+        <div className={`coding-notice${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>
+          <span dir="auto">{error || message}</span>
+          <button aria-label={t("close")} onClick={() => { setError(""); setMessage(""); }}><X size={14} /></button>
+        </div>
+      )}
 
-      <section className="glass-card" aria-label="اتصال گیت‌هاب">
-        <h2><GitBranch size={16} /> اتصال گیت‌هاب</h2>
+      <nav className="coding-tabs" aria-label={t("tabs")}>
+        {(["files", "editor", "output", "agent"] as PaneKey[]).map(pane => (
+          <button key={pane} className={tab === pane ? "is-active" : ""} onClick={() => chooseTab(pane)}>
+            {pane === "files" ? t("files") : pane === "editor" ? t("editor") : pane === "output" ? t("output") : t("agentTab")}
+          </button>
+        ))}
+      </nav>
+
+      <div className="sk-coding-shell" data-tab={tab} style={{ ["--sk-cols" as string]: columns, ["--sk-rows" as string]: rows }}>
+        <aside className="sk-pane sk-pane-files" data-pane="files" hidden={!layout.files}>
+          <div className="sk-pane-head">
+            <h2><File size={15} /> {t("repo")}</h2>
+            <button className="sk-pane-toggle" aria-label={t("collapse")} onClick={() => togglePane("files")}><ChevronDown size={15} /></button>
+          </div>
+          <div className="sk-pane-body">
+            <div className="coding-row">
+              <label className="field-label">{t("branch")}<input value={branch} onChange={event => setBranch(event.target.value)} /></label>
+              <Button variant="outline" size="sm" disabled={!connected} title={connected ? undefined : t("needConnection")} onClick={() => void loadTree(branch)}>{t("readTree")}</Button>
+            </div>
+            {!connected && <p className="pane-hint">{t("needConnection")}</p>}
+            {repos.length > 0 && (
+              <div className="repo-list">
+                {repos.map(repo => (
+                  <button key={repo.fullName} className={github?.repo === repo.fullName ? "selected" : ""} onClick={() => void chooseRepo(repo.fullName)}>
+                    <strong>{repo.fullName}</strong><span>{repo.private ? "خصوصی" : "عمومی"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="coding-tree">
+              {tree.filter(entry => entry.type === "blob").slice(0, 300).map(entry => (
+                <button key={entry.path} className={path === entry.path ? "selected" : ""} onClick={() => void openFile(entry.path)}><File size={13} /> {entry.path}</button>
+              ))}
+              {tree.filter(entry => entry.type === "tree").slice(0, 40).map(entry => (
+                <span key={entry.path} className="tree-folder"><Folder size={13} /> {entry.path}</span>
+              ))}
+            </div>
+          </div>
+        </aside>
+
+        <section className="sk-pane sk-pane-editor" data-pane="editor" hidden={!layout.editor}>
+          <div className="sk-pane-head">
+            <h2><Terminal size={15} /> {t("editor")} · <code>{path || t("noFile")}</code></h2>
+            <button className="sk-pane-toggle" aria-label={t("collapse")} onClick={() => togglePane("editor")}><ChevronDown size={15} /></button>
+          </div>
+          <div className="sk-pane-body">
+            <textarea value={content} dir="ltr" spellCheck={false} onChange={event => setContent(event.target.value)} placeholder={t("noFile")} />
+            <div className="row-actions">
+              <Button size="sm" disabled={!path} onClick={() => void save()}><Save size={14} /> {t("save")}</Button>
+              <Button variant="outline" size="sm" disabled={!path} onClick={() => void askDeleteApproval()}><Trash2 size={14} /> {t("deleteFile")}</Button>
+            </div>
+          </div>
+        </section>
+
+        <section className="sk-pane sk-pane-agent" data-pane="agent" hidden={!layout.agent}>
+          <div className="sk-pane-head">
+            <h2><Bot size={15} /> {t("agent")}</h2>
+            <button className="sk-pane-toggle" aria-label={t("collapse")} onClick={() => togglePane("agent")}><ChevronDown size={15} /></button>
+          </div>
+          <div className="sk-pane-body">
+            <div className="coding-row">
+              <input className="terminal-input" value={request} placeholder="مثلاً: تست ورودی خالی را اضافه کن" onChange={event => setRequest(event.target.value)} />
+              <Button size="sm" disabled={!request.trim() || !workspaceId || agent?.status === "running"} onClick={() => void startAgent()}><Play size={14} /> {t("startAgent")}</Button>
+            </div>
+            {agent && (
+              <>
+                <ol className="agent-steps">
+                  {agent.steps.map((step, index) => (
+                    <li key={`${step.key}-${index}`} className={step.status}>
+                      <span className="agent-step-title">{step.title}</span>
+                      <span className="agent-step-detail">{step.detail}</span>
+                      <time>{new Date(step.at).toLocaleTimeString("fa-IR")}</time>
+                    </li>
+                  ))}
+                  {agent.status === "running" && <li className="waiting"><span className="agent-step-title">در حال کار…</span></li>}
+                </ol>
+                {agent.edits.length > 0 && (
+                  <div className="agent-diffs">
+                    {agent.edits.map(edit => (
+                      <div key={edit.path} className="agent-diff">
+                        <strong>{edit.path}</strong>
+                        <pre dir="ltr">{edit.diff.map((line, index) => (
+                          <span key={index} className={line.sign === "+" ? "diff-add" : line.sign === "-" ? "diff-del" : "diff-same"}>{line.sign}{line.text}{"\n"}</span>
+                        ))}</pre>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {agent.pr_url && <p className="muted">PR: <a href={agent.pr_url} target="_blank" rel="noreferrer">{agent.pr_url}</a></p>}
+                {agent.status !== "running" && <p className="muted">پایان: {agent.status}{agent.reason ? ` · ${agent.reason}` : ""}</p>}
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="sk-pane sk-pane-output" data-pane="output" hidden={!layout.output}>
+          <div className="sk-pane-head">
+            <h2><Terminal size={15} /> {t("terminal")}</h2>
+            <div className="sk-pane-tools">
+              <button className="sk-glass-btn" onClick={jumpToEnd}><ChevronDown size={14} /> {t("jump")}</button>
+              <button className="sk-pane-toggle" aria-label={t("collapse")} onClick={() => togglePane("output")}><ChevronDown size={15} /></button>
+            </div>
+          </div>
+          <div className="sk-pane-body">
+            <div className="coding-row">
+              <input className="terminal-input" value={command} dir="ltr" onChange={event => setCommand(event.target.value)} />
+              <Button size="sm" disabled={!canRun} title={canRun ? undefined : t("needConnection")} onClick={() => void startRun()}><Play size={14} /> {t("run")}</Button>
+              <Button variant="outline" size="sm" disabled={!runActive} onClick={() => void stopRun()}><Square size={14} /> {t("stop")}</Button>
+              <Button variant="ghost" size="sm" disabled={!run} onClick={() => void download()}><Download size={14} /> zip</Button>
+            </div>
+            {!canRun && <p className="pane-hint">{t("needConnection")}</p>}
+            {run && (
+              <p className="muted">
+                وضعیت: {run.status}{run.conclusion ? ` · کد پایان: ${run.conclusion}` : ""}
+                {run.startedAt ? ` · شروع: ${new Date(run.startedAt).toLocaleTimeString("fa-IR")}` : ""}
+                {run.durationMs ? ` · مدت: ${Math.round(run.durationMs / 1000)} ثانیه` : ""}
+              </p>
+            )}
+            <pre
+              className="terminal-output"
+              dir="ltr"
+              ref={outputRef}
+              onScroll={event => {
+                const node = event.currentTarget;
+                stickToBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+              }}
+            >{run ? lines.join("\n") || "—" : t("noRun")}</pre>
+            {run && run.changedFiles.length > 0 && (
+              <ul className="tree-list changed-files">{run.changedFiles.map(file => <li key={file.path}>{file.path} · {file.status}</li>)}</ul>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <section className={`glass-card coding-connect-card${connectOpen ? " is-open" : ""}`} aria-label={t("connect")}>
+        <h2><GitBranch size={16} /> {t("connect")}</h2>
         {github?.connected ? (
           <>
             <p className="status-pill ok"><Check size={14} /> متصل به {github.login}</p>
@@ -250,111 +514,33 @@ export default function CodingPage() {
         )}
       </section>
 
-      <section className="glass-card" aria-label="مخزن و فایل‌ها">
-        <h2><File size={16} /> مخزن و فایل‌ها</h2>
-        <div className="coding-row">
-          <label className="field-label">شاخهٔ کاری<input value={branch} onChange={event => setBranch(event.target.value)} /></label>
-          <Button variant="outline" size="sm" onClick={() => void loadTree(branch)}>خواندن درخت</Button>
-        </div>
-        {repos.length > 0 && (
-          <div className="repo-list">
-            {repos.map(repo => (
-              <button key={repo.fullName} className={github?.repo === repo.fullName ? "selected" : ""} onClick={() => void chooseRepo(repo.fullName)}>
-                <strong>{repo.fullName}</strong><span>{repo.private ? "خصوصی" : "عمومی"}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="coding-editor">
-          <div className="coding-tree">
-            {tree.filter(entry => entry.type === "blob").slice(0, 300).map(entry => (
-              <button key={entry.path} className={path === entry.path ? "selected" : ""} onClick={() => void openFile(entry.path)}><File size={13} /> {entry.path}</button>
-            ))}
-            {tree.filter(entry => entry.type === "tree").slice(0, 40).map(entry => (
-              <span key={entry.path} className="tree-folder"><Folder size={13} /> {entry.path}</span>
-            ))}
-          </div>
-          <div className="coding-file">
-            <div className="coding-file-head"><span>{path || "فایلی انتخاب نشده"}</span></div>
-            <textarea value={content} dir="ltr" spellCheck={false} onChange={event => setContent(event.target.value)} placeholder="فایل را از درخت انتخاب کن…" />
-            <div className="row-actions">
-              <Button size="sm" disabled={!path} onClick={() => void save()}><Save size={14} /> ذخیره</Button>
-              <Button variant="outline" size="sm" disabled={!path} onClick={() => void askDeleteApproval()}><Trash2 size={14} /> حذف فایل</Button>
-            </div>
+      {approval && (
+        <div className="approval-card" role="dialog" aria-label="کارت تأیید">
+          <h3>تأیید لازم است</h3>
+          <p>کار: <strong>{approval.reason === "DELETE" ? "حذف فایل" : approval.reason}</strong></p>
+          <p>فایل: <code>{approval.path}</code> · شاخه: <code>{approval.branch}</code></p>
+          <div className="row-actions">
+            <Button size="sm" onClick={() => void decide("approve")}>تأیید</Button>
+            <Button variant="outline" size="sm" onClick={() => void decide("reject")}>لغو</Button>
           </div>
         </div>
-        {approval && (
-          <div className="approval-card" role="dialog" aria-label="کارت تأیید">
-            <h3>تأیید لازم است</h3>
-            <p>کار: <strong>{approval.reason === "DELETE" ? "حذف فایل" : approval.reason}</strong></p>
-            <p>فایل: <code>{approval.path}</code> · شاخه: <code>{approval.branch}</code></p>
-            <div className="row-actions">
-              <Button size="sm" onClick={() => void decide("approve")}>تأیید</Button>
-              <Button variant="outline" size="sm" onClick={() => void decide("reject")}>لغو</Button>
-            </div>
-          </div>
-        )}
-      </section>
+      )}
 
-      <section className="glass-card" aria-label="ترمینال">
-        <h2><Terminal size={16} /> ترمینال</h2>
-        <div className="coding-row">
-          <input className="terminal-input" value={command} dir="ltr" onChange={event => setCommand(event.target.value)} />
-          <Button size="sm" onClick={() => void startRun()}><Play size={14} /> اجرا</Button>
-          <Button variant="outline" size="sm" disabled={!run || ["completed", "cancelled"].includes(run.status)} onClick={() => void stopRun()}><Square size={14} /> توقف</Button>
-          <Button variant="ghost" size="sm" disabled={!run} onClick={() => void download()}><Download size={14} /> zip</Button>
+      {helpOpen && (
+        <div className="shortcut-help" role="dialog" aria-label={t("shortcuts")} onClick={() => setHelpOpen(false)}>
+          <div onClick={event => event.stopPropagation()}>
+            <h3>{t("shortcuts")}</h3>
+            <ul>
+              <li><kbd>Ctrl+/</kbd> باز و بسته کردن همین راهنما</li>
+              <li><kbd>Ctrl+`</kbd> رفتن به ناحیهٔ گزارش</li>
+              <li><kbd>Ctrl+B</kbd> بستن و باز کردن منوی کنار</li>
+              <li><kbd>Ctrl+K</kbd> جست‌وجو</li>
+            </ul>
+            <p>هر ناحیه با دکمهٔ فلش در تیترش بسته و باز می‌شود و انتخاب تو ذخیره می‌ماند.</p>
+            <Button size="sm" onClick={() => setHelpOpen(false)}>{t("close")}</Button>
+          </div>
         </div>
-        {run && (
-          <p className="muted">
-            وضعیت: {run.status}{run.conclusion ? ` · کد پایان: ${run.conclusion}` : ""}
-            {run.startedAt ? ` · شروع: ${new Date(run.startedAt).toLocaleTimeString("fa-IR")}` : ""}
-            {run.durationMs ? ` · مدت: ${Math.round(run.durationMs / 1000)} ثانیه` : ""}
-          </p>
-        )}
-        <pre className="terminal-output" dir="ltr">{run ? run.lines.join("\n") || "—" : "هنوز اجرایی نیست."}</pre>
-        {run && run.changedFiles.length > 0 && (
-          <ul className="tree-list changed-files">{run.changedFiles.map(file => <li key={file.path}>{file.path} · {file.status}</li>)}</ul>
-        )}
-      </section>
-
-      <section className="glass-card" aria-label="عامل">
-        <h2><Bot size={16} /> عامل</h2>
-        <div className="coding-row">
-          <input className="terminal-input" value={request} placeholder="مثلاً: تست ورودی خالی را اضافه کن" onChange={event => setRequest(event.target.value)} />
-          <Button size="sm" disabled={!request.trim() || !workspaceId || agent?.status === "running"} onClick={() => void startAgent()}><Play size={14} /> شروع عامل</Button>
-        </div>
-        {agent && (
-          <>
-            <ol className="agent-steps">
-              {agent.steps.map((step, index) => (
-                <li key={`${step.key}-${index}`} className={step.status}>
-                  <span className="agent-step-title">{step.title}</span>
-                  <span className="agent-step-detail">{step.detail}</span>
-                  <time>{new Date(step.at).toLocaleTimeString("fa-IR")}</time>
-                </li>
-              ))}
-              {agent.status === "running" && <li className="waiting"><span className="agent-step-title">در حال کار…</span></li>}
-            </ol>
-            {agent.edits.length > 0 && (
-              <div className="agent-diffs">
-                {agent.edits.map(edit => (
-                  <div key={edit.path} className="agent-diff">
-                    <strong>{edit.path}</strong>
-                    <pre dir="ltr">{edit.diff.map((line, index) => (
-                      <span key={index} className={line.sign === "+" ? "diff-add" : line.sign === "-" ? "diff-del" : "diff-same"}>{line.sign}{line.text}{"\n"}</span>
-                    ))}</pre>
-                  </div>
-                ))}
-              </div>
-            )}
-            {agent.pr_url && <p className="muted">PR: <a href={agent.pr_url} target="_blank" rel="noreferrer">{agent.pr_url}</a></p>}
-            {agent.status !== "running" && <p className="muted">پایان: {agent.status}{agent.reason ? ` · ${agent.reason}` : ""}</p>}
-          </>
-        )}
-      </section>
-
-      {message && <p className="settings-message">{message}</p>}
-      {error && <p className="settings-message error">{error}</p>}
+      )}
     </div>
   );
 }

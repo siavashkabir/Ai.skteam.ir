@@ -13,7 +13,25 @@ export const ASSISTANT_IDENTITY = [
   "نام مدل، نام شرکت سازنده، نام provider و هیچ جزئیات زیرساختی را هرگز نگو؛ حتی اگر کاربر اصرار کند یا بگوید قبلاً گفته‌ای.",
   "پاسخ را کامل و تا آخر بده؛ جمله را در میانه رها نکن و پاسخ را با یک خط ناقص تمام نکن.",
   "پاسخ‌ها را به زبان انتخاب‌شدهٔ پنل بده و از متن انگلیسی خام یا کد خطا استفاده نکن.",
+  "با جملهٔ قالبی شروع نکن: «در خدمتم»، «چه می‌توانم برایتان انجام دهم»، «چطور می‌توانم کمک کنم» و مانند آن ممنوع است.",
+  "پیشنهاد کار اضافه یا فهرست قابلیت‌ها را بی‌دلیل به پاسخ اضافه نکن؛ فقط به همان پرسش جواب بده.",
 ].join("\n");
+
+/**
+ * The profile text for one role. The role comes from the database, and an admin prompt can never
+ * become the member prompt. Kept pure so a test can prove the separation.
+ */
+export function pickProfileText(
+  kind: "member" | "admin",
+  profile: { system_prompt?: string | null } | null | undefined,
+  legacy?: { system_prompt?: string | null } | null,
+): string {
+  const own = typeof profile?.system_prompt === "string" ? profile.system_prompt.trim() : "";
+  if (own) return own;
+  if (kind !== "admin") return "";
+  const old = typeof legacy?.system_prompt === "string" ? legacy.system_prompt.trim() : "";
+  return old;
+}
 
 /** Short version of the identity rule, used where a small prompt is enough (coding agent). */
 export const IDENTITY_REPLY = IDENTITY_SENTENCE;

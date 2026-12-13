@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Database, Download, FileArchive, FileText, Image as ImageIcon, Loader2, Music2, RefreshCw, Trash2, UploadCloud, Video, X } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
 import type { Language } from "@/lib/i18n";
-import { fileDownloadUrl, formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
+import { fileDownloadUrl, fileLimitText, formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
 
 type FileRow = { id: string; original_name: string; mime_type: string; size_bytes: number; created_at: string; scan_status?: string | null };
 
@@ -39,7 +39,7 @@ function iconFor(mime: string) {
 }
 
 export default function FileVault({ language }: { language: Language }) {
-  const t = (key: string) => text[language][key] ?? text.fa[key] ?? key;
+  const t = (key: string) => (key === "desc" ? fileLimitText(language) : text[language][key] ?? text.fa[key] ?? key);
   const [files, setFiles] = useState<FileRow[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [query, setQuery] = useState("");

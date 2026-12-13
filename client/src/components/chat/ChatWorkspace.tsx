@@ -7,6 +7,7 @@ import { Streamdown } from "streamdown";
 import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
 import { ChatApiError, streamChat } from "@/lib/chatStream";
+import { finishStream, repairEmptyAnswers, type ChatRow } from "@/lib/chatTurn";
 import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
 import ChatMascot from "./ChatMascot";
 import LocalModelPanel from "./LocalModelPanel";
@@ -15,7 +16,7 @@ import { shouldWarnModelChange } from "@/lib/modelWarning";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null };
-type ChatMessage = { id: string; role: "user" | "assistant" | "error"; text: string; partial?: boolean; read?: boolean; files?: string[] };
+type ChatMessage = ChatRow & { files?: string[] };
 type PendingFile = { key: string; file: File; preview: string | null; percent: number; stage: string };
 
 const strings: Record<Language, Record<string, string>> = {
@@ -35,6 +36,9 @@ const strings: Record<Language, Record<string, string>> = {
     recording: "در حال ضبط…", stopRecording: "پایان ضبط", voiceMessage: "پیام صوتی",
     modelChanged: "مدل پیش‌فرض پنل عوض شده است. مدل جدید لحن و زبان جواب‌های قبلی را کپی می‌کند.",
     startNewChat: "گفت‌گوی تازه", retry: "تلاش دوباره",
+    incomplete: "پاسخ کامل نشد و اتصال قطع شد. می‌توانی دوباره تلاش کنی.",
+    emptyAnswer: "دستیار پاسخی نفرستاد. دوباره تلاش کن.",
+    timeout: "پاسخ دیر شد و اتصال بسته شد. دوباره تلاش کن.",
     uploadFailed: "بارگذاری فایل انجام نشد.", removeFile: "حذف فایل", uploading: "در حال بارگذاری",
     AI_NOT_CONFIGURED: "اتصال هوش مصنوعی هنوز آماده نیست. مدیر باید Provider را فعال کند و مدل پیش‌فرض آن را ثبت کند. پیام شما ذخیره شد.",
     INSUFFICIENT_CREDITS: "اعتبار شما کافی نیست. برای ادامه اعتبار تهیه کنید.",
@@ -60,6 +64,9 @@ const strings: Record<Language, Record<string, string>> = {
     recording: "Recording…", stopRecording: "Stop recording", voiceMessage: "Voice message",
     modelChanged: "The panel default model has changed. The new model copies the tone and language of old answers.",
     startNewChat: "New chat", retry: "Try again",
+    incomplete: "The answer did not finish and the connection closed. You can try again.",
+    emptyAnswer: "The assistant sent no answer. Try again.",
+    timeout: "The answer took too long and the connection closed. Try again.",
     uploadFailed: "The file upload failed.", removeFile: "Remove file", uploading: "Uploading",
     AI_NOT_CONFIGURED: "The AI connection is not ready yet. An admin must enable a Provider and set its default model. Your message was saved.",
     INSUFFICIENT_CREDITS: "You do not have enough credits. Get more credits to continue.",
@@ -85,6 +92,9 @@ const strings: Record<Language, Record<string, string>> = {
     recording: "Kaydediliyor…", stopRecording: "Kaydı bitir", voiceMessage: "Sesli mesaj",
     modelChanged: "Panelin varsayılan modeli değişti. Yeni model eski cevapların dilini ve üslubunu kopyalar.",
     startNewChat: "Yeni sohbet", retry: "Tekrar dene",
+    incomplete: "Yanıt tamamlanmadı ve bağlantı kapandı. Tekrar deneyebilirsiniz.",
+    emptyAnswer: "Asistan yanıt göndermedi. Tekrar deneyin.",
+    timeout: "Yanıt çok gecikti ve bağlantı kapandı. Tekrar deneyin.",
     uploadFailed: "Dosya yükleme başarısız oldu.", removeFile: "Dosyayı kaldır", uploading: "Yükleniyor",
     AI_NOT_CONFIGURED: "Yapay zekâ bağlantısı henüz hazır değil. Yönetici bir sağlayıcıyı etkinleştirip varsayılan modelini ayarlamalı. Mesajınız kaydedildi.",
     INSUFFICIENT_CREDITS: "Krediniz yetersiz. Devam etmek için kredi alın.",
@@ -137,8 +147,17 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   activeIdRef.current = activeId;
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
 
-  const errorText = useCallback((code: string) => (t(code) !== code ? t(code) : t("GENERIC")), [t]);
+  const errorText = useCallback((code: string) => {
+    if (code === "EMPTY_ANSWER" || code === "AI_EMPTY_RESPONSE") return t("emptyAnswer");
+    if (code === "STREAM_INCOMPLETE") return t("incomplete");
+    if (code === "STREAM_TIMEOUT") return t("timeout");
+    // Model and provider failures stay a general sentence: no code, no model name, no vendor.
+    if (code === "AI_ALL_PROVIDERS_FAILED" || code === "AI_NO_KEY_AVAILABLE" || code === "AI_UNAVAILABLE") return t("GENERIC");
+    return t(code) !== code ? t(code) : t("GENERIC");
+  }, [t]);
 
   const loadConversations = useCallback(async () => {
     const params = new URLSearchParams();
@@ -168,14 +187,14 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       if (activeIdRef.current !== id) return;
       const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
       setModelWarning(false);
-      // A member message counts as read once the assistant has answered after it (server data).
-      setMessages(rows.map((m, index) => ({
+      // Read marks come from the stored order. An old empty answer becomes an error with a retry,
+      // so the panel never waits forever on an answer that will not come.
+      setMessages(repairEmptyAnswers(rows.map(m => ({
         id: m.id,
-        role: m.actor === "member" ? "user" : "assistant",
+        role: m.actor === "member" ? "user" as const : "assistant" as const,
         text: m.body,
         partial: m.metadata?.partial === true,
-        read: m.actor === "member" && rows.slice(index + 1).some(next => next.actor === "assistant"),
-      })));
+      }))));
     } finally {
       setLoadingMessages(false);
     }
@@ -244,16 +263,21 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         onEvent: event => {
           if (event.type === "start") { setActiveId(event.conversationId); activeIdRef.current = event.conversationId; }
           else if (event.type === "delta") setMessages(current => current.map(m => m.id === streamingId ? { ...m, text: m.text + event.text } : m));
-          else if (event.type === "done" && event.messageId) { answered = true; setMessages(current => current.map(m => m.id === streamingId ? { ...m, id: event.messageId! } : m)); }
-          else if (event.type === "error") setMessages(current => [...current.filter(m => !(m.id === streamingId && !m.text)), { id: `e-${Date.now()}`, role: "error", text: errorText(event.error) }]);
+          else if (event.type === "done") {
+            answered = true;
+            setMessages(current => finishStream(current, streamingId, { messageId: event.messageId }));
+          } else if (event.type === "error") {
+            setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(event.error) }));
+          }
         },
       });
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
-        const code = error instanceof ChatApiError ? error.code : "GENERIC";
-        setMessages(current => [...current.filter(m => !(m.id === streamingId && !m.text)), { id: `e-${Date.now()}`, role: "error", text: errorText(code) }]);
-      } else {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        // The member stopped the answer: keep what arrived and show it as partial, with no error.
         setMessages(current => current.map(m => m.id === streamingId ? { ...m, partial: true } : m).filter(m => m.text || m.id !== streamingId));
+      } else {
+        const code = error instanceof ChatApiError ? error.code : "GENERIC";
+        setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(code) }));
       }
     } finally {
       abortRef.current = null;
@@ -292,6 +316,15 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     setSending(false);
     setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: names }]);
     await run({ message: text || (names.length ? `فایل پیوست: ${names.join(", ")}` : ""), attachmentIds });
+  };
+
+  /** One tap on "try again": drop the error row and ask once more. */
+  const retryLastTurn = () => {
+    if (sending) return;
+    const lastUser = [...messagesRef.current].reverse().find(row => row.role === "user");
+    setMessages(current => current.filter(row => !(row.role === "error" && row.retry)));
+    if (activeIdRef.current) { void run({ regenerate: true }); return; }
+    if (lastUser?.text) void run({ message: lastUser.text });
   };
 
   const regenerate = () => {
@@ -500,7 +533,12 @@ export default function ChatWorkspace({ language }: { language: Language }) {
                     )}
                   </>
                 )}
-                {message.role === "error" && <div className="skc-error" role="alert">{message.text}</div>}
+                {message.role === "error" && (
+                  <div className="skc-error" role="alert">
+                    <span dir="auto">{message.text}</span>
+                    {message.retry && <button className="skc-retry" onClick={retryLastTurn} disabled={sending}>{t("retry")}</button>}
+                  </div>
+                )}
                 {message.role === "assistant" && (
                   <div className="skc-answer" dir="auto">
                     {message.text ? <Streamdown>{message.text}</Streamdown> : <span className="skc-muted">{t("thinking")}</span>}

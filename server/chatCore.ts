@@ -98,6 +98,9 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   const credits = tokensToCredits(routed.usage.totalTokens, rate);
   // A model may repeat the identity sentence at the end of an answer. The saved answer never has it.
   const answer = stripIdentityTail(routed.text);
+  // Nothing to say and the member did not stop: this is a failure, not a silent empty answer.
+  // The client must see a clear error and offer a retry, and no empty row may be saved.
+  if (!answer.trim() && !routed.aborted) throw new ChatError(502, "EMPTY_ANSWER");
 
   let messageId: string | null = null;
   if (answer.trim()) {

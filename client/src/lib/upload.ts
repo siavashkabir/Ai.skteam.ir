@@ -58,6 +58,14 @@ export function uploadMessage(language: Language, code: string): string {
 }
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+
+/** The sentence on the files page reads the same constant the check uses, so they always agree. */
+export function fileLimitText(language: Language): string {
+  const mb = Math.round(MAX_FILE_BYTES / (1024 * 1024));
+  if (language === "en") return `Files are kept in your private, secure account space. The limit is ${mb} MB per file.`;
+  if (language === "tr") return `Dosyalar özel ve güvenli hesap alanınızda saklanır. Dosya başına sınır ${mb} MB'tır.`;
+  return `فایل‌ها در فضای خصوصی و امن حساب شما ذخیره می‌شوند. سقف هر فایل ${mb} مگابایت است.`;
+}
 /** A profile picture must stay small: phones take large photos. */
 export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 

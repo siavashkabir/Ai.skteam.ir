@@ -1,38 +1,53 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import CodingPage from "./CodingPage";
+import CodingPage, { readLayout } from "./CodingPage";
 
-/** The page renders without a browser; the four cards and their buttons must be in the markup. */
 const html = renderToStaticMarkup(<CodingPage />);
 
-describe("coding page", () => {
-  it("shows the four sections", () => {
-    for (const label of ["اتصال گیت‌هاب", "مخزن و فایل‌ها", "ترمینال", "عامل"]) {
+describe("coding page layout", () => {
+  it("shows the four panes and the phone tabs", () => {
+    for (const label of ["مخزن و فایل‌ها", "ادیتور", "گزارش و ترمینال", "عامل"]) {
       expect(html).toContain(label);
     }
-    expect((html.match(/class="glass-card"/g) ?? []).length).toBe(4);
+    expect(html).toContain('class="coding-tabs"');
+    expect(html).toContain('data-pane="files"');
+    expect(html).toContain('data-pane="editor"');
+    expect(html).toContain('data-pane="output"');
+    expect(html).toContain('data-pane="agent"');
   });
 
-  it("has the connect input and the token button before a connection", () => {
+  it("keeps the report panel with its own scroll and a jump button", () => {
+    expect(html).toContain("terminal-output");
+    expect(html).toContain("پرش به آخرین خط");
+  });
+
+  it("has a visible shortcut button and the Ctrl+/ hint", () => {
+    expect(html).toContain("میان‌برها");
+    expect(html).toContain("Ctrl+/");
+  });
+
+  it("disables run and the tree before a connection, with a reason", () => {
+    expect(html).toContain("برای این کار اول گیت‌هاب را وصل کن");
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>[\s\S]*?خواندن درخت/);
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>[\s\S]*?اجرا/);
+  });
+
+  it("keeps the connect input and the token button", () => {
     expect(html).toContain('type="password"');
     expect(html).toContain("اتصال با توکن");
-    expect(html).toContain("خواندن درخت");
   });
 
-  it("has the terminal buttons and an empty state", () => {
-    expect(html).toContain("اجرا");
-    expect(html).toContain("توقف");
-    expect(html).toContain("هنوز اجرایی نیست.");
+  it("speaks English when the panel language is English", () => {
+    const english = renderToStaticMarkup(<CodingPage language="en" />);
+    expect(english).toContain("Repository and files");
+    expect(english).toContain("Report and terminal");
   });
+});
 
-  it("has the agent box and the file actions", () => {
-    expect(html).toContain("شروع عامل");
-    expect(html).toContain("ذخیره");
-    expect(html).toContain("حذف فایل");
-  });
-
-  it("keeps the working branch field and the workspace picker", () => {
-    expect(html).toContain("شاخهٔ کاری");
-    expect(html).toContain("فضای کاری");
+describe("saved pane choice", () => {
+  it("reads a stored layout and falls back to all panes open", () => {
+    expect(readLayout(null)).toEqual({ files: true, editor: true, output: true, agent: true });
+    expect(readLayout('{"files":false,"output":false}')).toEqual({ files: false, editor: true, output: false, agent: true });
+    expect(readLayout("not json")).toEqual({ files: true, editor: true, output: true, agent: true });
   });
 });

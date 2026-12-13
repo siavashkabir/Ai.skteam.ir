@@ -4,7 +4,7 @@ import { isUuid, readBody, requireMember } from "./lib/api";
 import { makeWorkspaceSlug } from "./lib/slug";
 import { createServiceRoleClient } from "./supabase";
 import { grantFreeCredits } from "./lib/freeGrant";
-import { usageBreakdown } from "./turso";
+import { usageBreakdownForUser } from "./turso";
 import { summarizeUsage } from "./lib/usageSummary";
 
 /** Profile pictures stay small so a phone picture still loads fast. */
@@ -132,7 +132,8 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
   // ---- Usage numbers for the member: today and the last seven days, by category only -----------
   app.get("/api/usage/summary", async c => {
     const session = await requireMember(c);
-    const rows = await usageBreakdown(7);
+    // Only this member's rows: the panel must never show another member's usage.
+    const rows = await usageBreakdownForUser(session.user.id, 7);
     const svc = createServiceRoleClient();
     const { data: total } = svc ? await svc.rpc("credit_balance", { p_owner: session.user.id }) : { data: null };
     const today = new Date().toISOString().slice(0, 10);

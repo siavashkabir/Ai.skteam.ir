@@ -6,6 +6,11 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 3.5);
 }
 
+/** Old rows stored the member text with a `[کاربر]` label. The model must never see it. */
+export function stripMemberPrefix(body: string): string {
+  return body.replace(/^\s*\[کاربر\]\s*/u, "");
+}
+
 /**
  * Builds the messages sent to the model: an optional system prompt, then the most
  * RECENT messages that fit the budget, oldest first. The newest message is always kept
@@ -25,15 +30,17 @@ export function buildModelMessages(
     if (kept.length >= maxMessages) break;
     if (item.actor !== "member" && item.actor !== "assistant") continue;
     const role = item.actor === "member" ? "user" : "assistant";
-    const cost = estimateTokens(item.body);
+    const body = role === "user" ? stripMemberPrefix(item.body) : item.body;
+    if (!body.trim()) continue;
+    const cost = estimateTokens(body);
     if (kept.length === 0) {
       const maxChars = Math.max(1, Math.floor(Math.max(remaining, 1) * 3.5));
-      kept.push({ role, content: item.body.length > maxChars ? item.body.slice(0, maxChars) : item.body });
+      kept.push({ role, content: body.length > maxChars ? body.slice(0, maxChars) : body });
       remaining -= Math.min(cost, Math.max(remaining, 0));
       continue;
     }
     if (cost > remaining) break;
-    kept.push({ role, content: item.body });
+    kept.push({ role, content: body });
     remaining -= cost;
   }
   kept.reverse();

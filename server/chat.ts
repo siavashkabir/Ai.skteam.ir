@@ -6,7 +6,7 @@ import { createServiceRoleClient } from "./supabase";
 import { makeTitle } from "./lib/chatContext";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
-import { ASSISTANT_IDENTITY, CODING_PROMPT, styleInstructions } from "./lib/prompts";
+import { ASSISTANT_IDENTITY, CODING_PROMPT, pickProfileText, styleInstructions } from "./lib/prompts";
 import { detectLanguage, expectedLanguage, languageInstruction, matchesLanguage } from "./lib/language";
 import { modelFingerprint } from "./lib/fingerprint";
 import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
@@ -56,10 +56,7 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     const { data: providers } = await svc.from("provider_connections").select("id,provider_name,endpoint,default_model,enabled").eq("enabled", true).order("created_at", { ascending: true }).limit(50);
     chain = chainFromDefaults((providers ?? []) as ProviderRow[]);
   }
-  // Order: identity rule -> style and language -> the profile text -> the coding instructions.
-  const profileText = typeof profile.data?.system_prompt === "string" && profile.data.system_prompt.trim()
-    ? profile.data.system_prompt
-    : (kind === "admin" && typeof legacy.data?.system_prompt === "string" ? legacy.data.system_prompt : "");
+  const profileText = pickProfileText(kind, profile.data, kind === "admin" ? legacy.data : null);
   const style = styleInstructions({
     tone: profile.data?.tone as string | null | undefined,
     response_style: (profile.data?.response_style as string | null | undefined) ?? (legacy.data?.response_style as string | null | undefined),
@@ -228,15 +225,17 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   const role = memberProfile?.role;
   const isAdmin = role === "super_admin" || role === "admin";
   const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
-    // A member never receives an answer in the wrong language: the server checks and moves on.
+  // A member never receives an answer in the wrong language, but the check costs streaming: it holds
+  // the whole answer back. Only a fixed panel language needs it; "user-language" streams normally.
+  const fixedLanguage = (runtime.languagePolicy ?? "user-language") !== "user-language";
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, fixedLanguage ? {
     acceptText: (text, messages) => {
       const lastUser = [...messages].reverse().find(item => item.role === "user")?.content ?? "";
       const expected = expectedLanguage(runtime.languagePolicy, lastUser);
       if (!expected) return true;
       return matchesLanguage(expected, detectLanguage(text));
     },
-  });
+  } : {});
   if (!isAdmin) {
     const { data: quotaRows, error: quotaError } = await svc.rpc(
       "check_user_quota",

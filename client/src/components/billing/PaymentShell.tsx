@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { CheckCircle2, Copy, CreditCard, RefreshCw, WalletCards } from "lucide-react";
 import { formatRial, localeOf } from "@/lib/money";
 import { authenticatedFetch } from "@/lib/api";
@@ -57,8 +58,13 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
+      toast.success(t("شماره کارت کپی شد", "Card number copied", "Kart numarası kopyalandı"));
       window.setTimeout(() => setCopied(false), 1500);
-    } catch { setNotice(t("کپی نشد؛ شماره را دستی بردار.", "Copy failed; copy the number by hand.", "Kopyalanamadı; numarayı elle alın.")); }
+    } catch {
+      const message = t("کپی نشد؛ شماره را دستی بردار.", "Copy failed; copy the number by hand.", "Kopyalanamadı; numarayı elle alın.");
+      setNotice(message);
+      toast.error(message);
+    }
   }
 
   useEffect(() => {
@@ -88,13 +94,13 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
         return;
       }
 
-      setNotice(
-        t(
-          "سفارش ثبت شد؛ درگاه آنلاین هنوز فعال نیست.",
-          "Order created; the online gateway is not active yet.",
-          "Sipariş oluşturuldu; çevrimiçi ödeme henüz etkin değil.",
-        ),
+      const message = t(
+        "سفارش ثبت شد و در فهرست سفارش‌های صفحهٔ اعتبار دیده می‌شود. درگاه آنلاین هنوز فعال نیست.",
+        "The order is saved and appears in the order list on the credits page. The online gateway is not active yet.",
+        "Sipariş kaydedildi ve kredi sayfasındaki sipariş listesinde görünür. Çevrimiçi ödeme henüz etkin değil.",
       );
+      setNotice(message);
+      toast.success(message);
     } finally {
       setBusy(null);
     }
