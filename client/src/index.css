@@ -1054,3 +1054,29 @@ html, body { height: 100%; }
   }
   .rule-list.is-scroll > div > button:active, .rule-list.is-scroll > div > a:active { transform: scale(.99); }
 }
+
+/* GitHub connection and the shortcut bar (settings) */
+.settings-panel.wide { grid-column: 1 / -1; }
+.settings-panel-body { display: grid; gap: 10px; }
+.field-label { display: grid; gap: 6px; font-size: 13px; color: var(--muted, #8ea0b8); }
+.field-label select, .field-label input { min-height: 40px; border-radius: 10px; border: 1px solid rgba(127,127,127,.35); background: rgba(127,127,127,.12); color: inherit; padding: 0 10px; font: inherit; }
+.github-connect { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.github-connect input { flex: 1 1 240px; min-height: 40px; border-radius: 10px; border: 1px solid rgba(127,127,127,.35); background: rgba(127,127,127,.12); color: inherit; padding: 0 10px; font: inherit; }
+.github-state { display: grid; gap: 8px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.muted { font-size: 12px; color: var(--muted, #8ea0b8); }
+.repo-list { display: grid; gap: 8px; max-height: 260px; overflow: auto; }
+.repo-list button { display: flex; justify-content: space-between; gap: 10px; align-items: center; min-height: 44px; padding: 8px 12px; border-radius: 12px; border: 1px solid rgba(127,127,127,.3); background: rgba(127,127,127,.08); color: inherit; text-align: right; font: inherit; }
+.repo-list button.selected { border-color: #2f8de4; background: rgba(47,141,228,.16); }
+.tree-list { max-height: 240px; overflow: auto; font-size: 12px; text-align: left; direction: ltr; }
+.settings-message { font-size: 13px; }
+.shortcut-plus { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px dashed rgba(127,127,127,.45); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.shortcut-menu { display: grid; gap: 8px; padding: 10px; border-radius: 12px; border: 1px solid rgba(127,127,127,.28); }
+.shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.shortcut-bar { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; padding: 6px 10px; border-radius: 999px; background: rgba(10,18,30,.85); border: 1px solid rgba(127,127,127,.3); z-index: 40; }
+.shortcut-bar button { min-height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(127,127,127,.35); background: rgba(127,127,127,.12); color: #dfe9f5; font: 12px ui-monospace, monospace; cursor: pointer; }
+.shortcut-last { font-size: 12px; color: #9fd0ff; padding: 0 6px; }
+.shortcut-help { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 60; }
+.shortcut-help > div { background: #0d1726; padding: 18px 22px; border-radius: 14px; border: 1px solid rgba(127,127,127,.3); min-width: 280px; }
+.shortcut-help ul { list-style: none; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.shortcut-help kbd, .shortcut-list kbd { font-family: ui-monospace, monospace; background: rgba(127,127,127,.18); padding: 1px 6px; border-radius: 6px; }
