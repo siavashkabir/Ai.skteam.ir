@@ -12,7 +12,7 @@ const controls = [
   ".main-nav button", ".sidebar-link", ".skc-tabs button", ".skc-actions button",
   ".skc-icon", ".skc-send", ".theme-toggle", ".notification-button", ".mobile-menu",
   ".sidebar-close", ".quota-mini-button", ".profile-chip", ".skc-new", ".skc-item-main",
-  ".pay-copy", ".shortcut-bar button", ".sk-pane-toggle", ".sk-glass-btn", ".skc-retry",
+  ".pay-copy", ".top-avatar", ".shortcut-bar button", ".sk-pane-toggle", ".sk-glass-btn", ".skc-retry",
 ];
 
 describe("glass frame and touch size", () => {

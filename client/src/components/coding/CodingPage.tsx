@@ -94,7 +94,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     return saved === "files" || saved === "editor" || saved === "output" || saved === "agent" ? saved : "editor";
   });
   const [helpOpen, setHelpOpen] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
   const poll = useRef<number | null>(null);
   const agentPoll = useRef<number | null>(null);
   const outputRef = useRef<HTMLPreElement | null>(null);
@@ -343,9 +342,7 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
           <button className="sk-glass-btn coding-help-btn" onClick={() => setHelpOpen(true)} aria-label={t("shortcuts")}>
             <Keyboard size={16} /> {t("shortcuts")} <kbd>Ctrl+/</kbd>
           </button>
-          <button className="sk-glass-btn coding-connect-btn" aria-expanded={connectOpen} onClick={() => setConnectOpen(value => !value)}>
-            <GitBranch size={16} /> {t("connect")}
-          </button>
+
         </div>
       </header>
 
@@ -393,6 +390,29 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
                 <span key={entry.path} className="tree-folder"><Folder size={13} /> {entry.path}</span>
               ))}
             </div>
+            <section className="glass-card coding-connect-card" aria-label={t("connect")}>
+              <h2><GitBranch size={16} /> {t("connect")}</h2>
+              {github?.connected ? (
+                <>
+                  <p className="status-pill ok"><Check size={14} /> متصل به {github.login}</p>
+                  <p className="muted">توکن: ••••{github.tokenEnd} · راه: {github.method === "oauth" ? "OAuth" : "توکن"}</p>
+                  <div className="row-actions">
+                    <Button variant="outline" size="sm" onClick={() => void loadRepos()}>{busy === "repos" ? "…" : "فهرست مخزن‌ها"}</Button>
+                    <Button variant="ghost" size="sm" onClick={() => void disconnect()}><Trash2 size={14} /> قطع اتصال</Button>
+                  </div>
+                </>
+              ) : (
+                <div className="coding-connect">
+                  <input type="password" value={token} placeholder="github_pat_… یا ghp_…" autoComplete="off" onChange={event => setToken(event.target.value)} />
+                  <Button size="sm" disabled={!workspaceId || token.trim().length < 20 || busy === "connect"} onClick={() => void connect()}>{busy === "connect" ? "در حال اتصال…" : "اتصال با توکن"}</Button>
+                  {github?.oauthAvailable && <Button variant="outline" size="sm" onClick={() => void (async () => {
+                    const response = await authenticatedFetch(`/api/v1/integrations/github/oauth/start?workspaceId=${encodeURIComponent(workspaceId)}`);
+                    const payload = await response.json().catch(() => ({})) as { url?: string };
+                    if (payload.url) window.location.href = payload.url;
+                  })()}>OAuth</Button>}
+                </div>
+              )}
+            </section>
           </div>
         </aside>
 
@@ -489,30 +509,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
           </div>
         </section>
       </div>
-
-      <section className={`glass-card coding-connect-card${connectOpen ? " is-open" : ""}`} aria-label={t("connect")}>
-        <h2><GitBranch size={16} /> {t("connect")}</h2>
-        {github?.connected ? (
-          <>
-            <p className="status-pill ok"><Check size={14} /> متصل به {github.login}</p>
-            <p className="muted">توکن: ••••{github.tokenEnd} · راه: {github.method === "oauth" ? "OAuth" : "توکن"}</p>
-            <div className="row-actions">
-              <Button variant="outline" size="sm" onClick={() => void loadRepos()}>{busy === "repos" ? "…" : "فهرست مخزن‌ها"}</Button>
-              <Button variant="ghost" size="sm" onClick={() => void disconnect()}><Trash2 size={14} /> قطع اتصال</Button>
-            </div>
-          </>
-        ) : (
-          <div className="coding-connect">
-            <input type="password" value={token} placeholder="github_pat_… یا ghp_…" autoComplete="off" onChange={event => setToken(event.target.value)} />
-            <Button size="sm" disabled={!workspaceId || token.trim().length < 20 || busy === "connect"} onClick={() => void connect()}>{busy === "connect" ? "در حال اتصال…" : "اتصال با توکن"}</Button>
-            {github?.oauthAvailable && <Button variant="outline" size="sm" onClick={() => void (async () => {
-              const response = await authenticatedFetch(`/api/v1/integrations/github/oauth/start?workspaceId=${encodeURIComponent(workspaceId)}`);
-              const payload = await response.json().catch(() => ({})) as { url?: string };
-              if (payload.url) window.location.href = payload.url;
-            })()}>OAuth</Button>}
-          </div>
-        )}
-      </section>
 
       {approval && (
         <div className="approval-card" role="dialog" aria-label="کارت تأیید">
