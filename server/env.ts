@@ -24,6 +24,11 @@ export interface Env {
   SK_ZARINPAL_SANDBOX?: string;
   SK_MANUAL_PAYMENT_ENABLED?: string;
   SK_MEDIA_RUNNER_SECRET?: string;
+  /** Optional GitHub OAuth app. Without both values the member connects with a token instead. */
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  /** Public origin used for OAuth redirects. */
+  APP_ORIGIN?: string;
 }
 
 /** Filled once per isolate by the worker entry; values never change between requests. */
