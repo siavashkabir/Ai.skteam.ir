@@ -30,13 +30,13 @@ describe("workflow setup", () => {
       if ((init?.method ?? "GET") === "GET") return { status: 404, body: { message: "Not Found" } };
       return { status: 201, body: { content: { sha: "new" } } };
     });
-    const result = await ensureRunWorkflow(fetcher, "t", REPO, "feature/x");
+    const result = await ensureRunWorkflow(fetcher, "t", REPO);
     expect(result.ok).toBe(true);
     expect(result.created).toBe(true);
     const put = calls.find(call => call.init?.method === "PUT");
     expect(put?.url).toContain("/contents/.github/workflows/skteam-run.yml");
     const body = JSON.parse(String(put?.init?.body));
-    expect(body.branch).toBe("feature/x");
+    expect(body.branch).toBe("main");
     const yml = Buffer.from(body.content, "base64").toString("utf8");
     expect(yml).toContain("workflow_dispatch");
     expect(yml).toContain("npm ci");

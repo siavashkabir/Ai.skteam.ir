@@ -29,6 +29,8 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
   /** Public origin used for OAuth redirects. */
   APP_ORIGIN?: string;
+  /** Workers AI binding. No key needed: the model runs inside the account. */
+  AI?: { run: (model: string, input: unknown) => Promise<unknown> };
 }
 
 /** Filled once per isolate by the worker entry; values never change between requests. */

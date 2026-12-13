@@ -43,7 +43,7 @@ export function registerCodingRoutes(app: Hono<AppEnv>): void {
     if (!token) return c.json({ error: "GITHUB_NOT_CONNECTED" }, 404);
     if (!repo || !splitRepo(repo)) return c.json({ error: "REPO_NOT_SELECTED" }, 409);
 
-    const workflow = await ensureRunWorkflow(fetch, token, repo, branch);
+    const workflow = await ensureRunWorkflow(fetch, token, repo);
     if (!workflow.ok) return c.json({ error: "WORKFLOW_SETUP_FAILED", detail: workflow.message }, 502);
     const dispatched = await dispatchRun(fetch, token, repo, command, branch);
     if (!dispatched.ok) return c.json({ error: "DISPATCH_FAILED", detail: dispatched.message }, 502);
