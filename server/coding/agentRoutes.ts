@@ -9,6 +9,7 @@ import {
 import { executeAgent, type AgentStep } from "./agent";
 import { loadFiles, pickFiles } from "./filePick";
 import { approvalRequired, deleteFileGate, dispatchRun, ensureRunWorkflow, getRun } from "./githubRunner";
+import { AGENT_MODEL, askModel } from "./model";
 
 const integrationAad = (id: string, ownerId: string, workspaceId: string, provider: string) =>
   `sk|workspace_integrations|${id}|${ownerId}|${workspaceId}|${provider}`;
@@ -27,25 +28,19 @@ async function github(client: Ctx, ownerId: string, workspaceId: string) {
   return { token: token ?? "", repo: ((data.config ?? {}) as { repo?: string }).repo ?? "" };
 }
 
-/** Cloudflare Workers AI answers on the panel AI settings when they are present. */
-async function askModel(prompt: string): Promise<{ ok: boolean; text: string }> {
-  const base = env.SK_AI_BASE_URL?.trim() ?? "";
-  const key = env.SK_AI_API_KEY?.trim() ?? "";
-  const model = env.SK_AI_MODEL?.trim() ?? "";
-  if (!base || !key || !model) return { ok: false, text: "" };
-  const response = await fetch(`${base.replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0.2, max_tokens: 4000 }),
-  });
-  if (!response.ok) return { ok: false, text: "" };
-  const data = (await response.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
-  return { ok: true, text: String(data.choices?.[0]?.message?.content ?? "") };
+/** The model: Workers AI binding first, panel AI settings second. */
+function askWithEnv(prompt: string) {
+  return askModel({
+    ai: env.AI,
+    baseUrl: env.SK_AI_BASE_URL,
+    apiKey: env.SK_AI_API_KEY,
+    model: env.SK_AI_MODEL,
+  }, prompt);
 }
 
 const RUN_STATES = new Set(["completed"]);
 async function runTestsInRepo(token: string, repo: string, branch: string): Promise<{ status: "green" | "red" | "unknown"; detail: string }> {
-  const workflow = await ensureRunWorkflow(fetch, token, repo, branch);
+  const workflow = await ensureRunWorkflow(fetch, token, repo);
   if (!workflow.ok) return { status: "unknown", detail: workflow.message };
   const dispatched = await dispatchRun(fetch, token, repo, "npm test --if-present", branch);
   if (!dispatched.ok) return { status: "unknown", detail: dispatched.message };
@@ -106,7 +101,7 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
         const result = await executeAgent({
           listFiles: async () => tree.entries,
           readFile: path => readGithubFile(fetch, token, repo, path, branch),
-          askModel,
+          askModel: askWithEnv,
           writeFile: input => commitGithubFile(fetch, token, { fullName: repo, branch, path: input.path, content: input.content, message: input.message, testsPassed: true }),
           runTests: () => runTestsInRepo(token, repo, branch),
           createPull: async input => {
@@ -166,6 +161,20 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
       .eq("owner_id", session.user.id).eq("workspace_id", workspaceId)
       .order("created_at", { ascending: false }).limit(10);
     return c.json({ runs: data ?? [] });
+  });
+
+  // A real model probe: does the agent model answer with a valid file block?
+  app.post("/api/coding/agent/model", async c => {
+    await requireMember(c);
+    const answer = await askWithEnv("Reply only with this block: ===FILE: probe.txt===\nok\n===END===");
+    return c.json({
+      configured: answer.via !== "none",
+      via: answer.via,
+      model: env.SK_AI_MODEL?.trim() || AGENT_MODEL,
+      ok: answer.ok,
+      reason: answer.reason,
+      text: answer.text.slice(0, 500),
+    }, answer.ok ? 200 : 503);
   });
 
   // Delete a file only with an approved card.

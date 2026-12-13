@@ -64,11 +64,12 @@ const repoPath = (fullName: string) => {
 
 /** Puts the workflow in the repo when it is missing. Returns whether a new file was written. */
 export async function ensureRunWorkflow(
-  fetcher: Fetcher, token: string, fullName: string, branch: string,
+  fetcher: Fetcher, token: string, fullName: string, baseBranch = "main",
 ): Promise<{ ok: boolean; created: boolean; message: string }> {
   const base = repoPath(fullName);
   if (!base) return { ok: false, created: false, message: "INVALID_REPO" };
-  const existing = await call<{ sha?: string }>(fetcher, token, `${base}/contents/${RUN_WORKFLOW_PATH}?ref=${encodeURIComponent(branch)}`);
+  // GitHub only dispatches a workflow that lives on the default branch, so it goes there.
+  const existing = await call<{ sha?: string }>(fetcher, token, `${base}/contents/${RUN_WORKFLOW_PATH}?ref=${encodeURIComponent(baseBranch)}`);
   if (existing.ok) return { ok: true, created: false, message: "WORKFLOW_PRESENT" };
   if (existing.status !== 404) return { ok: false, created: false, message: existing.message || `GITHUB_${existing.status}` };
   const created = await call(fetcher, token, `${base}/contents/${RUN_WORKFLOW_PATH}`, {
@@ -76,7 +77,7 @@ export async function ensureRunWorkflow(
     body: JSON.stringify({
       message: "AI.Skteam: add skteam-run workflow",
       content: Buffer.from(RUN_WORKFLOW, "utf8").toString("base64"),
-      branch,
+      branch: baseBranch,
     }),
   });
   return { ok: created.ok, created: created.ok, message: created.ok ? "WORKFLOW_CREATED" : created.message || `GITHUB_${created.status}` };

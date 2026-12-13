@@ -93,6 +93,15 @@ function deps(overrides: Partial<AgentDeps> & { tests: Array<"green" | "red" | "
 
 const pickAll = async (entries: Array<{ path: string }>) => entries.map(entry => entry.path);
 
+describe("real model answer", () => {
+  it("reads a real Workers AI answer", () => {
+    // Recorded from @cf/meta/llama-3.3-70b-instruct, 2026-12-13.
+    const answer = '{"choices":[{"message":{"role":"assistant","content":"===FILE: probe.txt===\\nok\\n===END==="}}]}';
+    const parsed = JSON.parse(answer) as { choices: Array<{ message: { content: string } }> };
+    expect(extractEdits(parsed.choices[0].message.content)).toEqual([{ path: "probe.txt", content: "ok" }]);
+  });
+});
+
 describe("agent run", () => {
   it("commits and opens a PR when the tests are green", async () => {
     const run = deps({ tests: ["green"] });
