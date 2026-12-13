@@ -5,6 +5,13 @@ import { authenticatedFetch } from "@/lib/api";
 
 type State = { connected: boolean; url: string | null; tokenEnd: string | null; status: string; lastTestedAt: string | null };
 
+/** An empty or malformed field is a sentence, never a dead button. */
+export function tursoValidation(url: string, token: string): string | null {
+  if (!url.trim() || !token.trim()) return "نشانی پایگاه و توکن را وارد کن؛ هر دو لازم است.";
+  if (!/^(libsql|https?|wss?):\/\//i.test(url.trim())) return "نشانی باید با libsql:// شروع شود.";
+  return null;
+}
+
 /** One Turso database per member. The token stays encrypted and only its end is shown. */
 export default function TursoCard() {
   const [state, setState] = useState<State | null>(null);
@@ -21,6 +28,9 @@ export default function TursoCard() {
   useEffect(() => { void load(); }, []);
 
   const connect = async () => {
+    // An empty field is a real error with a sentence, not a dead button.
+    const invalid = tursoValidation(url, token);
+    if (invalid) { setMessage(invalid); return; }
     setBusy(true);
     try {
       const response = await authenticatedFetch("/api/turso", { method: "POST", body: JSON.stringify({ url, token }) });
@@ -62,10 +72,10 @@ export default function TursoCard() {
           <div className="github-connect">
             <input value={url} placeholder="libsql://my-db.turso.io" dir="ltr" onChange={event => setUrl(event.target.value)} />
             <input type="password" value={token} placeholder="توکن پایگاه" dir="ltr" autoComplete="off" onChange={event => setToken(event.target.value)} />
-            <Button size="sm" disabled={busy || !url.trim() || !token.trim()} onClick={() => void connect()}>ذخیره و تست</Button>
+            <Button size="sm" disabled={busy} onClick={() => void connect()}>ذخیره و تست</Button>
           </div>
         )}
-        {message && <p className="settings-message">{message}</p>}
+        {message && <p className="settings-message" role="status">{message}</p>}
       </div>
     </div>
   );

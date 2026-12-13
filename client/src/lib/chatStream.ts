@@ -11,6 +11,9 @@ export class ChatApiError extends Error {
   }
 }
 
+/** A stream that sends nothing for this long is treated as dead, not as a slow model. */
+export const DEFAULT_IDLE_TIMEOUT_MS = 90_000;
+
 /** Incremental parser for the server's `event:` / `data:` messages. */
 export function createSseParser() {
   let buffer = "";
@@ -41,12 +44,20 @@ export function createSseParser() {
   };
 }
 
+export type StreamOutcome = { completed: boolean };
+
+/**
+ * Reads one chat answer. The promise resolves only when the server said `done` or `error`.
+ * A connection that drops, or a stream that goes quiet, is an error: the caller shows a clear
+ * message and a retry button instead of leaving a half answer on the screen.
+ */
 export async function streamChat(options: {
   token: string;
   body: { conversationId?: string; message?: string; regenerate?: boolean };
   signal?: AbortSignal;
   onEvent: (event: ChatEvent) => void;
-}): Promise<void> {
+  idleTimeoutMs?: number;
+}): Promise<StreamOutcome> {
   const response = await fetch("/api/v1/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${options.token}` },
@@ -63,14 +74,35 @@ export async function streamChat(options: {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   const parser = createSseParser();
+  let completed = false;
+  let idle = false;
+  const idleMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const arm = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      idle = true;
+      void reader.cancel("idle timeout").catch(() => undefined);
+    }, idleMs);
+  };
+  const deliver = (event: ChatEvent) => {
+    if (event.type === "done" || event.type === "error") completed = true;
+    options.onEvent(event);
+  };
   try {
+    arm();
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      for (const event of parser.push(decoder.decode(value, { stream: true }))) options.onEvent(event);
+      arm();
+      for (const event of parser.push(decoder.decode(value, { stream: true }))) deliver(event);
     }
-    for (const event of parser.push(decoder.decode() + "\n\n")) options.onEvent(event);
+    for (const event of parser.push(decoder.decode() + "\n\n")) deliver(event);
   } finally {
+    if (timer) clearTimeout(timer);
     reader.releaseLock();
   }
+  if (idle) throw new ChatApiError("STREAM_TIMEOUT", 504);
+  if (!completed) throw new ChatApiError("STREAM_INCOMPLETE", 502);
+  return { completed };
 }

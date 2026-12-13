@@ -3,6 +3,7 @@ import type { AppEnv } from "../env";
 import { isUuid, readBody, requireAdmin, requireUser } from "../lib/api";
 import { CREDIT_PACKAGES, getCreditPackage } from "./catalog";
 import { writeAuditEvent } from "../audit/audit";
+import { createServiceRoleClient } from "../supabase";
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -10,32 +11,34 @@ function text(value: unknown, max: number): string | null {
   return result ? result.slice(0, max) : null;
 }
 
-function randomToken(): string {
-  return crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
-}
-
 export function registerBillingRoutes(app: Hono<AppEnv>): void {
   app.get("/api/billing/packages", async (c) => {
     return c.json({ packages: CREDIT_PACKAGES.filter((item) => item.enabled) });
   });
 
+  // One balance for the whole panel. It comes from the same ledger the chat charges, so the
+  // sidebar, the usage card and the ledger can never show three different numbers.
   app.get("/api/billing/account", async (c) => {
     const auth = await requireUser(c);
-    const [{ data: account }, { data: ledger }] = await Promise.all([
-      auth.client.from("credit_accounts").select("*").eq("owner_id", auth.user.id).maybeSingle(),
+    const svc = createServiceRoleClient();
+    const [{ data: balance }, { data: ledger }, { data: reserved }] = await Promise.all([
+      svc ? svc.rpc("credit_balance", { p_owner: auth.user.id }) : Promise.resolve({ data: null }),
       auth.client
-        .from("credit_ledger")
-        .select("*")
+        .from("credits_ledger")
+        .select("id,kind,amount,note,created_at")
         .eq("owner_id", auth.user.id)
         .order("created_at", { ascending: false })
         .limit(50),
+      auth.client.from("credit_reservations").select("amount").eq("owner_id", auth.user.id).eq("status", "active"),
     ]);
+    const total = balance === null || balance === undefined ? 0 : Number(balance);
+    const held = (reserved ?? []).reduce((sum, row) => sum + Number((row as { amount: number }).amount ?? 0), 0);
 
     return c.json({
-      account: account ?? {
+      account: {
         owner_id: auth.user.id,
-        balance: 0,
-        reserved: 0,
+        balance: total,
+        reserved: held,
         lifetime_purchased: 0,
         lifetime_consumed: 0,
         currency: "CREDIT",
@@ -44,11 +47,12 @@ export function registerBillingRoutes(app: Hono<AppEnv>): void {
     });
   });
 
+  // The member order list and the admin list read the same table, so a new order is never lost.
   app.get("/api/billing/orders", async (c) => {
     const auth = await requireUser(c);
     const { data, error } = await auth.client
-      .from("payment_orders")
-      .select("*")
+      .from("orders")
+      .select("id,status,package_code,credits,amount_minor,currency,created_at")
       .eq("owner_id", auth.user.id)
       .order("created_at", { ascending: false })
       .limit(50);
@@ -75,40 +79,35 @@ export function registerBillingRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "PACKAGE_NOT_FOUND" }, 404);
     }
 
-    const callbackToken = randomToken();
-    const { data: order, error } = await auth.client
-      .from("payment_orders")
-      .upsert(
-        {
+    // One pending order per package is enough: a double tap must not create two orders.
+    const { data: existing } = await auth.client
+      .from("orders")
+      .select("id,status,package_code,credits,amount_minor,currency,created_at")
+      .eq("owner_id", auth.user.id)
+      .eq("package_code", selected.code)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    let finalOrder = existing;
+    if (!finalOrder) {
+      const { data: order, error } = await auth.client
+        .from("orders")
+        .insert({
           owner_id: auth.user.id,
           package_code: selected.code,
           credits: selected.credits,
           amount_minor: selected.amountMinor,
           currency: selected.currency,
-          gateway: "manual",
           status: "pending",
-          callback_token: callbackToken,
-          idempotency_key: idempotencyKey,
-          metadata: { gatewayConfigured: false },
-        },
-        { onConflict: "owner_id,idempotency_key", ignoreDuplicates: true },
-      )
-      .select("*")
-      .maybeSingle();
-
-    if (error) {
-      return c.json({ error: "ORDER_CREATE_FAILED" }, 502);
-    }
-
-    let finalOrder = order;
-    if (!finalOrder) {
-      const { data: existing } = await auth.client
-        .from("payment_orders")
-        .select("*")
-        .eq("owner_id", auth.user.id)
-        .eq("idempotency_key", idempotencyKey)
+        })
+        .select("id,status,package_code,credits,amount_minor,currency,created_at")
         .maybeSingle();
-      finalOrder = existing;
+      if (error) {
+        return c.json({ error: "ORDER_CREATE_FAILED" }, 502);
+      }
+      finalOrder = order;
     }
 
     if (!finalOrder) {
