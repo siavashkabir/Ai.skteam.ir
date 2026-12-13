@@ -160,6 +160,35 @@ export async function commitGithubFile(
   return { ok: result.ok, sha: String(result.data?.content?.sha ?? ""), message: result.ok ? "COMMITTED" : result.message || `GITHUB_${result.status}` };
 }
 
+export async function createGithubPull(
+  fetcher: Fetcher, token: string,
+  input: { fullName: string; head: string; base?: string; title: string; body?: string },
+): Promise<{ ok: boolean; url: string; message: string }> {
+  const parts = splitRepo(input.fullName);
+  if (!parts) return { ok: false, url: "", message: "INVALID_REPO" };
+  const result = await call<{ html_url?: string }>(fetcher, token, `/repos/${parts.owner}/${parts.repo}/pulls`, {
+    method: "POST",
+    body: JSON.stringify({ title: input.title.slice(0, 200), head: input.head, base: input.base ?? "main", body: input.body ?? "" }),
+  });
+  return { ok: result.ok, url: String(result.data?.html_url ?? ""), message: result.ok ? "PULL_CREATED" : result.message || `GITHUB_${result.status}` };
+}
+
+export async function deleteGithubFile(
+  fetcher: Fetcher, token: string,
+  input: { fullName: string; branch: string; path: string; message: string },
+): Promise<{ ok: boolean; message: string }> {
+  const parts = splitRepo(input.fullName);
+  if (!parts) return { ok: false, message: "INVALID_REPO" };
+  if (/^(main|master)$/i.test(input.branch)) return { ok: false, message: "MAIN_LOCKED" };
+  const current = await call<{ sha?: string }>(fetcher, token, `/repos/${parts.owner}/${parts.repo}/contents/${input.path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(input.branch)}`);
+  if (!current.ok || !current.data?.sha) return { ok: false, message: "FILE_NOT_FOUND" };
+  const result = await call(fetcher, token, `/repos/${parts.owner}/${parts.repo}/contents/${input.path.split("/").map(encodeURIComponent).join("/")}`, {
+    method: "DELETE",
+    body: JSON.stringify({ message: input.message.slice(0, 200), sha: current.data.sha, branch: input.branch }),
+  });
+  return { ok: result.ok, message: result.ok ? "DELETED" : result.message || `GITHUB_${result.status}` };
+}
+
 export function githubOAuthUrl(input: { clientId: string; redirectUri: string; state: string }): string {
   const params = new URLSearchParams({ client_id: input.clientId, redirect_uri: input.redirectUri, scope: "repo", state: input.state });
   return `https://github.com/login/oauth/authorize?${params.toString()}`;

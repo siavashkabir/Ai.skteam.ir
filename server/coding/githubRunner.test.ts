@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  approvalRequired, cancelRun, compareFiles, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
+  approvalRequired, cancelRun, compareFiles, deleteFileGate, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
   latestRun, zipStored,
 } from "./githubRunner";
 
@@ -120,6 +120,24 @@ describe("approval rules", () => {
 
   it("asks for a .env file even on a working branch", () => {
     expect(approvalRequired({ action: "commit-main", path: ".env", branch: "feature/x" }).required).toBe(true);
+  });
+});
+
+describe("delete gate", () => {
+  it("refuses a delete without an approved card", () => {
+    expect(deleteFileGate({ path: "src/a.ts", branch: "feature/x", approval: null })).toEqual({ ok: false, code: 428, error: "NEED_APPROVAL" });
+  });
+
+  it("refuses a delete that was rejected", () => {
+    expect(deleteFileGate({ path: "src/a.ts", branch: "feature/x", approval: { status: "rejected" } })).toEqual({ ok: false, code: 403, error: "APPROVAL_REJECTED" });
+  });
+
+  it("allows a delete with an approved card", () => {
+    expect(deleteFileGate({ path: "src/a.ts", branch: "feature/x", approval: { status: "approved" } })).toEqual({ ok: true, code: 200 });
+  });
+
+  it("wants a path", () => {
+    expect(deleteFileGate({ path: " ", branch: "main", approval: { status: "approved" } }).code).toBe(400);
   });
 });
 

@@ -1101,3 +1101,17 @@ html, body { height: 100%; }
 .approval-list { display: grid; gap: 8px; }
 .changed-files { border: 1px solid rgba(127,127,127,.25); border-radius: 10px; padding: 8px 8px 8px 22px; }
 @media (max-width: 720px) { .coding-editor { grid-template-columns: 1fr; } }
+
+/* Coding agent: steps and coloured diff */
+.agent-run { display: grid; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid rgba(127,127,127,.28); }
+.agent-run h3 { display: flex; gap: 6px; align-items: center; margin: 0; font-size: 14px; }
+.agent-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.agent-steps li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 10px; border-radius: 10px; background: rgba(127,127,127,.08); border-right: 3px solid #2f8de4; font-size: 12px; }
+.agent-steps li.failed { border-right-color: #e45b5b; }
+.agent-steps li.waiting { border-right-color: #f0b429; }
+.agent-step-title { font-weight: 600; }
+.agent-step-detail { grid-column: 1; color: var(--muted, #8ea0b8); }
+.agent-steps time { grid-row: 1 / span 2; align-self: center; font-size: 11px; color: var(--muted, #8ea0b8); }
+.agent-diffs { display: grid; gap: 8px; }
+.agent-diff pre { margin: 0; max-height: 240px; overflow: auto; padding: 8px; border-radius: 10px; background: #07101c; font: 12px/1.5 ui-monospace, monospace; }
+.diff-add { color: #5fdc8a; } .diff-del { color: #ff7b7b; } .diff-same { color: #9fb4cc; }
