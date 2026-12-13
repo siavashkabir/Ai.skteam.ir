@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, File, Folder, Play, Save, Square, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/lib/api";
+import AgentRun from "@/components/coding/AgentRun";
 
 type Workspace = { id: string; name: string };
 type TreeEntry = { path: string; type: "blob" | "tree" };
@@ -181,6 +182,8 @@ export default function CodingWorkspace() {
             <textarea value={content} dir="ltr" spellCheck={false} onChange={event => setContent(event.target.value)} placeholder="فایل را از درخت انتخاب کن…" />
           </div>
         </div>
+
+        <AgentRun workspaceId={workspaceId} branch={branch} />
 
         {pendingCard && (
           <div className="approval-card">

@@ -186,6 +186,15 @@ export function approvalRequired(input: { action: ApprovalAction; path?: string;
   return { required: false, reason: "NONE" };
 }
 
+/** Delete needs an approved card: 428 when there is none, 403 when it was rejected. */
+export function deleteFileGate(input: { path: string; branch: string; approval: { status: string } | null }): { ok: boolean; code: number; error?: string } {
+  if (!input.path.trim()) return { ok: false, code: 400, error: "PATH_REQUIRED" };
+  if (!input.approval) return { ok: false, code: 428, error: "NEED_APPROVAL" };
+  if (input.approval.status === "rejected") return { ok: false, code: 403, error: "APPROVAL_REJECTED" };
+  if (input.approval.status !== "approved") return { ok: false, code: 428, error: "NEED_APPROVAL" };
+  return { ok: true, code: 200 };
+}
+
 /** A small ZIP (stored, no compression) so the browser can download the changed files. */
 const crcTable = (() => {
   const table = new Uint32Array(256);
