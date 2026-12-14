@@ -23,6 +23,8 @@ type ModelRow = {
   pricing: { costPer1kTokens: number; fixedUnit: FixedUnit; fixedUnitCost: number; freeDailyUnits: number };
   freeRemaining: number;
   today: { units: number; requests: number; credits: number };
+  /** Free or paid right now, with a short reason. The server decides, the panel only shows it. */
+  billing?: { kind: "free" | "paid"; reason: string; testable: boolean };
 };
 
 type UsageRow = { day: string; model: string | null; requests: number; tokens: number; credits: number; failures: number };
@@ -59,6 +61,7 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
   const [music, setMusic] = useState<{ music: MusicRow[]; unsupported: Array<{ name: string; note: string; docsUrl: string }> }>({ music: [], unsupported: [] });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Category | "all">("all");
+  const [price, setPrice] = useState<"free" | "paid" | "all">("free");
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -117,12 +120,13 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
     const term = search.trim().toLowerCase();
     return models.filter(model => {
       if (filter !== "all" && !model.categories.some(item => item.category === filter)) return false;
+      if (price !== "all" && (model.billing?.kind ?? "paid") !== price) return false;
       if (!term) return true;
       return model.catalogKey.toLowerCase().includes(term)
         || (model.providerLabel ?? "").toLowerCase().includes(term)
         || (model.providerName ?? "").toLowerCase().includes(term);
     });
-  }, [models, filter, search]);
+  }, [models, filter, price, search]);
 
   return (
     <div className="admin-grid single-wide">
@@ -154,6 +158,11 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
           <select value={filter} onChange={event => setFilter(event.target.value as Category | "all")} aria-label={text("دسته", "Category", "Kategori")}>
             <option value="all">{text("همهٔ دسته‌ها", "All categories", "Tüm kategoriler")}</option>
             {CATEGORIES.map(category => <option key={category} value={category}>{text(...CATEGORY_LABELS[category])}</option>)}
+          </select>
+          <select value={price} onChange={event => setPrice(event.target.value as "free" | "paid" | "all")} aria-label={text("رایگان یا پولی", "Free or paid", "Ücretsiz veya ücretli")}>
+            <option value="free">{text("رایگان", "Free", "Ücretsiz")}</option>
+            <option value="paid">{text("پولی", "Paid", "Ücretli")}</option>
+            <option value="all">{text("همه", "All", "Tümü")}</option>
           </select>
           <span className="catalog-count">{filtered.length} {text("مدل", "models", "model")}</span>
         </div>
@@ -201,6 +210,13 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
             <div className="catalog-row" role="row" key={model.id}>
               <div className="catalog-row-main">
                 <strong>{model.catalogKey}</strong>
+                <span
+                  className={`model-price-tag ${model.billing?.kind === "free" ? "is-free" : "is-paid"}`}
+                  title={model.billing?.reason ?? ""}
+                >
+                  {model.billing?.kind === "free" ? text("رایگان", "Free", "Ücretsiz") : text("پولی", "Paid", "Ücretli")}
+                  <em>{model.billing?.reason ?? ""}</em>
+                </span>
                 <small>
                   {model.providerLabel ?? model.providerName ?? "—"}
                   {" · "}

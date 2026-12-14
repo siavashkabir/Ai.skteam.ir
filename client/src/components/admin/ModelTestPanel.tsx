@@ -1,0 +1,253 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Ban, CheckCircle2, Download, Filter, Loader2, Play, RefreshCw, Square, Star, TriangleAlert } from "lucide-react";
+import { authenticatedFetch } from "@/lib/api";
+
+type Language = "fa" | "en" | "tr";
+type Billing = { kind: "free" | "paid"; reason: string; testable: boolean };
+type TestRow = {
+  id: string; model_id: string | null; provider_id: string | null; model: string; provider: string | null;
+  ok: boolean; http_status: number | null; error_code: string | null; latency_ms: number | null;
+  answer_sample: string | null; tested_at: string;
+};
+type ModelRow = {
+  id: string; model: string; providerId: string; provider: string | null;
+  availability: string; enabled: boolean; billing: Billing; last: TestRow | null;
+};
+type Failure = { id: string; at: string; code: string | null; trail: Array<{ model?: string; provider?: string; code?: string; status?: number; latencyMs?: number }> };
+
+/** How many tests run at the same time. Small on purpose: a burst would burn the provider quota. */
+export const CONCURRENCY = 3;
+
+/** Runs `task` over `items` with at most `limit` at a time. `stopped()` ends it between items. */
+export async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promise<void>, stopped: () => boolean): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (!stopped()) {
+      const index = next++;
+      if (index >= items.length) return;
+      await task(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+}
+
+export default function ModelTestPanel({ language = "fa" }: { language?: Language }) {
+  const text = (fa: string, en: string, tr: string) => (language === "en" ? en : language === "tr" ? tr : fa);
+  const [models, setModels] = useState<ModelRow[]>([]);
+  const [message, setMessage] = useState("");
+  const [historyReady, setHistoryReady] = useState(true);
+  const [historyNote, setHistoryNote] = useState<string | null>(null);
+  const [price, setPrice] = useState<"free" | "paid" | "all">("free");
+  const [state, setState] = useState<"all" | "ok" | "error" | "untested">("all");
+  const [sort, setSort] = useState<"model" | "latency" | "status">("model");
+  const [search, setSearch] = useState("");
+  const [running, setRunning] = useState(false);
+  const [done, setDone] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState<Failure[]>([]);
+  const stopRef = useRef(false);
+
+  const load = useCallback(async () => {
+    const response = await authenticatedFetch("/api/admin/model-tests");
+    if (!response.ok) { setError(text("خواندن فهرست مدل‌ها انجام نشد.", "Could not read the model list.", "Model listesi okunamadı.")); return; }
+    const payload = (await response.json()) as { models: ModelRow[]; message?: string; historyReady?: boolean; historyNote?: string | null };
+    setModels(payload.models);
+    setMessage(payload.message ?? "");
+    setHistoryReady(payload.historyReady !== false);
+    setHistoryNote(payload.historyNote ?? null);
+    const failed = await authenticatedFetch("/api/admin/model-failures");
+    if (failed.ok) setFailures(((await failed.json()) as { failures: Failure[] }).failures);
+  }, [language]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const rows = models.filter(model => {
+      if (price !== "all" && model.billing.kind !== price) return false;
+      if (state === "ok" && model.last?.ok !== true) return false;
+      if (state === "error" && !(model.last && !model.last.ok)) return false;
+      if (state === "untested" && model.last) return false;
+      if (!term) return true;
+      return model.model.toLowerCase().includes(term) || (model.provider ?? "").toLowerCase().includes(term);
+    });
+    return rows.sort((a, b) => {
+      if (sort === "latency") return (a.last?.latency_ms ?? Number.MAX_SAFE_INTEGER) - (b.last?.latency_ms ?? Number.MAX_SAFE_INTEGER);
+      if (sort === "status") return Number(a.last?.ok ?? false) - Number(b.last?.ok ?? false);
+      return a.model.localeCompare(b.model);
+    });
+  }, [models, price, state, search, sort]);
+
+  const applyResults = (results: TestRow[]) => {
+    setModels(current => current.map(model => {
+      const hit = results.find(row => row.model_id === model.id);
+      return hit ? { ...model, last: hit } : model;
+    }));
+  };
+
+  const start = async (rows: ModelRow[]) => {
+    if (running || rows.length === 0) return;
+    setRunning(true);
+    setError(null);
+    setNotice(null);
+    stopRef.current = false;
+    setDone(0);
+    setTotal(rows.length);
+    await runLimited(rows, CONCURRENCY, async model => {
+      if (stopRef.current) return;
+      try {
+        const response = await authenticatedFetch("/api/admin/model-tests/batch", { method: "POST", body: JSON.stringify({ modelIds: [model.id] }) });
+        const payload = (await response.json().catch(() => ({}))) as { results?: TestRow[]; saveNote?: string | null };
+        if (payload.results) applyResults(payload.results);
+        if (payload.saveNote) setNotice(payload.saveNote);
+      } catch {
+        setError(text("یک تست ارسال نشد؛ بقیه ادامه می‌دهند.", "One test did not send; the rest continue.", "Bir test gönderilemedi; diğerleri devam eder."));
+      }
+      setDone(count => count + 1);
+    }, () => stopRef.current);
+    setRunning(false);
+    setNotice(current => current ?? (stopRef.current
+      ? text("تست متوقف شد.", "The test stopped.", "Test durduruldu.")
+      : text("تست این فهرست تمام شد.", "The test finished for this list.", "Bu liste için test bitti.")));
+  };
+
+  const retestFailed = () => {
+    const rows = models.filter(model => model.last && !model.last.ok);
+    void start(rows);
+  };
+
+  const selectForPanel = async (model: ModelRow) => {
+    const response = await authenticatedFetch("/api/admin/model-tests/select", { method: "POST", body: JSON.stringify({ modelId: model.id, category: "chat" }) });
+    setNotice(response.ok
+      ? text(`${model.model} برای پنل چت انتخاب شد.`, `${model.model} is chosen for the chat panel.`, `${model.model} sohbet paneli için seçildi.`)
+      : text("انتخاب انجام نشد؛ دستهٔ چت را در کاتالوگ بررسی کن.", "Selection failed; check the chat category in the catalog.", "Seçim başarısız; katalogda sohbet kategorisini kontrol edin."));
+  };
+
+  const downloadCsv = async () => {
+    const response = await authenticatedFetch("/api/admin/model-tests/csv");
+    if (!response.ok) { setError(text("خروجی CSV آماده نشد.", "CSV is not ready.", "CSV hazır değil.")); return; }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "model-tests.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const freeCount = models.filter(model => model.billing.kind === "free").length;
+  const progress = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  return (
+    <div className="admin-grid single-wide">
+      <div className="admin-panel">
+        <div className="card-title-row">
+          <div>
+            <span className="eyebrow">{text("تست مدل‌ها", "Model test", "Model testi")}</span>
+            <h2>{text("کدام مدل همین حالا جواب می‌دهد؟", "Which model answers right now?", "Hangi model şu anda yanıt veriyor?")}</h2>
+          </div>
+          <div className="catalog-toolbar-actions">
+            <button className="sk-ghost catalog-btn" onClick={() => void load()} disabled={running}><RefreshCw size={15} />{text("تازه‌سازی", "Reload", "Yenile")}</button>
+            <button className="sk-ghost catalog-btn" onClick={() => void downloadCsv()}><Download size={15} />CSV</button>
+          </div>
+        </div>
+        <p className="panel-lead">
+          {text("هر مدل یک پیام کوتاه فارسی می‌گیرد و نتیجه (موفق یا خطا، کد خطا، تأخیر) ذخیره می‌شود. تست‌ها هم‌زمان ولی محدود اجرا می‌شوند تا سهمیه نسوزد. نام مدل فقط در همین صفحهٔ مدیر دیده می‌شود.",
+            "Each model gets one short Persian message and the result (ok or error, error code, latency) is saved. Tests run together but limited, so the quota is safe. Model names stay on this admin page only.",
+            "Her model kısa bir Farsça mesaj alır ve sonuç (başarılı veya hata, hata kodu, gecikme) kaydedilir. Testler birlikte ama sınırlı çalışır. Model adları yalnızca bu yönetici sayfasında kalır.")}
+        </p>
+        <p className="catalog-count">
+          {text(`پیام تست: «${message}»`, `Test message: “${message}”`, `Test mesajı: “${message}”`)}
+          {" · "}
+          {text(`${freeCount} مدل رایگان`, `${freeCount} free models`, `${freeCount} ücretsiz model`)}
+        </p>
+        {!historyReady && historyNote && <div className="provider-wizard-alert" role="alert"><TriangleAlert size={15} /><span>{historyNote}</span></div>}
+        {notice && <div className="empty-note"><CheckCircle2 size={17} /><span>{notice}</span></div>}
+        {error && <div className="provider-wizard-alert" role="alert"><TriangleAlert size={15} /><span>{error}</span></div>}
+
+        <div className="catalog-toolbar">
+          <input value={search} onChange={event => setSearch(event.target.value)} placeholder={text("جستجوی مدل یا ارائه‌دهنده", "Search a model or provider", "Model veya sağlayıcı ara")} aria-label={text("جستجو", "Search", "Ara")} />
+          <select value={price} onChange={event => setPrice(event.target.value as "free" | "paid" | "all")} aria-label={text("رایگان یا پولی", "Free or paid", "Ücretsiz veya ücretli")}>
+            <option value="free">{text("رایگان", "Free", "Ücretsiz")}</option>
+            <option value="paid">{text("پولی", "Paid", "Ücretli")}</option>
+            <option value="all">{text("همه", "All", "Tümü")}</option>
+          </select>
+          <select value={state} onChange={event => setState(event.target.value as typeof state)} aria-label={text("وضعیت", "State", "Durum")}>
+            <option value="all">{text("همهٔ وضعیت‌ها", "All states", "Tüm durumlar")}</option>
+            <option value="ok">{text("موفق", "Ok", "Başarılı")}</option>
+            <option value="error">{text("خطادار", "Failed", "Hatalı")}</option>
+            <option value="untested">{text("تست‌نشده", "Untested", "Test edilmedi")}</option>
+          </select>
+          <select value={sort} onChange={event => setSort(event.target.value as typeof sort)} aria-label={text("مرتب‌سازی", "Sort", "Sırala")}>
+            <option value="model">{text("نام مدل", "Model name", "Model adı")}</option>
+            <option value="latency">{text("کم‌ترین تأخیر", "Fastest", "En hızlı")}</option>
+            <option value="status">{text("خطادارها اول", "Failures first", "Önce hatalar")}</option>
+          </select>
+          <span className="catalog-count"><Filter size={13} /> {filtered.length} {text("مدل", "models", "model")}</span>
+        </div>
+
+        <div className="model-test-actions">
+          <button className="sk-primary" onClick={() => void start(filtered)} disabled={running || filtered.length === 0}>
+            {running ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
+            {running ? text("در حال تست…", "Testing…", "Test ediliyor…") : text("تست این فهرست", "Test this list", "Bu listeyi test et")}
+          </button>
+          <button className="sk-ghost catalog-btn" onClick={retestFailed} disabled={running}><RefreshCw size={15} />{text("تست مجدد خطادارها", "Retest failed", "Hataları yeniden test et")}</button>
+          {running && <button className="sk-ghost catalog-btn is-danger" onClick={() => { stopRef.current = true; }}><Square size={14} />{text("توقف", "Stop", "Durdur")}</button>}
+          {total > 0 && <span className="catalog-count">{done} / {total}</span>}
+        </div>
+        {total > 0 && (
+          <div className="model-test-progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+            <div style={{ width: `${progress}%` }} />
+          </div>
+        )}
+
+        <div className="catalog-table" role="table" aria-label={text("نتیجهٔ تست مدل‌ها", "Model test results", "Model test sonuçları")}>
+          {filtered.map(model => (
+            <div className="catalog-row model-test-row" role="row" key={model.id}>
+              <div className="catalog-row-main">
+                <strong>{model.model}</strong>
+                <span className={`model-price-tag ${model.billing.kind === "free" ? "is-free" : "is-paid"}`} title={model.billing.reason}>
+                  {model.billing.kind === "free" ? text("رایگان", "Free", "Ücretsiz") : text("پولی", "Paid", "Ücretli")}
+                  <em>{model.billing.reason}</em>
+                </span>
+                <small>{model.provider ?? "—"}</small>
+              </div>
+              <div className="model-test-result">
+                {model.last ? (
+                  <>
+                    <span className={`model-test-status ${model.last.ok ? "is-ok" : "is-error"}`}>
+                      {model.last.ok ? <CheckCircle2 size={14} /> : <Ban size={14} />}
+                      {model.last.ok ? text("موفق", "Ok", "Başarılı") : (model.last.error_code ?? text("خطا", "Error", "Hata"))}
+                    </span>
+                    <small>{model.last.http_status ?? 0} · {model.last.latency_ms ?? 0}ms</small>
+                  </>
+                ) : <small>{text("تست نشده", "Untested", "Test edilmedi")}</small>}
+              </div>
+              <button className="sk-ghost catalog-btn" onClick={() => void selectForPanel(model)}><Star size={14} />{text("انتخاب برای پنل", "Use for the panel", "Panel için seç")}</button>
+              <button className="sk-ghost catalog-btn" onClick={() => void start([model])} disabled={running}><Play size={14} />{text("تست", "Test", "Test")}</button>
+            </div>
+          ))}
+          {filtered.length === 0 && <div className="catalog-empty">{text("مدلی با این فیلتر پیدا نشد.", "No model matches this filter.", "Bu filtreye uyan model yok.")}</div>}
+        </div>
+      </div>
+
+      <div className="admin-panel">
+        <div className="card-title-row"><div><span className="eyebrow">{text("آخرین شکست‌ها", "Latest failures", "Son hatalar")}</span><h2>{text("کدام مدل با چه کدی رد شد", "Which model failed and why", "Hangi model neden reddedildi")}</h2></div></div>
+        <p className="panel-lead">{text("این فهرست از نوبت‌هایی می‌آید که هیچ مدلی جواب نداد. هر ردیف مدل، کد و تأخیر همان تلاش را نشان می‌دهد.", "This list comes from turns where no model answered. Each row shows the model, code and latency of that attempt.", "Bu liste hiçbir modelin yanıt vermediği turlardan gelir. Her satır o denemenin modelini, kodunu ve gecikmesini gösterir.")}</p>
+        <div className="catalog-table">
+          {failures.map(failure => (
+            <div className="catalog-row" key={failure.id}>
+              <div className="catalog-row-main"><strong>{failure.code ?? "—"}</strong><small>{new Date(failure.at).toLocaleString(language === "fa" ? "fa-IR" : "en-US")}</small></div>
+              <div className="model-test-trail">
+                {failure.trail.slice(0, 6).map((step, index) => <small key={`${failure.id}-${index}`}>{step.model ?? "—"} · {step.code ?? step.status ?? "—"} · {step.latencyMs ?? 0}ms</small>)}
+              </div>
+            </div>
+          ))}
+          {failures.length === 0 && <div className="catalog-empty">{text("شکستی ثبت نشده است.", "No failure is recorded.", "Kayıtlı hata yok.")}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

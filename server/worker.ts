@@ -35,6 +35,7 @@ import { runHealthAlerts } from "./monitoring/healthAlerts";
 import { registerInviteRoutes } from "./inviteRoutes";
 import { registerMediaProviderRoutes } from "./media/mediaProviderRoutes";
 import { registerAdminModelTestRoutes } from "./adminModelTest";
+import { registerModelTestRoutes } from "./modelTestRoutes";
 import { registerPushRoutes } from "./push/pushRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 
@@ -120,6 +121,7 @@ registerMediaRoutes(app);
 registerMediaWorkerRoutes(app);
 registerMediaProviderRoutes(app);
 registerAdminModelTestRoutes(app);
+registerModelTestRoutes(app);
 registerInviteRoutes(app);
 registerPaymentRoutes(app);
 registerTeamRoutes(app);

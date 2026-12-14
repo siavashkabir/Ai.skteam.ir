@@ -14,10 +14,11 @@ import RobotAvatar from "./RobotAvatar";
 import LocalModelPanel from "./LocalModelPanel";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
+import { nextStep, prefersReducedMotion, takeChars } from "@/lib/typewriter";
 
 type Language = "fa" | "en" | "tr";
-type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null };
-type ChatMessage = ChatRow & { files?: string[] };
+type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
+type ChatMessage = ChatRow & { files?: string[]; modelTag?: string | null };
 type PendingFile = { key: string; file: File; preview: string | null; percent: number; stage: string };
 
 const strings: Record<Language, Record<string, string>> = {
@@ -138,7 +139,7 @@ const CHAT_ERROR_FA: Record<string, string> = {
   GENERIC: "پاسخ کامل نشد و ذخیره نشد. دوباره تلاش کن.",
 };
 
-export default function ChatWorkspace({ language }: { language: Language }) {
+export default function ChatWorkspace({ language, isAdmin = false }: { language: Language; isAdmin?: boolean }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
@@ -181,6 +182,35 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   activeIdRef.current = activeId;
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
+  // The typing effect: text arrives in pieces and is shown a few characters at a time.
+  const typeQueueRef = useRef("");
+  const typeTimerRef = useRef<number | null>(null);
+  const stopTyping = useCallback(() => {
+    if (typeTimerRef.current !== null) { window.clearInterval(typeTimerRef.current); typeTimerRef.current = null; }
+  }, []);
+  const reveal = useCallback((id: string, text: string) => {
+    if (!text) return;
+    setMessages(current => current.map(row => row.id === id ? { ...row, text: row.text + text } : row));
+  }, []);
+  const startTyping = useCallback((id: string) => {
+    if (typeTimerRef.current !== null) return;
+    const reduced = prefersReducedMotion();
+    typeTimerRef.current = window.setInterval(() => {
+      const queue = typeQueueRef.current;
+      if (!queue) { stopTyping(); return; }
+      const step = takeChars(queue, nextStep(Array.from(queue).length, reduced));
+      typeQueueRef.current = queue.slice(step.length);
+      reveal(id, step);
+      if (!typeQueueRef.current) stopTyping();
+    }, reduced ? 16 : 22);
+  }, [reveal, stopTyping]);
+  const flushTyping = useCallback((id: string) => {
+    const rest = typeQueueRef.current;
+    typeQueueRef.current = "";
+    stopTyping();
+    reveal(id, rest);
+  }, [reveal, stopTyping]);
+  useEffect(() => () => { stopTyping(); typeQueueRef.current = ""; }, [stopTyping]);
 
   const errorText = useCallback((code: string) => CHAT_ERROR_FA[code] ?? CHAT_ERROR_FA.GENERIC, []);
 
@@ -208,7 +238,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     try {
       const response = await authenticatedFetch(`/api/v1/conversations/${id}/messages?limit=200`);
       if (!response.ok) return;
-      const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; modelFingerprint?: string | null; metadata?: { partial?: boolean } | null }> };
+      const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; modelFingerprint?: string | null; modelTag?: string | null; metadata?: { partial?: boolean } | null }> };
       if (activeIdRef.current !== id) return;
       const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
       setModelWarning(false);
@@ -219,6 +249,8 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         role: m.actor === "member" ? "user" as const : "assistant" as const,
         text: m.body,
         partial: m.metadata?.partial === true,
+        // Only the server sends this, and only to an admin.
+        modelTag: m.modelTag ?? null,
       }))));
     } finally {
       setLoadingMessages(false);
@@ -262,6 +294,8 @@ export default function ChatWorkspace({ language }: { language: Language }) {
 
   const newChat = () => {
     abortRef.current?.abort();
+    typeQueueRef.current = "";
+    stopTyping();
     setActiveId(undefined);
     setModelWarning(false);
     setMessages([]);
@@ -278,6 +312,8 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     abortRef.current = controller;
     let answered = false;
     const streamingId = `a-${Date.now()}`;
+    typeQueueRef.current = "";
+    stopTyping();
     setSending(true);
     setMessages(current => [...current, { id: streamingId, role: "assistant", text: "" }]);
     try {
@@ -287,11 +323,14 @@ export default function ChatWorkspace({ language }: { language: Language }) {
         signal: controller.signal,
         onEvent: event => {
           if (event.type === "start") { setActiveId(event.conversationId); activeIdRef.current = event.conversationId; }
-          else if (event.type === "delta") setMessages(current => current.map(m => m.id === streamingId ? { ...m, text: m.text + event.text } : m));
+          else if (event.type === "delta") { typeQueueRef.current += event.text; startTyping(streamingId); }
           else if (event.type === "done") {
             answered = true;
+            flushTyping(streamingId);
             setMessages(current => finishStream(current, streamingId, { messageId: event.messageId }));
           } else if (event.type === "error") {
+            typeQueueRef.current = "";
+            stopTyping();
             setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(event.error) }));
           }
         },
@@ -299,6 +338,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         // The member stopped the answer: keep what arrived and show it as partial, with no error.
+        flushTyping(streamingId);
         setMessages(current => current.map(m => m.id === streamingId ? { ...m, partial: true } : m).filter(m => m.text || m.id !== streamingId));
       } else {
         const code = error instanceof ChatApiError ? error.code : "GENERIC";
@@ -311,7 +351,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
       void loadBalance();
       if (answered && activeIdRef.current) void checkModelChange(activeIdRef.current);
     }
-  }, [checkModelChange, errorText, loadBalance, loadConversations, t]);
+  }, [checkModelChange, errorText, flushTyping, loadBalance, loadConversations, startTyping, stopTyping, t]);
 
   const send = async () => {
     const text = draft.trim();
@@ -516,6 +556,8 @@ export default function ChatWorkspace({ language }: { language: Language }) {
               ) : (
                 <button className="skc-item-main" onClick={() => void openConversation(item.id)} title={item.title}>
                   <MessageSquare size={14} /><span dir="auto">{item.title}</span>
+                  {/* The model tag in the list is for an admin only. */}
+                  {isAdmin && item.lastModel && <small className="skc-item-model" dir="ltr">{item.lastModel}</small>}
                 </button>
               )}
               <div className="skc-item-actions">
@@ -567,7 +609,10 @@ export default function ChatWorkspace({ language }: { language: Language }) {
                 {message.role === "assistant" && (
                   <div className="skc-answer" dir="auto">
                     {message.text ? <Streamdown>{message.text}</Streamdown> : <span className="skc-muted">{t("thinking")}</span>}
+                    {sending && index === messages.length - 1 && <span className="skc-caret" aria-hidden="true" />}
                     {message.partial && <small className="skc-muted">{t("partial")}</small>}
+                    {/* The model tag under an answer: admin and super_admin only. */}
+                    {isAdmin && message.modelTag && <small className="skc-model-tag" dir="ltr">{message.modelTag}</small>}
                     {message.text && !(sending && index === messages.length - 1) && (
                       <div className="skc-actions">
                         <button onClick={() => void copyText(message.id, message.text)}>{copiedId === message.id ? <Check size={13} /> : <Copy size={13} />} {copiedId === message.id ? t("copied") : t("copy")}</button>

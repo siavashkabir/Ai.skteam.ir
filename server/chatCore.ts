@@ -7,12 +7,15 @@ import { isBrokenAnswer, BROKEN_ANSWER_CODE } from "./lib/answerQuality";
 
 /** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
 export class ChatError extends Error {
-  constructor(public status: number, public code: string) { super(code); }
+  /** `extra` travels to the admin log (for example the router trail). It never names a model to a member. */
+  constructor(public status: number, public code: string, public extra?: Record<string, unknown>) { super(code); }
 }
 
 export type Completed = { text: string; usage: UsageNumbers; aborted: boolean };
+/** One attempt of the router: which model was tried, what came back and how long it took. */
+export type RouteAttempt = { model: string; provider: string; status: number; code: string; latencyMs: number };
 /** Result of the AI router: the answer plus which model/key produced it. */
-export type Routed = Completed & { target: Target; keyId: string | null; attempts: number };
+export type Routed = Completed & { target: Target; keyId: string | null; attempts: number; trail?: RouteAttempt[] };
 /** Sends the conversation to the best available model (key rotation and fallback happen inside). */
 export type Router = (messages: ModelMessage[], signal: AbortSignal, onDelta?: (text: string) => void) => Promise<Routed>;
 
@@ -44,6 +47,8 @@ export type ChatInput = { conversationId?: string; message?: string; regenerate?
 export type ChatResult = {
   conversationId: string; messageId: string | null; text: string; tokens: number; partial: boolean;
   usage: UsageNumbers; credits: number; provider: string; model: string; keyId: string | null; attempts: number;
+  /** Every model that was tried, in order. The admin panel shows it; a member never sees it. */
+  trail: RouteAttempt[]; latencyMs: number;
 };
 
 export type Prepared = {
@@ -94,7 +99,9 @@ export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtim
 /** Routes the request, saves the answer, and charges the member. */
 export async function executeChatTurn(prepared: Prepared, options: { signal: AbortSignal; onDelta?: (text: string) => void }): Promise<ChatResult> {
   const { store, runtime, conversationId, messages } = prepared;
+  const startedAt = Date.now();
   const routed = await prepared.router(messages, options.signal, options.onDelta);
+  const latencyMs = Date.now() - startedAt;
   const rate = resolveModelRate(runtime.modelCredits, routed.target.model, runtime.creditsPer1k);
   const credits = tokensToCredits(routed.usage.totalTokens, rate);
   // A model may repeat the identity sentence at the end of an answer. The saved answer never has it.
@@ -113,7 +120,8 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
     const panelModel = runtime.chain[0]?.model;
     messageId = await store.saveAssistantMessage(conversationId, answer, {
       model: routed.target.model, provider: routed.target.provider, tokens: routed.usage.totalTokens,
-      partial: routed.aborted, attempts: routed.attempts,
+      partial: routed.aborted, attempts: routed.attempts, latencyMs,
+      trail: routed.trail ?? [],
       panel: panelModel ? modelFingerprint(panelModel) : null,
     });
     if (prepared.replacedMessageId) await store.deleteMessage(prepared.replacedMessageId);
@@ -123,31 +131,36 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   return {
     conversationId, messageId, text: answer, tokens: routed.usage.totalTokens, partial: routed.aborted,
     usage: routed.usage, credits: messageId ? credits : 0, provider: routed.target.provider, model: routed.target.model, keyId: routed.keyId, attempts: routed.attempts,
+    trail: routed.trail ?? [], latencyMs,
   };
 }
 
 /**
- * One chat turn on the wire: start, then ONE delta with the whole answer, then done.
+ * One chat turn on the wire: start, then live deltas, then done.
  *
- * The text is held back until the turn is finished and every guard passed, so a provider that cuts
- * the stream mid-answer can still be replaced by the next model, and the member never sees half an
- * answer followed by a general error. A failed turn sends only a clear `error` code.
+ * The router holds back only the first sentence (language and quality), so the rest reaches the
+ * member while the model writes. A provider that cuts the stream before the first sentence still
+ * lets the next model answer. A failed turn sends only a clear `error` code.
  */
 export async function streamChatTurn(prepared: Prepared, options: {
   signal: AbortSignal;
   send: (event: string, data: unknown) => void;
   onSettled?: (result: ChatResult) => void;
-  onFailed?: (code: string) => void;
+  onFailed?: (code: string, extra?: Record<string, unknown>) => void;
 }): Promise<void> {
   options.send("start", { conversationId: prepared.conversationId });
+  let sent = false;
   try {
-    const result = await executeChatTurn(prepared, { signal: options.signal });
-    if (result.text.trim()) options.send("delta", { text: result.text });
+    const result = await executeChatTurn(prepared, {
+      signal: options.signal,
+      onDelta: text => { if (!text) return; sent = true; options.send("delta", { text }); },
+    });
+    if (result.text.trim() && !sent) options.send("delta", { text: result.text });
     options.send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens });
     options.onSettled?.(result);
   } catch (error) {
     const code = error instanceof ChatError ? error.code : "AI_REQUEST_FAILED";
     options.send("error", { error: code });
-    options.onFailed?.(code);
+    options.onFailed?.(code, error instanceof ChatError ? error.extra : undefined);
   }
 }

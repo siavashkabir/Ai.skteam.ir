@@ -3,6 +3,7 @@ import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { cacheInvalidate, usageSummary } from "./turso";
 import { ROUTING_CATEGORIES } from "./lib/categories";
+import { modelBilling } from "./lib/modelCost";
 
 /**
  * The six categories the owner can put a model in. A model may be in several at once.
@@ -74,7 +75,7 @@ type CatalogModelRow = {
   visible_to_member: boolean | null; availability_status: string | null; provider_connection_id: string | null;
   cost_per_1k_tokens: number | string | null; fixed_unit: string | null; fixed_unit_cost: number | string | null;
   free_daily_units: number | null;
-  provider_connections?: { provider_name?: string | null; display_name?: string | null; endpoint?: string | null } | null;
+  provider_connections?: { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null } | null;
   ai_model_categories?: Array<{ category: string; sort_order: number; enabled: boolean; is_default: boolean }> | null;
   ai_model_daily_usage?: Array<{ day: string; units: number; requests: number; credits: number }> | null;
 };
@@ -85,7 +86,7 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
     const auth = await requireAdmin(c);
     const { data, error } = await auth.client
       .from("ai_models")
-      .select("id,catalog_key,category,enabled,visible_to_member,availability_status,provider_connection_id,cost_per_1k_tokens,fixed_unit,fixed_unit_cost,free_daily_units,provider_connections(provider_name,display_name,endpoint),ai_model_categories(category,sort_order,enabled,is_default),ai_model_daily_usage(day,units,requests,credits)")
+      .select("id,catalog_key,category,enabled,visible_to_member,availability_status,provider_connection_id,cost_per_1k_tokens,fixed_unit,fixed_unit_cost,free_daily_units,provider_connections(provider_name,display_name,endpoint,metadata),ai_model_categories(category,sort_order,enabled,is_default),ai_model_daily_usage(day,units,requests,credits)")
       .order("catalog_key", { ascending: true })
       .limit(1000);
     if (error) return c.json({ error: "CATALOG_READ_FAILED" }, 502);
@@ -133,6 +134,14 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
           freeDailyUnits: Number(row.free_daily_units ?? 0),
         },
         freeRemaining: Math.max(Number(row.free_daily_units ?? 0) - Number(usage?.units ?? 0), 0),
+        // The small free/paid tag and its reason. Members never see this list.
+        billing: modelBilling({
+          costPer1kTokens: Number(row.cost_per_1k_tokens ?? 0),
+          freeDailyUnits: Number(row.free_daily_units ?? 0),
+          freeRemaining: Math.max(Number(row.free_daily_units ?? 0) - Number(usage?.units ?? 0), 0),
+          hasActiveKey: key.active > 0 && Boolean(row.provider_connections?.endpoint),
+          providerFree: (row.provider_connections?.metadata ?? {}).free_tier === true,
+        }),
         today: { units: Number(usage?.units ?? 0), requests: Number(usage?.requests ?? 0), credits: Number(usage?.credits ?? 0) },
       };
     });

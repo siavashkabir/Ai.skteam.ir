@@ -6,6 +6,8 @@ import { createServiceRoleClient } from "./supabase";
 import { env } from "./env";
 import { isAdminRole, shouldPromoteOwner } from "./lib/roles";
 import { makeTitle } from "./lib/chatContext";
+import type { ModelMessage } from "./lib/chatContext";
+import { modelTagText, tagForRole } from "./lib/modelTag";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
 import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, styleInstructions } from "./lib/prompts";
@@ -209,8 +211,7 @@ function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = fa
 
 const sseHeaders = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" };
 
-function logOutcome(c: Context<AppEnv>, userId: string, category: Category, startedAt: number, result: ChatResult | null, errorCode?: string) {
-  const work = logUsage({
+function logOutcome(c: Context<AppEnv>, userId: string, category: Category, startedAt: number, result: ChatResult | null, errorCode?: string) {  const work = logUsage({
     userId, category, conversationId: result?.conversationId ?? null, messageId: result?.messageId ?? null,
     providerName: result?.provider ?? null, model: result?.model ?? null, keyId: result?.keyId ?? null,
     promptTokens: result?.usage.promptTokens, completionTokens: result?.usage.completionTokens, totalTokens: result?.usage.totalTokens, credits: result?.credits,
@@ -218,6 +219,31 @@ function logOutcome(c: Context<AppEnv>, userId: string, category: Category, star
     status: errorCode ? "error" : result?.partial ? "partial" : "ok", errorCode: errorCode ?? null,
   });
   try { c.executionCtx.waitUntil(work); } catch { /* no execution context (tests) */ }
+}
+
+/** True for admin and super_admin. Read with the service client, never from the request body. */
+async function adminReader(svc: SupabaseClient | null, userId: string, email: string | null | undefined): Promise<boolean> {
+  if (!svc) return false;
+  try {
+    const { data } = await svc.from("profiles").select("role").eq("id", userId).maybeSingle();
+    return isAdminRole(data?.role) || shouldPromoteOwner({ role: data?.role, email, ownerEmail: env.OWNER_EMAIL });
+  } catch { return false; }
+}
+
+/**
+ * A failed turn leaves a small record for the owner: which model was tried, with what code, and how
+ * long it took. A member never sees this. Best effort: a log problem never replaces the answer.
+ */
+async function logRouteFailure(svc: SupabaseClient, userId: string, code: string, extra?: Record<string, unknown>) {
+  const trail = Array.isArray(extra?.trail) ? extra.trail : null;
+  if (!trail || trail.length === 0) return;
+  try {
+    await svc.from("audit_logs").insert({
+      actor_id: userId,
+      action: "chat.route_failed",
+      metadata: { code, trail: trail.slice(0, 20) },
+    });
+  } catch { /* audit is best effort */ }
 }
 
 async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Response> {
@@ -249,19 +275,26 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   }
   const isAdmin = isAdminRole(role);
   const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
-  // Every answer is checked as a whole before the member sees it: the words, the panel language, and
-  // no second language mixed in. A rejected answer is not shown; the next model in the chain tries.
-  // This also means the answer is held back until it is complete, so a cut provider stream can be
-  // replaced by another model instead of leaving half an answer on the screen.
+  // Only the answer is checked as a whole when it is short; the first sentence is checked early so
+  // the rest can stream live. A rejected answer is not shown, and the same model gets one nudge for
+  // a wrong language before the chain moves on.
   const freeMode = runtime.openness === "free";
+  const expectedOf = (messages: ModelMessage[]) => expectedLanguage(runtime.languagePolicy, [...messages].reverse().find(item => item.role === "user")?.content ?? "");
+  const wrongLanguage = (text: string, messages: ModelMessage[]) => {
+    const expected = expectedOf(messages);
+    if (expected && !matchesLanguage(expected, detectLanguage(text))) return true;
+    return expected ? hasForeignSentence(text, expected) : hasMixedSentence(text);
+  };
   const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
-    acceptText: (text, messages) => {
-      const lastUser = [...messages].reverse().find(item => item.role === "user")?.content ?? "";
-      const expected = expectedLanguage(runtime.languagePolicy, lastUser);
-      if (expected && !matchesLanguage(expected, detectLanguage(text))) return false;
-      if (expected ? hasForeignSentence(text, expected) : hasMixedSentence(text)) return false;
-      return answerProblem(text) === null;
+    acceptText: (text, messages, partial) => {
+      if (wrongLanguage(text, messages)) return false;
+      // The broken-text rule needs the whole answer; a first sentence cannot be judged by it.
+      return partial ? true : answerProblem(text) === null;
     },
+    // A wrong language is worth one clear nudge to the same model, in ONE message for the member.
+    shouldRepair: (text, messages) => wrongLanguage(text, messages),
+    repairMessages: messages => [...messages, { role: "system" as const, content: `${languageInstruction(runtime.languagePolicy)}\nپاسخ قبلی در زبان درست نبود. دوباره کامل و فقط در همین زبان جواب بده.` }],
+    repairPrefix: "ببخشید، جواب قبلی درست نبود. ",
     // On the free level a model may decline. The panel does not hide that: the next model in the
     // chain gets the request, and when every model declines the honest refusal is the answer.
     keepRejected: text => freeMode && isRefusal(text),
@@ -309,6 +342,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       return c.json({ conversationId: result.conversationId, messageId: result.messageId, message: result.text, tokens: result.tokens });
     } catch (error) {
       logOutcome(c, session.user.id, category, startedAt, null, error instanceof ChatError ? error.code : "AI_REQUEST_FAILED");
+      if (error instanceof ChatError) await logRouteFailure(svc, session.user.id, error.code, error.extra);
       throw error;
     }
   }
@@ -336,7 +370,10 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
           logOutcome(c, session.user.id, category, startedAt, result);
           if (!isAdmin) void grantInviteReward(svc, session.user.id);
         },
-        onFailed: code => logOutcome(c, session.user.id, category, startedAt, null, code),
+        onFailed: (code, extra) => {
+          logOutcome(c, session.user.id, category, startedAt, null, code);
+          void logRouteFailure(svc, session.user.id, code, extra);
+        },
       });
     } finally {
       clearInterval(heartbeat);
@@ -369,7 +406,33 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     query = archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
     const { data, error } = await query.order("updated_at", { ascending: false }).range(offset, offset + limit - 1);
     if (error) return c.json({ error: "CONVERSATIONS_READ_FAILED" }, 502);
-    return c.json({ conversations: data ?? [], limit, offset });
+    let conversations = (data ?? []) as Array<Record<string, unknown> & { id: string }>;
+    // The model of the last answer shows in the list for an admin only. The member's list stays clean.
+    const svc = createServiceRoleClient();
+    const isAdmin = await adminReader(svc, session.user.id, session.user.email);
+    if (isAdmin && svc && conversations.length > 0) {
+      const { data: lastRows } = await svc
+        .from("messages")
+        .select("conversation_id,metadata,created_at")
+        .in("conversation_id", conversations.map(row => row.id))
+        .eq("actor", "assistant")
+        .order("created_at", { ascending: false })
+        .limit(500);
+      const lastBy = new Map<string, { model?: string; provider?: string }>();
+      for (const row of lastRows ?? []) {
+        const key = String((row as { conversation_id: string }).conversation_id);
+        if (!lastBy.has(key)) lastBy.set(key, ((row as { metadata?: { model?: string; provider?: string } | null }).metadata) ?? {});
+      }
+      conversations = conversations.map(row => {
+        const meta = lastBy.get(row.id);
+        return {
+          ...row,
+          lastModel: meta?.model ? modelFingerprint(meta.model) : null,
+          lastProvider: typeof meta?.provider === "string" ? meta.provider : null,
+        };
+      });
+    }
+    return c.json({ conversations, limit, offset });
   });
 
   app.post("/api/v1/conversations", async c => {
@@ -423,6 +486,7 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     const session = await requireMember(c);
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "INVALID_CONVERSATION" }, 400);
+    const isAdmin = await adminReader(createServiceRoleClient(), session.user.id, session.user.email);
     const limit = Math.min(Math.max(Number(c.req.query("limit")) || 100, 1), 200);
     const beforeRaw = c.req.query("before");
     const before = beforeRaw && !Number.isNaN(Date.parse(beforeRaw)) ? beforeRaw : null;
@@ -431,12 +495,17 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
     if (error) return c.json({ error: "MESSAGES_READ_FAILED" }, 502);
     const rows = (data ?? []).reverse().map(row => {
-      const meta = row.metadata as { model?: string; panel?: string | null } | null;
+      const meta = row.metadata as { model?: string; provider?: string; latencyMs?: number; panel?: string | null } | null;
+      const tag = tagForRole(String(row.actor), meta, isAdmin, modelFingerprint);
       return {
         ...row,
-        modelFingerprint: row.actor === "assistant" && meta?.model ? modelFingerprint(meta.model) : null,
+        modelFingerprint: tag.modelFingerprint,
         // The panel default at answer time. Only a change of this mark is worth a warning.
         panelFingerprint: row.actor === "assistant" ? meta?.panel ?? null : null,
+        // The model tag: admin and super_admin only. A member gets null for all three fields.
+        providerLabel: tag.providerLabel,
+        latencyMs: tag.latencyMs,
+        modelTag: isAdmin && row.actor === "assistant" ? modelTagText(tag) : null,
       };
     });
     return c.json({ messages: rows, limit });

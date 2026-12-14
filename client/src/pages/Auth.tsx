@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import BrandTypeLine from "@/components/ui/BrandTypeLine";
+import ChatMascot from "@/components/chat/ChatMascot";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 type Props = { initialMode: "signin" | "signup" };
@@ -37,5 +39,24 @@ export default function AuthPage({ initialMode }: Props) {
     setBusy(false);
   };
 
-  return <main className="auth-shell" dir="rtl"><section className="auth-card"><span className="eyebrow">دستیار هوشمند SK</span><h1>{mode === "signin" ? "ورود به حساب" : "ساخت حساب کاربری"}</h1><form className="auth-form" onSubmit={(event) => void submit(event)}>{mode === "signup" && <label>نام نمایشی<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></label>}<label>ایمیل<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label><label>گذرواژه<input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} /></label><Button type="submit" disabled={busy || !isSupabaseConfigured}>{busy ? "لطفاً صبر کنید…" : mode === "signin" ? "ورود" : "ساخت حساب"}</Button></form>{notice && <p role="status">{notice}</p>}<button className="auth-switch" type="button" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setNotice(""); }}>{mode === "signin" ? "حساب ندارید؟ ثبت‌نام کنید" : "قبلاً ثبت‌نام کرده‌اید؟ وارد شوید"}</button></section></main>;
+  return (
+    <main className="auth-shell" dir="rtl">
+      <section className="auth-card">
+        <div className="auth-mascot"><ChatMascot mood="idle" language="fa" greetKey={mode} /></div>
+        <span className="eyebrow">دستیار هوشمند SK</span>
+        <BrandTypeLine text="دستیار هوشمند پنل SK Team" />
+        <h1>{mode === "signin" ? "ورود به حساب" : "ساخت حساب کاربری"}</h1>
+        <form className="auth-form" onSubmit={(event) => void submit(event)}>
+          {mode === "signup" && <label>نام نمایشی<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></label>}
+          <label>ایمیل<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+          <label>گذرواژه<input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <Button type="submit" disabled={busy || !isSupabaseConfigured}>{busy ? "لطفاً صبر کنید…" : mode === "signin" ? "ورود" : "ساخت حساب"}</Button>
+        </form>
+        {notice && <p role="status">{notice}</p>}
+        <button className="auth-switch" type="button" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setNotice(""); }}>
+          {mode === "signin" ? "حساب ندارید؟ ثبت‌نام کنید" : "قبلاً ثبت‌نام کرده‌اید؟ وارد شوید"}
+        </button>
+      </section>
+    </main>
+  );
 }
