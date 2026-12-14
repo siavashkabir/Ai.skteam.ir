@@ -7,6 +7,7 @@
 export type ShortcutAction =
   | "toggleSidebar"
   | "toggleTerminal"
+  | "openSearch"
   | "focusSearch"
   | "focusChatSearch"
   | "toggleFiles"
@@ -33,7 +34,8 @@ export type ShortcutDefinition = {
 export const SHORTCUTS: ShortcutDefinition[] = [
   { action: "toggleSidebar", keys: "Ctrl+B", label: "نوار کنار", event: "sk-toggle-sidebar" },
   { action: "toggleTerminal", keys: "Ctrl+`", label: "ترمینال", event: "sk-toggle-terminal" },
-  { action: "focusSearch", keys: "Ctrl+K", label: "جستجو", event: "sk-focus-search" },
+  { action: "openSearch", keys: "Ctrl+K", label: "جستجوی سراسری", event: "sk-open-global-search" },
+  { action: "focusSearch", keys: "Ctrl+Shift+F", label: "جستجو در همین صفحه", event: "sk-focus-search" },
   { action: "focusChatSearch", keys: "Ctrl+F", label: "جستجو در چت", event: "sk-focus-chat-search" },
   { action: "toggleFiles", keys: "Ctrl+Shift+E", label: "فایل‌ها", event: "sk-toggle-files" },
   { action: "help", keys: "Ctrl+/", label: "راهنمای میان‌برها", event: "sk-shortcuts-help" },
@@ -49,7 +51,8 @@ export function shortcutFor(event: ShortcutEvent): ShortcutAction | null {
   const alt = event.altKey === true;
   if (key === "b" && !shift && !alt) return "toggleSidebar";
   if (key === "`" && !shift && !alt) return "toggleTerminal";
-  if (key === "k" && !shift && !alt) return "focusSearch";
+  if (key === "k" && !shift && !alt) return "openSearch";
+  if (key === "f" && shift && !alt) return "focusSearch";
   if (key === "f" && !shift && !alt) return "focusChatSearch";
   if (key === "e" && shift && !alt) return "toggleFiles";
   if (key === "/" && !shift && !alt) return "help";

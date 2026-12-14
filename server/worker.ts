@@ -37,6 +37,9 @@ import { registerMediaProviderRoutes } from "./media/mediaProviderRoutes";
 import { registerAdminModelTestRoutes } from "./adminModelTest";
 import { registerModelTestRoutes } from "./modelTestRoutes";
 import { registerPushRoutes } from "./push/pushRoutes";
+import { registerSearchRoutes } from "./searchRoutes";
+import { registerSessionRoutes } from "./sessionRoutes";
+import { registerBackupRoutes } from "./backupRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 import { cleanupOldJobs } from "./jobRunner";
 import { createServiceRoleClient } from "./supabase";
@@ -129,6 +132,9 @@ registerPaymentRoutes(app);
 registerTeamRoutes(app);
 registerMonitoringRoutes(app);
 registerPushRoutes(app);
+registerSearchRoutes(app);
+registerSessionRoutes(app);
+registerBackupRoutes(app);
 // Registered last so it can see every route above it.
 registerAdminHealthRoutes(app);
 

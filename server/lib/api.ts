@@ -36,6 +36,12 @@ export async function requireMember(c: Context): Promise<Session> {
   const { data: profile } = await session.client.from("profiles").select("suspended_at").eq("id", session.user.id).maybeSingle();
   if (!profile) throw new ApiError(403, "PROFILE_NOT_FOUND");
   if (profile.suspended_at) throw new ApiError(403, "ACCOUNT_SUSPENDED");
+  // A session closed from the panel is closed here too: the browser sends its own id.
+  const sessionId = c.req.header("x-sk-session") ?? "";
+  if (isUuid(sessionId)) {
+    const { data: row } = await session.client.from("member_sessions").select("revoked_at").eq("id", sessionId).eq("owner_id", session.user.id).maybeSingle();
+    if (row && (row as { revoked_at?: string | null }).revoked_at) throw new ApiError(401, "SESSION_REVOKED");
+  }
   return session;
 }
 

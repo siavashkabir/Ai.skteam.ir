@@ -133,6 +133,9 @@ const CHAT_ERROR_FA: Record<string, string> = {
   AI_NOT_CONFIGURED: strings.fa.AI_NOT_CONFIGURED,
   INSUFFICIENT_CREDITS: strings.fa.INSUFFICIENT_CREDITS,
   RATE_LIMITED: strings.fa.RATE_LIMITED,
+  DAILY_MESSAGE_LIMIT: "سقف امروزت پر شد؛ فردا دوباره امتحان کن.",
+  DAILY_TOKEN_LIMIT: "سقف مصرف امروزت پر شد؛ فردا دوباره امتحان کن.",
+  SESSION_REVOKED: "این نشست از پنل بسته شده؛ یک بار دیگر وارد شو.",
   ACCOUNT_SUSPENDED: strings.fa.ACCOUNT_SUSPENDED,
   UNAUTHORIZED: strings.fa.UNAUTHORIZED,
   INVALID_MESSAGE: strings.fa.INVALID_MESSAGE,
@@ -304,6 +307,21 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
     setMenuOpen(false);
     setNotice(null);
   }, [stopTyping]);
+
+  // A global search result can open one conversation, also when the chat page mounts afterwards.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<string | undefined>).detail;
+      if (id) void openConversation(id);
+    };
+    window.addEventListener("sk-open-conversation", open);
+    const pending = sessionStorage.getItem("sk-open-conversation");
+    if (pending) {
+      sessionStorage.removeItem("sk-open-conversation");
+      void openConversation(pending);
+    }
+    return () => window.removeEventListener("sk-open-conversation", open);
+  }, [openConversation]);
 
   // The shortcut bar sends these small events; the chat page performs the real action.
   useEffect(() => {

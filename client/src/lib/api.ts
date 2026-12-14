@@ -33,6 +33,9 @@ export async function authenticatedFetch(
   const headers = new Headers(options?.headers);
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  // The panel session id lets the server close one device from the settings page.
+  const sessionId = typeof localStorage === 'undefined' ? null : localStorage.getItem('sk.session.id');
+  if (sessionId) headers.set('x-sk-session', sessionId);
 
   return fetch(resolveApiPath(endpoint), { ...options, headers });
 }

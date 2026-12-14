@@ -246,6 +246,27 @@ async function logRouteFailure(svc: SupabaseClient, userId: string, code: string
   } catch { /* audit is best effort */ }
 }
 
+/**
+ * The daily message cap of one member, when the owner set it. The count is read for today only and
+ * is bounded, so one chat never becomes a table scan. A full cap is a clear, kind message.
+ */
+export async function dailyMessagesUsed(svc: SupabaseClient, ownerId: string): Promise<{ limit: number | null; used: number }> {
+  const { data: quota, error } = await svc.from("user_quotas").select("daily_message_limit").eq("owner_id", ownerId).maybeSingle();
+  // An old database has no such column; then there is no cap.
+  if (error) return { limit: null, used: 0 };
+  const limit = Number((quota as { daily_message_limit?: number | null } | null)?.daily_message_limit ?? 0);
+  if (!Number.isFinite(limit) || limit <= 0) return { limit: null, used: 0 };
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const { count } = await svc
+    .from("messages")
+    .select("id,conversations!inner(owner_id)", { count: "exact", head: true })
+    .eq("conversations.owner_id", ownerId)
+    .eq("actor", "member")
+    .gte("created_at", start.toISOString());
+  return { limit, used: Number(count ?? 0) };
+}
+
 async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Response> {
   const startedAt = Date.now();
   const session = await requireMember(c);
@@ -274,6 +295,11 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     role = "super_admin";
   }
   const isAdmin = isAdminRole(role);
+  if (!isAdmin) {
+    // The owner may set a daily message cap. It is checked before anything is charged or sent.
+    const cap = await dailyMessagesUsed(svc, session.user.id);
+    if (cap.limit !== null && cap.used >= cap.limit) throw new ChatError(429, "DAILY_MESSAGE_LIMIT");
+  }
   const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
   // Only the answer is checked as a whole when it is short; the first sentence is checked early so
   // the rest can stream live. A rejected answer is not shown, and the same model gets one nudge for

@@ -5,7 +5,8 @@ describe("panel shortcuts", () => {
   it("maps every listed shortcut to its action", () => {
     expect(shortcutFor({ key: "b", ctrlKey: true })).toBe("toggleSidebar");
     expect(shortcutFor({ key: "`", ctrlKey: true })).toBe("toggleTerminal");
-    expect(shortcutFor({ key: "k", ctrlKey: true })).toBe("focusSearch");
+    expect(shortcutFor({ key: "k", ctrlKey: true })).toBe("openSearch");
+    expect(shortcutFor({ key: "K", ctrlKey: true })).toBe("openSearch");
     expect(shortcutFor({ key: "f", ctrlKey: true })).toBe("focusChatSearch");
     expect(shortcutFor({ key: "E", ctrlKey: true, shiftKey: true })).toBe("toggleFiles");
     expect(shortcutFor({ key: "/", ctrlKey: true })).toBe("help");
@@ -20,7 +21,7 @@ describe("panel shortcuts", () => {
   });
 
   it("has exactly the eight shortcuts the panel promises", () => {
-    expect(SHORTCUTS.map(item => item.keys)).toEqual(["Ctrl+B", "Ctrl+`", "Ctrl+K", "Ctrl+F", "Ctrl+Shift+E", "Ctrl+/", "Ctrl+Alt+N", "Ctrl+."]);
+    expect(SHORTCUTS.map(item => item.keys)).toEqual(["Ctrl+B", "Ctrl+`", "Ctrl+K", "Ctrl+Shift+F", "Ctrl+F", "Ctrl+Shift+E", "Ctrl+/", "Ctrl+Alt+N", "Ctrl+."]);
     expect(new Set(SHORTCUTS.map(item => item.event)).size).toBe(SHORTCUTS.length);
   });
 });

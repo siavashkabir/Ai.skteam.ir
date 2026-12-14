@@ -15,6 +15,7 @@ import { APP_PATHS } from "./lib/appRoutes";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import RobotAvatar from "./components/chat/RobotAvatar";
 import BrandTypeLine from "./components/ui/BrandTypeLine";
+import OfflineGate from "./components/system/OfflineGate";
 
 // NOTE: About pages
 // - When the app has many pages, lazy-load them instead of importing each one above:
@@ -51,7 +52,9 @@ function App() {
       >
         <TooltipProvider>
           <Toaster />
-          <AuthGate />
+          <OfflineGate>
+            <AuthGate />
+          </OfflineGate>
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

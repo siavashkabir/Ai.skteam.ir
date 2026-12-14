@@ -22,6 +22,11 @@ import GithubConnection from "@/components/github/GithubConnection";
 import CodingPage from "@/components/coding/CodingPage";
 import TursoCard from "@/components/settings/TursoCard";
 import ShortcutBar, { ShortcutSettings } from "@/components/shortcuts/ShortcutBar";
+import GlobalSearch from "@/components/search/GlobalSearch";
+import SessionsPanel from "@/components/account/SessionsPanel";
+import DailyCapCard from "@/components/account/DailyCapCard";
+import BackupButton from "@/components/admin/BackupButton";
+import { startSessionHeartbeat } from "@/lib/session";
 import {
   Activity,
   AlertTriangle,
@@ -489,9 +494,20 @@ function AdminView() {
     if (saved === "personality") return "assistant";
     return saved && ids.includes(saved) ? saved : "overview";
   });
+  // A search result can open one admin tab directly.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<string | undefined>).detail;
+      if (!id) return;
+      setTab(id);
+      localStorage.setItem("sk-admin-tab", id);
+    };
+    window.addEventListener("sk-admin-tab", open);
+    return () => window.removeEventListener("sk-admin-tab", open);
+  }, []);
   const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "modelTest", icon: Bot }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "assistant", icon: Bot }, { id: "inbox", icon: Inbox }, { id: "media", icon: Music2 }, { id: "billing", icon: CreditCard }, { id: "members", icon: Users }, { id: "health", icon: ShieldCheck }, { id: "security", icon: ShieldCheck }];
   const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, modelTest: { fa: "تست مدل‌ها", en: "Model test", tr: "Model testi" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, billing: { fa: "پرداخت و بسته‌ها", en: "Payment and packages", tr: "Ödeme ve paketler" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, health: { fa: "سلامت پنل", en: "Panel health", tr: "Panel sağlığı" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" }, assistant: { fa: "پروفایل اعضا و مدیر", en: "Member and admin profiles", tr: "Üye ve yönetici profilleri" }, inbox: { fa: "صندوق پیام و تیکت", en: "Inbox and tickets", tr: "Gelen kutusu ve talepler" } };
-  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="Ai.Skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>Ai.Skteam</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <AdminOverview />}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "modelTest" && <ModelTestPanel language={language} />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "health" && <AdminHealth />}{tab === "media" && <AdminMediaStudio />}{tab === "billing" && <AdminBilling language={language} />}{tab === "members" && <AdminMembers />}{tab === "assistant" && <AssistantProfiles language={language} />}{tab === "inbox" && <AdminInbox language={language} />}{tab === "security" && <AdminSecurity />}</div>;
+  return <div className="page-view admin-view"><SectionHeading eyebrow={language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک"} title="Ai.Skteam" description={language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید."} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>Ai.Skteam</strong></div>} /><div className="admin-tabs">{tabs.map((item) => <button className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{tabLabels[item.id]?.[language] ?? item.id}</button>)}</div>{tab === "overview" && <><BackupButton /><AdminOverview /></>}{tab === "models" && <AdminModels />}{tab === "catalog" && <AdminModelCatalog />}{tab === "modelTest" && <ModelTestPanel language={language} />}{tab === "routing" && <AdminModelRouting />}{tab === "capabilities" && <AdminCapabilities />}{tab === "workbench" && <AdminAiWorkbench />}{tab === "health" && <AdminHealth />}{tab === "media" && <AdminMediaStudio />}{tab === "billing" && <AdminBilling language={language} />}{tab === "members" && <AdminMembers />}{tab === "assistant" && <AssistantProfiles language={language} />}{tab === "inbox" && <AdminInbox language={language} />}{tab === "security" && <AdminSecurity />}</div>;
 }
 
 function AdminOverview() {
@@ -639,7 +655,7 @@ function AdminSecurity() {
 function SettingsView({ language, onLanguageChange }: { language: Language; onLanguageChange: (language: Language) => void }) {
   const chooseLanguage = (value: Language) => { onLanguageChange(value); void authenticatedFetch("/api/profile", { method: "PATCH", body: JSON.stringify({ preferredLanguage: value }) }); };
   const account = useAccountProfile();
-  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon violet"><Bot size={18} /></div><div><h2>نوار «مدل پیش‌فرض عوض شد»</h2><p>وقتی مدل پیش‌فرض پنل وسط یک گفت‌وگو عوض شود، یک نوار کوتاه پیشنهاد گفت‌گوی تازه می‌دهد. اگر آزارت می‌دهد، همین‌جا خاموشش کن.</p></div><label className="switch-line"><input type="checkbox" defaultChecked={localStorage.getItem("sk-hide-model-banner") !== "1"} onChange={event => { localStorage.setItem("sk-hide-model-banner", event.target.checked ? "0" : "1"); window.dispatchEvent(new Event("sk-model-banner-change")); }} /> نمایش داده شود</label></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><GithubConnection /><TursoCard /><NotificationSettings /><ShortcutSettings /><TeamPanel language={language} /></div></div>;
+  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><DailyCapCard /><SessionsPanel /><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon violet"><Bot size={18} /></div><div><h2>نوار «مدل پیش‌فرض عوض شد»</h2><p>وقتی مدل پیش‌فرض پنل وسط یک گفت‌وگو عوض شود، یک نوار کوتاه پیشنهاد گفت‌گوی تازه می‌دهد. اگر آزارت می‌دهد، همین‌جا خاموشش کن.</p></div><label className="switch-line"><input type="checkbox" defaultChecked={localStorage.getItem("sk-hide-model-banner") !== "1"} onChange={event => { localStorage.setItem("sk-hide-model-banner", event.target.checked ? "0" : "1"); window.dispatchEvent(new Event("sk-model-banner-change")); }} /> نمایش داده شود</label></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><GithubConnection /><TursoCard /><NotificationSettings /><ShortcutSettings /><TeamPanel language={language} /></div></div>;
 }
 
 export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
@@ -763,10 +779,30 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
   useEffect(() => {
     const openEvents = () => setActiveView("events");
     const toggleSidebar = () => setSidebarOpen(value => !value);
+    // A global search result opens its page (and its conversation or admin tab).
+    const openView = (event: Event) => {
+      const detail = (event as CustomEvent<{ view?: string; id?: string }>).detail ?? {};
+      if (!detail.view) return;
+      if (detail.view === "admin" && detail.id) {
+        localStorage.setItem("sk-admin-tab", detail.id);
+        window.dispatchEvent(new CustomEvent("sk-admin-tab", { detail: detail.id }));
+      }
+      if (detail.view === "chat" && detail.id) {
+        // The chat page may not be mounted yet; it reads this on mount.
+        sessionStorage.setItem("sk-open-conversation", detail.id);
+        window.dispatchEvent(new CustomEvent("sk-open-conversation", { detail: detail.id }));
+      }
+      setActiveView(detail.view as ViewKey);
+      setSidebarOpen(false);
+    };
     window.addEventListener("sk-open-events", openEvents);
     window.addEventListener("sk-toggle-sidebar", toggleSidebar);
-    return () => { window.removeEventListener("sk-open-events", openEvents); window.removeEventListener("sk-toggle-sidebar", toggleSidebar); };
+    window.addEventListener("sk-open-view", openView);
+    return () => { window.removeEventListener("sk-open-events", openEvents); window.removeEventListener("sk-toggle-sidebar", toggleSidebar); window.removeEventListener("sk-open-view", openView); };
   }, []);
+
+  // The session row on the server stays fresh while the panel is open.
+  useEffect(() => startSessionHeartbeat(), []);
 
   return <LanguageContext.Provider value={language}><div className="app-shell neon-dashboard">
     <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
@@ -794,7 +830,9 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
           <button onClick={() => navigate("usage")}>شارژ اعتبار</button>
         </div>
       )}
-      <ShortcutBar /><div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && <UnifiedStudio language={language} initialMode="image" />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
+      <ShortcutBar />
+      <GlobalSearch />
+      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && <UnifiedStudio language={language} initialMode="image" />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

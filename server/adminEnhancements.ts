@@ -120,6 +120,7 @@ export function registerAdminEnhancementRoutes(app: Hono<AppEnv>): void {
 
     const row = {
       owner_id: id,
+      daily_message_limit: nullableNonNegativeInteger(body.dailyMessageLimit),
       daily_token_limit: nullableNonNegativeInteger(body.dailyTokenLimit),
       monthly_token_limit: nullableNonNegativeInteger(body.monthlyTokenLimit),
       daily_credit_limit: nullableNonNegativeNumber(body.dailyCreditLimit),

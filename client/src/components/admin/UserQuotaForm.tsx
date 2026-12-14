@@ -3,6 +3,7 @@ import { RefreshCw, Save, Shield } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
 
 type QuotaRow = {
+  daily_message_limit: number | null;
   daily_token_limit: number | null;
   monthly_token_limit: number | null;
   daily_credit_limit: number | null;
@@ -17,6 +18,7 @@ type QuotaRow = {
 };
 
 const DEFAULT: QuotaRow = {
+  daily_message_limit: null,
   daily_token_limit: null,
   monthly_token_limit: null,
   daily_credit_limit: null,
@@ -73,6 +75,7 @@ export default function UserQuotaForm({ memberId, language = "fa", onSaved }: Pr
       const res = await authenticatedFetch(`/api/admin/members/${memberId}/quota`, {
         method: "PUT",
         body: JSON.stringify({
+          dailyMessageLimit: quota.daily_message_limit,
           dailyTokenLimit: quota.daily_token_limit,
           monthlyTokenLimit: quota.monthly_token_limit,
           dailyCreditLimit: quota.daily_credit_limit,
@@ -178,6 +181,7 @@ export default function UserQuotaForm({ memberId, language = "fa", onSaved }: Pr
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 12, marginBottom: 16 }}>
+        {numField(t("پیام روزانه", "Daily messages", "Günlük mesaj"), "daily_message_limit")}
         {numField(t("توکن روزانه", "Daily tokens", "Günlük token"), "daily_token_limit")}
         {numField(t("توکن ماهانه", "Monthly tokens", "Aylık token"), "monthly_token_limit")}
         {numField(t("اعتبار روزانه", "Daily credits", "Günlük kredi"), "daily_credit_limit")}
