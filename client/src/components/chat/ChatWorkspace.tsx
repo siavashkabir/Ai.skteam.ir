@@ -110,6 +110,9 @@ const strings: Record<Language, Record<string, string>> = {
   },
 };
 
+/** The model-change bar of the Persian panel. Kept next to the error table for the same reason. */
+const STRINGS_FA_MODEL_CHANGED = "مدل پیش‌فرض پنل عوض شده است. مدل جدید لحن و زبان جواب‌های قبلی را کپی می‌کند.";
+
 /**
  * The notice under a failed answer is always Persian: the assistant answers in Persian, so its
  * failure notice must be Persian too, whatever language the buttons use. Every code has a clear
@@ -596,7 +599,8 @@ export default function ChatWorkspace({ language }: { language: Language }) {
           )}
           {modelWarning && activeId && !bannerHidden && (
             <div className="skc-model-change" role="status">
-              <span>{t("modelChanged")}</span>
+              {/* The bar is always Persian: the panel is Persian-first and no English default may show. */}
+              <span>{STRINGS_FA_MODEL_CHANGED}</span>
               <button onClick={() => { setModelWarning(false); newChat(); }}>{t("startNewChat")}</button>
               <button aria-label={t("close")} onClick={() => setModelWarning(false)}><X size={13} /></button>
             </div>

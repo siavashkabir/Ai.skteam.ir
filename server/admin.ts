@@ -310,7 +310,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       tone,
       response_style: typeof body.responseStyle === "string" ? body.responseStyle.trim().slice(0, 40) : "balanced",
       language_policy: typeof body.languagePolicy === "string" ? body.languagePolicy.trim().slice(0, 40) : "user-language",
-      temperature: temperature ?? (kind === "admin" ? 0.9 : 0.6),
+      temperature: temperature ?? (kind === "admin" ? 1.25 : 0.6),
       top_p: topP ?? 0.9,
       max_tokens: Math.round(maxTokens ?? 2048),
       history_mode: historyMode,

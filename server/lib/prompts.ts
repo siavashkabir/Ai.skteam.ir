@@ -56,14 +56,20 @@ export const CONTENT_SCOPE_ADMIN = [
 ].join("\n");
 
 /**
- * The three levels the admin picks for one chat: how open the topic may be.
- * Every level keeps the same limits: clinical language, no graphic text, no scene, no vulgar words.
+ * The four levels the admin picks for one chat: how open the topic may be.
+ * The first three levels keep the same limits: clinical language, no graphic text, no scene, no
+ * vulgar words. The fourth level ("free") is for the owner only and adds NO panel rule at all;
+ * only the model's own limits stay. A member never receives it.
  */
 export const OPENNESS: Record<string, string> = {
   conservative: "سطح باز بودن: محافظه‌کارانه. فقط اطلاعات عمومی و آموزشی کلی بده و برای جزئیات به متخصص ارجاع بده.",
   clinical: "سطح باز بودن: بالینی. جزئیات آموزشی را با واژه‌های علمی و بالینی توضیح بده؛ توصیف گرافیکی و صحنه‌سازی همچنان ممنوع است.",
   open: "سطح باز بودن: باز ولی غیرگرافیکی. موضوع را بی‌پرده و روشن توضیح بده؛ توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک همچنان ممنوع است.",
+  free: "",
 };
+
+/** The owner-only level: the panel adds no topic filter and no tone softening of its own. */
+export const OPENNESS_FREE = "free";
 
 /**
  * The content scope for one role. A member never receives the admin scope, and the admin's own
@@ -74,10 +80,13 @@ export function pickContentScope(
   admin?: { audience?: string | null; openness?: string | null },
 ): string {
   if (kind !== "admin") return CONTENT_SCOPE_MEMBER;
-  const parts = [CONTENT_SCOPE_ADMIN];
-  const openness = admin?.openness && OPENNESS[admin.openness] ? admin.openness : "conservative";
-  parts.push(OPENNESS[openness]);
   const audience = typeof admin?.audience === "string" ? admin.audience.trim().slice(0, 300) : "";
+  const requested = typeof admin?.openness === "string" ? admin.openness : "";
+  const openness = Object.hasOwn(OPENNESS, requested) ? requested : "conservative";
+  // Free level: no topic filter and no tone softening from the panel. Only the model's own limits
+  // stay, and the answer guards in the chat route still run on top of it.
+  if (openness === OPENNESS_FREE) return audience ? `مخاطب و سن: ${audience}` : "";
+  const parts = [CONTENT_SCOPE_ADMIN, OPENNESS[openness]];
   if (audience) parts.push(`مخاطب و سن: ${audience}`);
   return parts.join("\n");
 }

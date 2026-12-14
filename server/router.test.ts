@@ -136,6 +136,35 @@ describe("AI router", () => {
     expect(h.log.length).toBe(1);
   });
 
+  it("tries the next model when a model declines the request on the free level", async () => {
+    const h = harness({ a: ["a1"], b: ["b1"] }, t => ok(t.providerId === "a" ? "I can't help with that." : "پاسخ کامل و روشن است."));
+    const shown: string[] = [];
+    const router = createRouter(h.deps, [target("a"), target("b")], undefined, {
+      acceptText: text => !text.startsWith("I can't"),
+      keepRejected: text => text.startsWith("I can't"),
+    });
+    const result = await router(messages, signal(), text => shown.push(text));
+    expect(result.target.providerId).toBe("b");
+    expect(shown).toEqual(["پاسخ کامل و روشن است."]);
+  });
+
+  it("shows the honest refusal when every model declines, not a general error", async () => {
+    const h = harness({ a: ["a1"], b: ["b1"] }, () => ok("I can't help with that."));
+    const router = createRouter(h.deps, [target("a"), target("b")], undefined, {
+      acceptText: () => false,
+      keepRejected: text => text.includes("can't"),
+    });
+    const result = await router(messages, signal());
+    expect(result.text).toBe("I can't help with that.");
+    expect(h.log).toEqual(["a:sk-a1", "b:sk-b1"]);
+  });
+
+  it("drops a rejected answer when nothing marks it as a real refusal", async () => {
+    const h = harness({ a: ["a1"], b: ["b1"] }, () => ok("broken text"));
+    const router = createRouter(h.deps, [target("a"), target("b")], undefined, { acceptText: () => false });
+    await expect(router(messages, signal())).rejects.toThrow("AI_ALL_PROVIDERS_FAILED");
+  });
+
   it("a failing bookkeeping call never breaks a good answer", async () => {
     const h = harness({ a: ["a1"] }, () => ok("fine"));
     h.deps.reportResult = async () => { throw new Error("db down"); };

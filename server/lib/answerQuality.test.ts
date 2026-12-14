@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerProblem, isBrokenAnswer } from "./answerQuality";
+import { answerProblem, isBrokenAnswer, isRefusal } from "./answerQuality";
 
 describe("answer quality", () => {
   it("accepts normal prose", () => {
@@ -53,5 +53,13 @@ describe("answer quality", () => {
 
   it("reports empty text", () => {
     expect(answerProblem("   ")).toBe("NO_TEXT");
+  });
+
+  it("knows an honest refusal and does not mistake a normal answer for it", () => {
+    expect(isRefusal("نمی‌توانم این را بسازم؛ نوشتن متن در این مورد را انجام نمی‌دهم.")).toBe(true);
+    expect(isRefusal("I can't help with that request.")).toBe(true);
+    expect(isRefusal("این پاسخ را با SK Team و API بساز. سپس فایل index.ts را ذخیره کن و دوباره اجرا کن.")).toBe(false);
+    // A long answer that merely says it cannot do one small step is not a refusal.
+    expect(isRefusal("نمی‌توانم این بخش را خودکار کنم. " + "برای ادامه این مرحله را دستی انجام بده و سپس ذخیره کن. ".repeat(20))).toBe(false);
   });
 });

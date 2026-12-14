@@ -64,3 +64,16 @@ export function isBrokenAnswer(text: string): boolean {
 
 /** A stable code for the client and the usage log. */
 export const BROKEN_ANSWER_CODE = "BROKEN_ANSWER";
+
+const REFUSAL = /(نمی\s*توانم|نمی‌توانم|قادر به (?:پاسخ|انجام)|امکان‌پذیر نیست|I (?:can(?:no|')t|won't|am unable)|I'm unable|as an AI|Yapamam|mümkün değil)/iu;
+
+/**
+ * True when the model honestly declined instead of answering. Used only on the free level, where
+ * the panel adds no rule: the next model in the chain gets a chance, and when every model declines
+ * the honest refusal itself becomes the answer (it is never replaced by a general error).
+ */
+export function isRefusal(text: string): boolean {
+  const trimmed = stripCode(text).trim();
+  if (!trimmed || trimmed.length > 600) return false;
+  return REFUSAL.test(trimmed.slice(0, 160));
+}

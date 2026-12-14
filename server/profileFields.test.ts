@@ -15,6 +15,13 @@ describe("admin profile fields", () => {
 
   it("never stores admin fields on the member row", () => {
     expect(profileFields("member", { audience: "بالای ۴۰ سال", openness: "open" })).toEqual({ audience: "", openness: "conservative" });
+    expect(profileFields("member", { openness: "free" })).toEqual({ audience: "", openness: "conservative" });
+    // Even a bad row that already says "free" is read back as the member level.
+    expect(readProfileFields({ audience: "x", openness: "free" }, "member")).toEqual({ audience: "", openness: "conservative" });
+  });
+
+  it("saves the free level for the admin only", () => {
+    expect(profileFields("admin", { openness: "free" })).toEqual({ audience: "", openness: "free" });
   });
 
   it("allows the full temperature only for the admin", () => {

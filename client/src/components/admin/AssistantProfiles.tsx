@@ -30,8 +30,8 @@ const DEFAULTS: Record<"member" | "admin", Profile> = {
     kind: "admin", display_name: "دستیار شخصی مدیر SK Team",
     system_prompt: "تو دستیار شخصی و حرفه‌ای مدیر پنل SK Team هستی.",
     tone: "professional", response_style: "detailed", language_policy: "user-language",
-    temperature: 0.9, top_p: 0.95, max_tokens: 4096, history_mode: "full",
-    audience: "", openness: "clinical",
+    temperature: 1.25, top_p: 0.95, max_tokens: 4096, history_mode: "full",
+    audience: "", openness: "free",
   },
 };
 
@@ -60,7 +60,9 @@ const LABELS: Record<Language, Record<string, string>> = {
     audience: "مخاطب و سن", audiencePlaceholder: "مثلاً: مخاطب من بالای ۴۰ سال است، باز و صریح بنویس",
     audienceHint: "این جمله مستقیم به پرامپت مدیر اضافه می‌شود. روی پرامپت عضو اثری ندارد.",
     openness: "سطح باز بودن موضوع", opennessConservative: "محافظه‌کارانه", opennessClinical: "بالینی", opennessOpen: "باز غیرگرافیکی",
-    opennessHint: "در هر سه سطح، توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک ممنوع می‌ماند.",
+    opennessFree: "آزادی کامل (فقط مدیر)",
+    opennessFreeHint: "پنل هیچ محدودیتی از خودش اضافه نمی‌کند؛ فقط محدودیت خود مدل باقی می‌ماند.",
+    opennessHint: "در سه سطح اول، توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک ممنوع می‌ماند.",
     topP: "دقت و تمرکز (top_p)", maxTokens: "حداکثر توکن پاسخ", history: "مرور تاریخچه",
     historyOff: "خاموش", historySummary: "خلاصه", historyFull: "کامل",
     save: "ذخیره", reset: "بازگشت به پیش‌فرض", saved: "ذخیره شد.", failed: "ذخیره انجام نشد.",
@@ -68,7 +70,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     promptEditable: "این متن کامل قابل ویرایش است؛ هر چیزی که بنویسی در همان پیام بعدی اعمال می‌شود.",
     onlyHere: "پرامپت عضو و مدیر فقط در همین بخش ذخیره می‌شود. تب قدیمی «شخصیت هوش مصنوعی» حذف شده است و دیگر اثری ندارد.",
     saveFailed: "ذخیره انجام نشد:",
-    needsMigration: "دو فیلد «مخاطب و سن» و «سطح باز بودن» به یک migration کوچک نیاز دارند: فایل supabase/migrations/20261213_0210_admin_audience_openness.sql را اجرا کن. بقیهٔ پروفایل ذخیره شد.",
+    needsMigration: "دو فیلد «مخاطب و سن» و «سطح باز بودن» به یک migration کوچک نیاز دارند: فایل supabase/migrations/20261214_1300_admin_openness_free.sql را اجرا کن. بقیهٔ پروفایل ذخیره شد.",
   },
   en: {
     title: "Two assistant profiles", lead: "One for every member, one only for the admin. Changing one never changes the other.",
@@ -79,7 +81,9 @@ const LABELS: Record<Language, Record<string, string>> = {
     audience: "Reader and age", audiencePlaceholder: "e.g. my readers are over 40, write openly and plainly",
     audienceHint: "This line goes into the admin prompt only. It never changes the member prompt.",
     openness: "How open the topic may be", opennessConservative: "Conservative", opennessClinical: "Clinical", opennessOpen: "Open, not graphic",
-    opennessHint: "All three levels keep the same limits: no graphic text, no scenes, no vulgar words.",
+    opennessFree: "Full freedom (admin only)",
+    opennessFreeHint: "The panel adds no limit of its own; only the model's own limit stays.",
+    opennessHint: "The first three levels keep the same limits: no graphic text, no scenes, no vulgar words.",
     topP: "Focus (top_p)", maxTokens: "Max answer tokens", history: "History review",
     historyOff: "Off", historySummary: "Summary", historyFull: "Full",
     save: "Save", reset: "Restore defaults", saved: "Saved.", failed: "Save failed.",
@@ -87,7 +91,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     promptEditable: "This whole text is editable; the next message uses it as written.",
     onlyHere: "Member and admin prompts live only in this section. The old AI personality tab is removed and has no effect.",
     saveFailed: "Save failed:",
-    needsMigration: "The audience and openness fields need one small migration: run supabase/migrations/20261213_0210_admin_audience_openness.sql. The rest of the profile was saved.",
+    needsMigration: "The audience and openness fields need one small migration: run supabase/migrations/20261214_1300_admin_openness_free.sql. The rest of the profile was saved.",
   },
   tr: {
     title: "İki asistan profili", lead: "Biri tüm üyeler, biri yalnızca yönetici için. Birini değiştirmek diğerini etkilemez.",
@@ -98,7 +102,9 @@ const LABELS: Record<Language, Record<string, string>> = {
     audience: "Okuyucu ve yaş", audiencePlaceholder: "örn. okuyucularım 40 yaş üstü, açık ve net yaz",
     audienceHint: "Bu satır yalnızca yönetici istemine eklenir. Üye istemini değiştirmez.",
     openness: "Konunun açıklık düzeyi", opennessConservative: "Tutucu", opennessClinical: "Klinik", opennessOpen: "Açık, grafik olmayan",
-    opennessHint: "Üç düzeyde de grafik anlatım, sahne kurma ve kaba sözler yasak kalır.",
+    opennessFree: "Tam özgürlük (yalnızca yönetici)",
+    opennessFreeHint: "Panel kendinden hiçbir sınır eklemez; yalnızca modelin kendi sınırı kalır.",
+    opennessHint: "İlk üç düzeyde grafik anlatım, sahne kurma ve kaba sözler yasak kalır.",
     topP: "Odak (top_p)", maxTokens: "En fazla yanıt tokeni", history: "Geçmiş incelemesi",
     historyOff: "Kapalı", historySummary: "Özet", historyFull: "Tam",
     save: "Kaydet", reset: "Varsayılana dön", saved: "Kaydedildi.", failed: "Kaydetme başarısız.",
@@ -106,7 +112,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     promptEditable: "Bu metnin tamamı düzenlenebilir; sonraki mesaj onu aynen kullanır.",
     onlyHere: "Üye ve yönetici istemleri yalnızca burada saklanır. Eski yapay zeka kişiliği sekmesi kaldırıldı.",
     saveFailed: "Kaydetme başarısız:",
-    needsMigration: "Okuyucu ve açıklık alanları küçük bir migration gerektirir: supabase/migrations/20261213_0210_admin_audience_openness.sql dosyasını çalıştırın. Profilin geri kalanı kaydedildi.",
+    needsMigration: "Okuyucu ve açıklık alanları küçük bir migration gerektirir: supabase/migrations/20261214_1300_admin_openness_free.sql dosyasını çalıştırın. Profilin geri kalanı kaydedildi.",
   },
 };
 
@@ -230,8 +236,9 @@ export default function AssistantProfiles({ language }: { language: Language }) 
                   <option value="conservative">{t("opennessConservative")}</option>
                   <option value="clinical">{t("opennessClinical")}</option>
                   <option value="open">{t("opennessOpen")}</option>
+                  <option value="free">{t("opennessFree")}</option>
                 </select>
-                <small>{t("opennessHint")}</small>
+                <small>{profile.openness === "free" ? t("opennessFreeHint") : t("opennessHint")}</small>
               </label>
             </>
           )}

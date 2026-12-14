@@ -25,7 +25,14 @@ export type RouterLimits = { maxAttempts: number; maxKeysPerTarget: number };
  * A failed check drops the answer before it is shown and the next model is tried, silently.
  * When this is set the answer is collected first, then shown as one piece.
  */
-export type RouterOptions = { acceptText?: (text: string, messages: ModelMessage[]) => boolean };
+export type RouterOptions = {
+  acceptText?: (text: string, messages: ModelMessage[]) => boolean;
+  /**
+   * A rejected answer that is still usable when no model passes the check (an honest refusal).
+   * Without it a rejected answer is always dropped.
+   */
+  keepRejected?: (text: string) => boolean;
+};
 /** A Worker may only make a limited number of outgoing requests; each attempt costs about three. */
 export const DEFAULT_LIMITS: RouterLimits = { maxAttempts: 6, maxKeysPerTarget: 3 };
 
@@ -56,6 +63,8 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits: RouterLi
     let attempts = 0;
     let decryptFailures = 0;
     let emitted = false;
+    // The last rejected answer that is a real answer (an honest refusal): shown when nothing else passes.
+    let kept: (Completed & { target: Target; keyId: string; attempts: number }) | null = null;
     const guarded = onDelta ? (text: string) => { emitted = true; onDelta(text); } : undefined;
     const report = async (keyId: string, result: Parameters<RouterDeps["reportResult"]>[1]) => {
       try { await deps.reportResult(keyId, result); } catch { /* bookkeeping must never break an answer */ }
@@ -79,7 +88,11 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits: RouterLi
             // The answer is held back until the guard passes, so a wrong answer is never shown.
             const held = await deps.callOnce({ target, apiKey, messages, signal });
             await report(claim.id, { status: 200, tokens: held.usage.totalTokens });
-            if (!options.acceptText(held.text, messages)) break; // wrong language: try the next model
+            if (!options.acceptText(held.text, messages)) {
+              // Wrong language or broken text: try the next model. A refused request is kept aside.
+              if (options.keepRejected?.(held.text)) kept = { ...held, target, keyId: claim.id, attempts };
+              break;
+            }
             guarded?.(held.text);
             return { ...held, target, keyId: claim.id, attempts };
           }
@@ -96,6 +109,8 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits: RouterLi
       }
       if (attempts >= limits.maxAttempts) break;
     }
+    // Every model passed on the request: the honest refusal is the answer, not a general error.
+    if (kept) { guarded?.(kept.text); return kept; }
     if (attempts > 0 && decryptFailures === attempts) throw new ChatError(503, "AI_NOT_CONFIGURED");
     throw new ChatError(attempts === 0 ? 503 : 502, attempts === 0 ? "AI_NO_KEY_AVAILABLE" : "AI_ALL_PROVIDERS_FAILED");
   };

@@ -10,7 +10,7 @@ import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
 import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, styleInstructions } from "./lib/prompts";
 import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./lib/language";
-import { answerProblem } from "./lib/answerQuality";
+import { answerProblem, isRefusal } from "./lib/answerQuality";
 import { modelFingerprint } from "./lib/fingerprint";
 import { ChatError, executeChatTurn, prepareChatTurn, streamChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
 import { createRouter, type KeyClaim, type RouterDeps } from "./router";
@@ -107,6 +107,8 @@ ${languageRule}`);
     modelCredits,
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
     languagePolicy: (profile.data?.language_policy as string | null | undefined) ?? (legacy.data?.language_policy as string | null | undefined) ?? "user-language",
+    // Only the admin has a topic level; a member always gets the conservative member scope.
+    openness: kind === "admin" ? ((profile.data as { openness?: string | null } | null)?.openness ?? "conservative") : undefined,
     tuning: {
       // The owner may run hotter (more creative); members get a safer, more repeatable default.
       temperature: kind === "admin" ? clamp(profile.data?.temperature, 0, 2, 0.9) : clamp(profile.data?.temperature, 0, 2, 0.6),
@@ -251,6 +253,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   // no second language mixed in. A rejected answer is not shown; the next model in the chain tries.
   // This also means the answer is held back until it is complete, so a cut provider stream can be
   // replaced by another model instead of leaving half an answer on the screen.
+  const freeMode = runtime.openness === "free";
   const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
     acceptText: (text, messages) => {
       const lastUser = [...messages].reverse().find(item => item.role === "user")?.content ?? "";
@@ -259,6 +262,9 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       if (expected ? hasForeignSentence(text, expected) : hasMixedSentence(text)) return false;
       return answerProblem(text) === null;
     },
+    // On the free level a model may decline. The panel does not hide that: the next model in the
+    // chain gets the request, and when every model declines the honest refusal is the answer.
+    keepRejected: text => freeMode && isRefusal(text),
   });
   if (!isAdmin) {
     const { data: quotaRows, error: quotaError } = await svc.rpc(

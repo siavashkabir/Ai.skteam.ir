@@ -1446,3 +1446,31 @@ html, body { height: 100%; }
   .sidebar { visibility: hidden; transition: transform .2s ease, visibility .2s ease; }
   .sidebar.open { visibility: visible; }
 }
+
+/*
+ * The dark canvas runs to the very end of the document. The shell is dark, but the page itself still
+ * had the light paper colour: a short admin page left a wide white band under the last card.
+ */
+html, body, #root { background: #06111c; }
+html.theme-light, html.theme-light body, html.theme-light #root { background: var(--sk-bg, #f5f7fa); }
+.app-shell, .main-area { width: 100%; min-height: 100dvh; }
+
+/* The quota form of one member opens under that member's row, where the admin tapped. */
+.member-quota-panel {
+  margin: 4px 0 12px; padding: 12px;
+  border: 1px solid var(--line, rgba(127,127,127,.28));
+  border-radius: 14px;
+  background: var(--white, rgba(255,255,255,.04));
+  scroll-margin: 90px;
+}
+.member-quota-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.member-quota-head strong { font-size: 13px; }
+.member-quota-head small { color: var(--muted, #9ab4c2); font-size: 11px; }
+.member-quota-head button {
+  margin-inline-start: auto; display: grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 10px; cursor: pointer;
+  color: inherit; background: rgba(127,127,127,.14); border: 1px solid var(--line, rgba(127,127,127,.3));
+}
+@media (max-width: 700px) {
+  .rule-list.is-scroll > .member-quota-panel .member-quota-head button { min-height: 40px; }
+}

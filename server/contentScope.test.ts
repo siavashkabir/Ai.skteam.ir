@@ -39,6 +39,22 @@ describe("content scope per role", () => {
     }
   });
 
+  it("adds no panel limit on the free level, only the model's own limit stays", () => {
+    const free = pickContentScope("admin", { openness: "free" });
+    expect(free).toBe("");
+    expect(free).not.toContain("ممنوع");
+    expect(free).not.toContain("بالینی");
+    expect(free).not.toContain("غیرتحریک‌گرا");
+    // The owner's own words about the reader still pass through; they are not a filter.
+    expect(pickContentScope("admin", { openness: "free", audience: "مخاطب من بالای ۴۰ سال است" })).toBe("مخاطب و سن: مخاطب من بالای ۴۰ سال است");
+  });
+
+  it("never gives a member the free level", () => {
+    const member = pickContentScope("member", { openness: "free", audience: "بالای ۴۰ سال" });
+    expect(member).toBe(CONTENT_SCOPE_MEMBER);
+    expect(member).not.toContain("بالای ۴۰ سال");
+  });
+
   it("picks one scope by role and never mixes them", () => {
     // The admin scope always starts with the admin text, then the chosen level.
     expect(pickContentScope("admin").startsWith(CONTENT_SCOPE_ADMIN)).toBe(true);
