@@ -21,6 +21,8 @@ import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, logUsage } from "./turso";
 import { grantInviteReward } from "./lib/invite";
 import { attachmentContext } from "./lib/attachments";
+import { memoryBlock } from "./lib/memory";
+import { loadMemory, rememberMessage } from "./memoryRoutes";
 
 const MAX_MESSAGE_LENGTH = 50_000;
 
@@ -351,9 +353,20 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   const attachments = await attachmentContext(svc, session.user.id, body.attachmentIds).catch(() => "");
   const messageWithFiles = attachments ? `${message}\n\n${attachments}`.slice(0, MAX_MESSAGE_LENGTH) : message;
 
+  // A member has a small, private memory. It is added to THIS turn's prompt only, never to the
+  // cached role runtime, and it is saved from the member's own words.
+  let turnRuntime = runtime;
+  if (!isAdmin) {
+    const memory = await loadMemory(svc, session.user.id).catch(() => null);
+    if (memory?.enabled) {
+      if (memory.items.length > 0) turnRuntime = { ...runtime, systemPrompt: [runtime.systemPrompt, memoryBlock(memory.items)].filter(Boolean).join("\n\n") };
+      c.executionCtx.waitUntil(rememberMessage(svc, session.user.id, message));
+    }
+  }
+
   const prepared = await prepareChatTurn({
     store: supabaseStore(session, svc, isAdmin),
-    runtime,
+    runtime: turnRuntime,
     router,
     bypassBilling: isAdmin,
     body: {

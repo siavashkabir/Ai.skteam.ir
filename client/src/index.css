@@ -1611,3 +1611,22 @@ html.theme-light, html.theme-light body, html.theme-light #root { background: va
 .provider-warning { display: flex; align-items: center; gap: 8px; padding: 9px 12px; margin-bottom: 12px; border-radius: 10px; border: 1px solid #ffb45455; background: #ffb45414; color: #ffb454; font-size: 12.5px; }
 .auth-legal { margin: 10px 0 0; font-size: 11.5px; color: var(--muted-ink, #8ba7b6); text-align: center; }
 .auth-legal a { color: #5dd3bd; }
+
+/* ---- Model manager page and member memory ---- */
+.local-models-table { display: flex; flex-direction: column; border: 1px solid var(--line, #1f3442); border-radius: 12px; overflow: hidden; margin: 12px 0; }
+.local-models-head, .local-models-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr; gap: 10px; padding: 10px 12px; align-items: center; font-size: 12.5px; }
+.local-models-head { background: rgba(255,255,255,.03); font-size: 11px; color: var(--muted-ink, #8ba7b6); }
+.local-models-row { border-top: 1px solid var(--line, #1f3442); }
+.local-models-row strong { display: block; font-size: 13px; }
+.local-models-row small { font-size: 11px; color: var(--muted-ink, #8ba7b6); }
+.local-models-row .is-ok { color: #5dd3bd; }
+.local-models-row .is-partial { color: #ffb454; }
+.local-model-delete { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 1px solid #ff6b6b55; color: #ff8f8f; border-radius: 8px; padding: 5px 9px; cursor: pointer; font-size: 11.5px; }
+.local-model-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.local-model-field select, .local-model-field input { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line, #1f3442); background: rgba(0,0,0,.2); color: inherit; font-size: 12px; }
+.memory-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.memory-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line, #1f3442); border-radius: 9px; margin-top: 6px; font-size: 12.5px; }
+.memory-row > span:nth-child(2) { flex: 1; }
+.memory-kind { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line, #1f3442); color: var(--muted-ink, #8ba7b6); white-space: nowrap; }
+.memory-kind.name { border-color: #5dd3bd55; color: #5dd3bd; }
+.memory-kind.preference { border-color: #ffb45455; color: #ffb454; }

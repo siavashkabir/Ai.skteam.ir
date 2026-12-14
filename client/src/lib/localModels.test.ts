@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import {
+  CHUNK_BYTES, chunkCount, chunkRange, classifyLoadError, DEFAULT_LOCAL_MODEL_ID, findModel,
+  LOCAL_ERROR_FA, LOCAL_MODELS, missingChunks, modelBaseUrl, safeSourceBase,
+} from "./localModels";
+
+describe("local model catalog", () => {
+  it("starts with a light model that fits a phone", () => {
+    const model = findModel(DEFAULT_LOCAL_MODEL_ID);
+    expect(model.downloadMb).toBeLessThanOrEqual(400);
+    expect(model.ramGb).toBeLessThanOrEqual(4);
+    expect(model.recommended).toBe(true);
+  });
+
+  it("shows a size and a memory need for every model", () => {
+    for (const model of LOCAL_MODELS) {
+      expect(model.downloadMb).toBeGreaterThan(0);
+      expect(model.ramGb).toBeGreaterThan(0);
+    }
+  });
+
+  it("never lets a file pass through the panel upload path", () => {
+    expect(modelBaseUrl("m")).toMatch(/^https:\/\//);
+    expect(modelBaseUrl("m")).not.toContain("/api/");
+  });
+});
+
+describe("chunk plan", () => {
+  it("counts chunks and gives an inclusive last range", () => {
+    expect(chunkCount(10 * CHUNK_BYTES)).toBe(10);
+    expect(chunkCount(CHUNK_BYTES + 1)).toBe(2);
+    expect(chunkRange(1, CHUNK_BYTES + 10)).toEqual({ start: CHUNK_BYTES, end: CHUNK_BYTES + 9, length: 10 });
+    expect(chunkRange(5, 10)).toBeNull();
+  });
+
+  it("resumes with only the missing chunks", () => {
+    expect(missingChunks(3 * CHUNK_BYTES, [0, 2])).toEqual([1]);
+    expect(missingChunks(3 * CHUNK_BYTES, [0, 1, 2])).toEqual([]);
+  });
+});
+
+describe("download source", () => {
+  it("uses the mirror by default and accepts a custom https base", () => {
+    expect(safeSourceBase("")).toBe("https://hf-mirror.com");
+    expect(safeSourceBase("http://insecure.example.com")).toBe("https://hf-mirror.com");
+    expect(safeSourceBase("https://models.example.com/")).toBe("https://models.example.com");
+  });
+});
+
+describe("local errors", () => {
+  it("maps failures to a Persian sentence", () => {
+    expect(classifyLoadError("out of memory")).toBe("low-memory");
+    expect(classifyLoadError("Loading GPU shader modules failed")).toBe("shader");
+    expect(classifyLoadError("x", false)).toBe("offline");
+    for (const sentence of Object.values(LOCAL_ERROR_FA)) expect(sentence).toMatch(/[\u0600-\u06FF]/);
+  });
+});

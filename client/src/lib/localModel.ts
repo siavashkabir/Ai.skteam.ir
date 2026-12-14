@@ -1,55 +1,99 @@
 /** Browser-local model: runs in the tab with WebGPU, needs no key and no credits. */
+import { DEFAULT_LOCAL_MODEL_ID, findModel, safeSourceBase, type LocalErrorCode } from "./localModels";
+import { downloadModel, modelStatus } from "./modelStore";
+
+export { LOCAL_ERROR_FA, LOCAL_MODELS, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase } from "./localModels";
 
 export type LocalSupport = {
   supported: boolean;
   reason: "ready" | "no-webgpu" | "old-browser" | "insecure" | "unsupported-browser";
-  modelId: string;
-  downloadMb: number;
   label: string;
 };
 
-/** A small 1.5B model keeps the first download near 1 GB, which is shown before it starts. */
-export const LOCAL_MODEL_ID = "Llama-3.2-1B-Instruct-q4f16_1-MLC";
-export const LOCAL_MODEL_DOWNLOAD_MB = 880;
+export const LOCAL_SELECTED_MODEL_KEY = "sk.local-model.selected";
+export const LOCAL_MODEL_SOURCE_STORAGE = "sk.local-model.source";
 
-/**
- * Chrome on a recent desktop or Android is the safe set for WebGPU.
- * Firefox, Safari and old Chrome builds hide the option instead of failing later.
- */
+/** Chrome on a recent desktop or Android is the safe set for WebGPU. */
 export function detectLocalSupport(): LocalSupport {
-  const base = { modelId: LOCAL_MODEL_ID, downloadMb: LOCAL_MODEL_DOWNLOAD_MB, label: "Llama 3.2 1B روی دستگاه" };
-  if (typeof navigator === "undefined") return { ...base, supported: false, reason: "unsupported-browser" };
+  if (typeof navigator === "undefined") return { supported: false, reason: "unsupported-browser", label: "مرورگر ناشناس" };
   const ua = navigator.userAgent;
   const isChrome = /Chrome\/|CriOS\//.test(ua) && !/Edg\/|OPR\/|Firefox\//.test(ua);
-  if (!isChrome) return { ...base, supported: false, reason: "unsupported-browser" };
+  if (!isChrome) return { supported: false, reason: "unsupported-browser", label: "مرورگر پشتیبانی‌نشده" };
   const version = Number(/Chrome\/(\d+)/.exec(ua)?.[1] ?? /CriOS\/(\d+)/.exec(ua)?.[1] ?? 0);
-  if (version > 0 && version < 113) return { ...base, supported: false, reason: "old-browser" };
-  if (!window.isSecureContext) return { ...base, supported: false, reason: "insecure" };
-  if (!("gpu" in navigator)) return { ...base, supported: false, reason: "no-webgpu" };
-  return { ...base, supported: true, reason: "ready" };
+  if (version > 0 && version < 113) return { supported: false, reason: "old-browser", label: "کروم قدیمی" };
+  if (!window.isSecureContext) return { supported: false, reason: "insecure", label: "اتصال ناامن" };
+  if (!("gpu" in navigator)) return { supported: false, reason: "no-webgpu", label: "بدون WebGPU" };
+  return { supported: true, reason: "ready", label: "آماده" };
 }
 
 export type LocalMessage = { role: "system" | "user" | "assistant"; content: string };
 export type LocalEngine = { ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
-
 type ProgressCallback = (percent: number, text: string) => void;
 
+/** Registers the worker that serves the saved chunks to WebLLM. Safe to call many times. */
+export async function registerModelCacheWorker(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  try { await navigator.serviceWorker.register("/model-cache-sw.js"); } catch { /* the panel still works without it */ }
+}
+
+export function selectedModelId(): string {
+  const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_SELECTED_MODEL_KEY);
+  return findModel(stored).id;
+}
+
+function isShaderFailure(message: string): boolean {
+  return /shader/i.test(message);
+}
+
 /**
- * Loads WebLLM only when the member turns the local model on. The import stays out of the app
- * bundle: a member on an old device never downloads it.
+ * Downloads the missing chunks first, then loads WebLLM. The chunks live apart from the GPU shader
+ * cache, so a shader crash never deletes the downloaded model: the next try resumes from what is on
+ * the device, and the second load reuses the compiled shaders.
  */
-export async function createLocalEngine(onProgress: ProgressCallback): Promise<LocalEngine> {
+export async function createLocalEngine(modelId: string, onProgress: ProgressCallback): Promise<LocalEngine> {
+  const model = findModel(modelId);
+  const preferred = (typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_MODEL_SOURCE_STORAGE)) || null;
+  const base = safeSourceBase(preferred);
+  await registerModelCacheWorker();
+
+  const status = await modelStatus(model.id).catch(() => null);
+  if (!status?.complete) {
+    onProgress(0, `در حال دانلود ${model.label}…`);
+    await downloadModel(model.id, base, info => {
+      onProgress(info.percent, info.resumed
+        ? `ادامهٔ دانلود از ${Math.round(info.downloaded / (1024 * 1024))} مگابایت…`
+        : `دانلود ${Math.round(info.downloaded / (1024 * 1024))} از ${Math.round(info.total / (1024 * 1024))} مگابایت…`);
+    });
+  }
+
   const url = "https://esm.run/@mlc-ai/web-llm@0.2.79";
   const module = await import(/* @vite-ignore */ url) as {
-    CreateMLCEngine: (model: string, options?: { initProgressCallback?: (report: { progress?: number; text?: string }) => void }) => Promise<{
+    CreateMLCEngine: (model: string, options?: {
+      initProgressCallback?: (report: { progress?: number; text?: string }) => void;
+      appConfig?: { useIndexedDBCache?: boolean };
+    }) => Promise<{
       chat: { completions: { create: (request: { messages: LocalMessage[]; stream: true; temperature?: number; max_tokens?: number }) => Promise<AsyncIterable<{ choices: Array<{ delta?: { content?: string } }> }>> } };
       unload?: () => Promise<void>;
     }>;
   };
-  onProgress(0, "در حال آماده‌سازی موتور محلی…");
-  const engine = await module.CreateMLCEngine(LOCAL_MODEL_ID, {
-    initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال دانلود مدل…"),
+
+  const load = async (useIndexedDBCache: boolean) => module.CreateMLCEngine(model.id, {
+    appConfig: { useIndexedDBCache },
+    initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال آماده‌سازی مدل…"),
   });
+
+  onProgress(0, "در حال آماده‌سازی موتور محلی…");
+  let engine;
+  try {
+    engine = await load(true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A shader failure is not a download failure: retry once, keep every stored chunk.
+    if (!isShaderFailure(message)) throw error;
+    onProgress(0, "شیدر GPU یک بار دیگر کامپایل می‌شود…");
+    engine = await load(false);
+  }
+
   return {
     async ask(messages, onDelta) {
       const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 1024 });
@@ -64,3 +108,5 @@ export async function createLocalEngine(onProgress: ProgressCallback): Promise<L
     },
   };
 }
+
+export type { LocalErrorCode };
