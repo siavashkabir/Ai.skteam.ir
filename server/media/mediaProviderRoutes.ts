@@ -7,6 +7,7 @@ import { validateEndpoint } from "../lib/providers";
 import { addProviderKey } from "../providerKeys";
 import { adapterFor, generateMedia, MEDIA_ADAPTERS, MEDIA_KINDS, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { testMediaConnection } from "./mediaTest";
+import { isAdminRole } from "../lib/roles";
 
 const isKind = (value: unknown): value is MediaKind => typeof value === "string" && (MEDIA_KINDS as string[]).includes(value);
 
@@ -153,14 +154,19 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
 
     const { data: connections } = await svc
       .from("provider_connections")
-      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
       .eq("enabled", true)
       .limit(100);
+    // A member may only use a gateway the owner switched to "برای عضوها".
+    const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    const isAdmin = isAdminRole((profile as { role?: string | null } | null)?.role);
+    const usable = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean }>)
+      .filter(connection => isAdmin || connection.member_visible === true);
     const result = await generateMedia(svc, {
       kind,
       prompt: String(job.prompt ?? ""),
       spec: (job.params ?? {}) as Record<string, unknown>,
-      connections: (connections ?? []) as MediaConnection[],
+      connections: usable,
     });
 
     if (!result.ok) {

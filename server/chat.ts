@@ -9,7 +9,7 @@ import { makeTitle } from "./lib/chatContext";
 import type { ModelMessage } from "./lib/chatContext";
 import { modelTagText, tagForRole } from "./lib/modelTag";
 import { sseMessage } from "./lib/sse";
-import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
+import { chainFromDefaults, chainFromRows, filterMemberChain, type ChainRow, type ProviderRow } from "./lib/providers";
 import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, stripIdentityTail, styleInstructions } from "./lib/prompts";
 import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./lib/language";
 import { answerProblem, isRefusal } from "./lib/answerQuality";
@@ -66,6 +66,12 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     // Nothing configured in the fallback chain yet: use every enabled provider's default model.
     const { data: providers } = await svc.from("provider_connections").select("id,provider_name,endpoint,default_model,enabled").eq("enabled", true).order("created_at", { ascending: true }).limit(50);
     chain = chainFromDefaults((providers ?? []) as ProviderRow[]);
+  }
+  // A member may only use a gateway the owner switched to "برای عضوها".
+  if (kind === "member" && chain.length > 0) {
+    const allowed = await svc.from("provider_connections").select("id").eq("member_visible", true).limit(100);
+    // An older database has no such column; then the owner's chain is used as before.
+    if (!allowed.error) chain = filterMemberChain(chain, new Set((allowed.data ?? []).map(row => String((row as { id: string }).id))));
   }
   const profileText = pickProfileText(kind, profile.data, kind === "admin" ? legacy.data : null);
   const style = styleInstructions({

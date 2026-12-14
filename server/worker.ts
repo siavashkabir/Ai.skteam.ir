@@ -40,6 +40,7 @@ import { registerPushRoutes } from "./push/pushRoutes";
 import { registerSearchRoutes } from "./searchRoutes";
 import { registerSessionRoutes } from "./sessionRoutes";
 import { registerBackupRoutes } from "./backupRoutes";
+import { registerShareRoutes } from "./shareRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 import { cleanupOldJobs } from "./jobRunner";
 import { createServiceRoleClient } from "./supabase";
@@ -135,6 +136,7 @@ registerPushRoutes(app);
 registerSearchRoutes(app);
 registerSessionRoutes(app);
 registerBackupRoutes(app);
+registerShareRoutes(app);
 // Registered last so it can see every route above it.
 registerAdminHealthRoutes(app);
 

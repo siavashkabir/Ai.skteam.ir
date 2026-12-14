@@ -26,6 +26,7 @@ import GlobalSearch from "@/components/search/GlobalSearch";
 import SessionsPanel from "@/components/account/SessionsPanel";
 import DailyCapCard from "@/components/account/DailyCapCard";
 import BackupButton from "@/components/admin/BackupButton";
+import MemberImageStudio from "@/components/media/MemberImageStudio";
 import { startSessionHeartbeat } from "@/lib/session";
 import {
   Activity,
@@ -832,7 +833,7 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
       )}
       <ShortcutBar />
       <GlobalSearch />
-      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && <UnifiedStudio language={language} initialMode="image" />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
+      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && (isAdmin ? <UnifiedStudio language={language} initialMode="image" /> : <MemberImageStudio />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

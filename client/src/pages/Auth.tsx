@@ -56,6 +56,9 @@ export default function AuthPage({ initialMode }: Props) {
         <button className="auth-switch" type="button" onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setNotice(""); }}>
           {mode === "signin" ? "حساب ندارید؟ ثبت‌نام کنید" : "قبلاً ثبت‌نام کرده‌اید؟ وارد شوید"}
         </button>
+        <p className="auth-legal">
+          با ساخت حساب، <a href="/terms">تعرفه، شرایط استفاده و قوانین محتوا</a> را می‌پذیرید.
+        </p>
       </section>
     </main>
   );

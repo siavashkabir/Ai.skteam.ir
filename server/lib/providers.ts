@@ -30,6 +30,14 @@ export function chainFromDefaults(providers: ProviderRow[]): Target[] {
   return dedupe(providers.filter(p => p.enabled && p.endpoint && p.default_model).map(p => ({ providerId: p.id, provider: p.provider_name, endpoint: normalizeEndpoint(p.endpoint!), model: p.default_model! })));
 }
 
+/**
+ * A member may only use a gateway the owner switched to "برای عضوها". A gateway that is not in the
+ * allowed set is dropped, so a member can never reach an admin-only provider.
+ */
+export function filterMemberChain(chain: Target[], allowedProviderIds: Set<string>): Target[] {
+  return chain.filter(target => allowedProviderIds.has(target.providerId));
+}
+
 /** Only https endpoints on public host names (no localhost, private or literal IP addresses). */
 export function validateEndpoint(value: string): string | null {
   let url: URL;

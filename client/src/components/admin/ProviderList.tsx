@@ -22,6 +22,7 @@ export type ProviderRow = {
   lastError: string | null;
   lastTestedAt: string | null;
   keyConfigured: boolean;
+  memberVisible: boolean;
 };
 
 type SortKey = "providerName" | "healthStatus" | "lastTestedAt";
@@ -104,6 +105,17 @@ export default function ProviderList({ onAdd, language = "fa" }: Props) {
     }
   }
 
+  // "فقط مدیر" or "برای عضوها". The default is admin only.
+  async function toggleMember(id: string, next: boolean) {
+    setBusy((prev) => ({ ...prev, [id]: true }));
+    try {
+      await authenticatedFetch(`/api/admin/providers/${id}`, { method: "PATCH", body: JSON.stringify({ memberVisible: next }) });
+      await load();
+    } finally {
+      setBusy((prev) => ({ ...prev, [id]: false }));
+    }
+  }
+
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortAsc((v) => !v);
     else {
@@ -171,6 +183,13 @@ export default function ProviderList({ onAdd, language = "fa" }: Props) {
       </div>
 
       {error && <div style={{ color: "var(--sk-error)", fontSize: 13, marginBottom: 12 }}>{error}</div>}
+
+      {providers.some(p => p.memberVisible && !p.keyConfigured) && (
+        <div className="provider-warning" role="alert">
+          <AlertTriangle size={15} />
+          <span>این درگاه روی «برای عضوها» است ولی کلید سالم ندارد: {providers.filter(p => p.memberVisible && !p.keyConfigured).map(p => p.displayName || p.providerName).join("، ")}</span>
+        </div>
+      )}
 
       {sorted.length === 0 && !loading && (
         <div className="sk-empty">
@@ -248,7 +267,24 @@ export default function ProviderList({ onAdd, language = "fa" }: Props) {
                       : "—"}
                   </td>
                   <td style={{ padding: "10px 10px" }}>
-                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      <button
+                        title={p.memberVisible ? t("برای عضوها", "Members", "Üyeler") : t("فقط مدیر", "Admin only", "Yalnız yönetici")}
+                        disabled={busy[p.id]}
+                        onClick={() => void toggleMember(p.id, !p.memberVisible)}
+                        style={{
+                          background: p.memberVisible ? "rgba(93,211,189,.16)" : "var(--sk-surface-2)",
+                          border: `1px solid ${p.memberVisible ? "var(--sk-success)" : "var(--sk-border)"}`,
+                          borderRadius: "var(--sk-radius-chip)",
+                          padding: "5px 8px",
+                          cursor: "pointer",
+                          color: p.memberVisible ? "var(--sk-success)" : "var(--sk-text-dim)",
+                          fontSize: 11,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {p.memberVisible ? t("برای عضوها", "Members", "Üyeler") : t("فقط مدیر", "Admin only", "Yalnız yönetici")}
+                      </button>
                       <button
                         title={t("تست", "Test", "Test")}
                         disabled={busy[p.id]}

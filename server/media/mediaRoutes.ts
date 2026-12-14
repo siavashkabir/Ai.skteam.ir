@@ -4,6 +4,7 @@ import type { AppEnv } from "../env";
 import { env } from "../env";
 import { isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
+import { mediaChain, type MediaConnection, type MediaKind } from "./mediaProviders";
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -20,6 +21,31 @@ function serviceClient() {
 }
 
 export function registerMediaRoutes(app: Hono<AppEnv>): void {
+  // "Can this panel make an image right now?" A member gets a clear Persian sentence, not a blank page.
+  app.get("/api/media/ready", async (c) => {
+    await requireUser(c);
+    const kind = c.req.query("kind") ?? "image";
+    if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+    const svc = serviceClient();
+    if (!svc) return c.json({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
+    const { data: connections } = await svc
+      .from("provider_connections")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
+      .eq("enabled", true)
+      .limit(100);
+    // The cost module names kinds "image.generate"; the adapter chain uses the short name.
+    const shortKind = kind.split(".")[0] as MediaKind;
+    const chain = mediaChain((connections ?? []) as MediaConnection[], shortKind);
+    if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER" });
+    const { data: keys } = await svc
+      .from("ai_provider_keys")
+      .select("provider_connection_id,status")
+      .in("provider_connection_id", chain.map(item => item.id))
+      .eq("status", "active")
+      .limit(500);
+    if ((keys ?? []).length === 0) return c.json({ ready: false, reason: "NO_MEDIA_KEY" });
+    return c.json({ ready: true, reason: null });
+  });
   app.get("/api/media/jobs", async (c) => {
     const auth = await requireUser(c);
     const { data, error } = await auth.client

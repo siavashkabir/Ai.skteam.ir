@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ArchiveRestore, Check, CheckCheck, Copy, FileText, Image as ImageIcon, Menu, MessageSquare, Mic,
-  Paperclip, Pencil, Plus, RefreshCw, Search, Send, Smartphone, Square, Trash2, X,
+  Paperclip, Pencil, Plus, RefreshCw, Search, Send, Share2, Smartphone, Square, Trash2, X,
 } from "lucide-react";
 import { Streamdown } from "streamdown";
 import { supabase } from "@/lib/supabase";
@@ -12,6 +12,7 @@ import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/uploa
 import ChatMascot from "./ChatMascot";
 import RobotAvatar from "./RobotAvatar";
 import LocalModelPanel from "./LocalModelPanel";
+import ShareDialog from "./ShareDialog";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
 import { nextStep, prefersReducedMotion, takeChars } from "@/lib/typewriter";
@@ -146,6 +147,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
+  const [shareOpen, setShareOpen] = useState(false);
   const [mountedAt] = useState(() => Date.now());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -607,6 +609,11 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
         <div className="skc-top">
           <button className="skc-icon skc-only-mobile" aria-label={t("menu")} onClick={() => setSidebarOpen(true)}><Menu size={18} /></button>
           <strong dir="auto">{conversations.find(c => c.id === activeId)?.title ?? t("newChat")}</strong>
+          {activeId && (
+            <button className="skc-icon" aria-label="اشتراک گذاشتن گفتگو" title="اشتراک گذاشتن" onClick={() => setShareOpen(true)}>
+              <Share2 size={17} />
+            </button>
+          )}
           {sending && <span className="skc-typing" role="status" aria-live="polite"><i /><i /><i /><span>{t("thinking")}</span></span>}
           <ChatMascot mood={mood} language={language} greetKey={`${activeId ?? "new"}-${mountedAt}`} />
         </div>
@@ -724,6 +731,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
           </div>
         </div>
       </section>
+      {shareOpen && activeId && <ShareDialog conversationId={activeId} onClose={() => setShareOpen(false)} />}
     </div>
   );
 }

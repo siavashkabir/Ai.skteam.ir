@@ -25,6 +25,7 @@ type ProviderInput = {
   defaultModel?: unknown;
   apiKey?: unknown;
   enabled?: unknown;
+  memberVisible?: unknown;
   monthlyLimitTokens?: unknown;
   monthlyLimitUsd?: unknown;
 };
@@ -48,6 +49,8 @@ function publicProvider(row: Record<string, unknown>, counts?: KeyCounts) {
     lastError: row.last_error, lastTestedAt: row.last_tested_at, usageTokens: row.usage_tokens ?? 0,
     usageAmountMinor: row.usage_amount_minor ?? 0, usageResetAt: row.usage_reset_at, lastUsageAt: row.last_usage_at,
     keyConfigured: (keys?.total ?? 0) > 0 || Boolean(row.secret_ref), keyCount: keys?.total ?? 0, activeKeyCount: keys?.active ?? 0, metadata: row.metadata ?? {},
+    // false = "فقط مدیر". The panel warns when this is true but no key is healthy.
+    memberVisible: row.member_visible === true,
   };
 }
 
@@ -134,7 +137,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   app.get("/api/admin/providers", async c => {
     const auth = await requireAdmin(c);
-    const { data, error } = await auth.client.from("provider_connections").select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").order("created_at", { ascending: true }).limit(100);
+    const { data, error } = await auth.client.from("provider_connections").select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,member_visible,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").order("created_at", { ascending: true }).limit(100);
     if (error) return c.json({ error: "PROVIDERS_READ_FAILED" }, 502);
     const counts = await keyCounts(auth.client);
     return c.json({ providers: (data ?? []).map(row => publicProvider(row, counts)), supportedProviders: BUILTIN_PROVIDERS });
@@ -178,13 +181,14 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     if (typeof body.apiType === "string") patch.api_type = body.apiType.trim();
     if (typeof body.defaultModel === "string") patch.default_model = body.defaultModel.trim() || null;
     if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+    if (typeof body.memberVisible === "boolean") patch.member_visible = body.memberVisible;
     const newApiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
     if (newApiKey && (!env.SUPABASE_URL?.trim() || !env.SUPABASE_SERVICE_ROLE_KEY?.trim())) return c.json({ error: "SERVICE_ROLE_NOT_CONFIGURED" }, 503);
     if (newApiKey && !env.SK_PROVIDER_ENCRYPTION_KEY?.trim()) return c.json({ error: "PROVIDER_ENCRYPTION_NOT_CONFIGURED" }, 503);
     const keyService = newApiKey ? createServiceRoleClient() : null;
     if (body.monthlyLimitTokens !== undefined || body.monthlyLimitUsd !== undefined) patch.metadata = { monthlyLimitTokens: safeLimit(body.monthlyLimitTokens), monthlyLimitUsd: typeof body.monthlyLimitUsd === "number" && body.monthlyLimitUsd >= 0 ? body.monthlyLimitUsd : null };
     if (!Object.keys(patch).length && !newApiKey) return c.json({ error: "NO_PROVIDER_CHANGES" }, 400);
-    const { data, error } = await auth.client.from("provider_connections").update(Object.keys(patch).length ? patch : { health_status: "configured" }).eq("id", c.req.param("id")).select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").limit(1).single();
+    const { data, error } = await auth.client.from("provider_connections").update(Object.keys(patch).length ? patch : { health_status: "configured" }).eq("id", c.req.param("id")).select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,member_visible,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").limit(1).single();
     if (error || !data) return c.json({ error: "PROVIDER_UPDATE_FAILED" }, 404);
     if (newApiKey) {
       // A key sent here is ADDED to the provider's key pool (use /api/admin/provider-keys to manage the pool).

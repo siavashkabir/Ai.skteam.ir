@@ -33,7 +33,7 @@ describe("technical SEO of the released files", () => {
     expect(html).toContain('property="og:image:alt"');
   });
 
-  it("has exactly the six public pages plus the invite page", () => {
-    expect([...PUBLIC_PATHS].sort()).toEqual(["/about", "/coding", "/faq", "/features", "/invite", "/media", "/pricing"]);
+  it("has exactly the public pages plus the invite and terms pages", () => {
+    expect([...PUBLIC_PATHS].sort()).toEqual(["/about", "/coding", "/faq", "/features", "/invite", "/media", "/pricing", "/terms"]);
   });
 });

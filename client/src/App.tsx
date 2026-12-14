@@ -16,6 +16,7 @@ import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import RobotAvatar from "./components/chat/RobotAvatar";
 import BrandTypeLine from "./components/ui/BrandTypeLine";
 import OfflineGate from "./components/system/OfflineGate";
+import SharedConversation from "./pages/SharedConversation";
 
 // NOTE: About pages
 // - When the app has many pages, lazy-load them instead of importing each one above:
@@ -68,6 +69,8 @@ function AuthGate() {
   // The route lives outside wouter: public pages never depend on the session.
   const pathname = typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
   const isPublicPage = PUBLIC_PATHS.includes(pathname);
+  // A shared conversation is public and read-only: no sign-in, no panel.
+  const shareToken = pathname.startsWith("/share/") ? pathname.slice("/share/".length) : "";
 
   // A ?ref= code is kept until sign-up finishes, so the invite is not lost.
   useEffect(() => {
@@ -101,6 +104,7 @@ function AuthGate() {
     return () => { mounted = false; listener.subscription.unsubscribe(); };
   }, []);
 
+  if (shareToken) return <SharedConversation token={shareToken} />;
   if (loading) return <div className="auth-shell"><div className="auth-card sk-wait-card"><span className="auth-mascot"><RobotAvatar size={64} /></span><span className="eyebrow">دستیار هوشمند SK</span><BrandTypeLine text="دستیار هوشمند پنل SK Team" /><h1>در حال بررسی نشست…</h1></div></div>;
   // Public pages carry their own title, description and JSON-LD; the panel and the sign-in page
   // tell search engines not to index them.
