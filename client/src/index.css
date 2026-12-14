@@ -1415,3 +1415,34 @@ html, body { height: 100%; }
 .coding-group-body, .coding-think-body { flex: 0 0 auto; }
 .coding-two > div { min-height: 0; }
 .coding-preview p { line-height: 1.85; }
+
+/* --- Chat page fit: the list scrolls, the composer is always visible --- */
+/* The local model card is one small row now; the body opens only when the member asks. */
+.local-model-card { padding: 4px 8px; margin-bottom: 6px; border-radius: 12px; }
+.local-model-head { align-items: center; gap: 8px; }
+.local-model-head strong { font-size: 12px; }
+.local-model-size { font-size: 10.5px; opacity: .65; margin: 0; white-space: nowrap; }
+.local-model-toggle { min-height: 30px; padding: 0 10px; font-size: 11px; margin-inline-start: auto; }
+.local-model-body { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.local-model-lead { margin: 0; font-size: 11px; line-height: 1.7; opacity: .75; }
+.local-model-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.local-model-start { min-height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--sk-border, rgba(127,127,127,.3)); background: rgba(255,255,255,.06); color: inherit; font-size: 12px; cursor: pointer; }
+.local-model-chat { max-height: 220px; overflow: auto; }
+@media (max-width: 850px) { .local-model-toggle, .local-model-start { min-height: 40px; } }
+
+/* The chat fills the page: fixed top bar, one scrolling message list, a composer that stays. */
+.skc-shell { height: calc(100dvh - 136px); min-height: 0; }
+.skc-main { min-height: 0; }
+.skc-top { flex: 0 0 auto; }
+.skc-scroll { flex: 1 1 auto; min-height: 0; }
+.skc-composer-wrap { flex: 0 0 auto; }
+@media (max-width: 860px) {
+  .skc-shell { height: calc(100dvh - 128px); min-height: 0; }
+  .skc-composer-wrap { position: static; }
+}
+
+/* A closed side drawer leaves no sliver on the screen. */
+@media (max-width: 850px) {
+  .sidebar { visibility: hidden; transition: transform .2s ease, visibility .2s ease; }
+  .sidebar.open { visibility: visible; }
+}

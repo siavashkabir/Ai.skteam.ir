@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppEnv } from "./env";
 import { allow, isUuid, readBody, requireMember, type Session } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
+import { env } from "./env";
+import { isAdminRole, shouldPromoteOwner } from "./lib/roles";
 import { makeTitle } from "./lib/chatContext";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
@@ -238,8 +240,13 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     .eq("id", session.user.id)
     .maybeSingle();
   // The profile (and its prompt) is picked from the ROLE in the database, not from the request.
-  const role = memberProfile?.role;
-  const isAdmin = role === "super_admin" || role === "admin";
+  let role = memberProfile?.role ?? null;
+  // The panel owner can never fall back to a member prompt: a wrong row is repaired right here.
+  if (shouldPromoteOwner({ role, email: session.user.email, ownerEmail: env.OWNER_EMAIL })) {
+    await svc.from("profiles").update({ role: "super_admin" }).eq("id", session.user.id);
+    role = "super_admin";
+  }
+  const isAdmin = isAdminRole(role);
   const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
   // A member never receives an answer in the wrong language, but the check costs streaming: it holds
   // the whole answer back. Only a fixed panel language needs it; "user-language" streams normally.
@@ -416,7 +423,7 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    const isAdmin = profile?.role === "super_admin" || profile?.role === "admin";
+    const isAdmin = isAdminRole(profile?.role) || shouldPromoteOwner({ role: profile?.role, email: session.user.email, ownerEmail: env.OWNER_EMAIL });
     const runtime = await loadRuntime(svc, "chat", isAdmin ? "admin" : "member").catch(() => null);
     const head = runtime?.chain[0]?.model ?? null;
     return c.json({ fingerprint: head ? modelFingerprint(head) : null });

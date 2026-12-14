@@ -8,6 +8,7 @@ import { cacheInvalidate, cacheSet, usageBreakdown, usageBreakdownForUser } from
 import { routingPolicyForSave } from "./lib/routing";
 import { summarizeUsage } from "./lib/usageSummary";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
+import { profileFields } from "./lib/profileFields";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { listProviderModels } from "./providers/modelList";
 import { ROUTING_CATEGORIES, normalizeCategory, type RoutingCategory } from "./lib/categories";
@@ -300,8 +301,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const tone = typeof body.tone === "string" ? body.tone.trim().slice(0, 40) : "friendly";
     const historyMode = body.historyMode === "off" || body.historyMode === "full" ? body.historyMode : "summary";
     // Audience and openness exist only for the admin chat; a member row is always cleared.
-    const audience = kind === "admin" && typeof body.audience === "string" ? body.audience.trim().slice(0, 300) : "";
-    const openness = kind === "admin" && (body.openness === "clinical" || body.openness === "open") ? body.openness : "conservative";
+    const { audience, openness } = profileFields(kind, body);
     const patch: Record<string, unknown> = {
       update_at_placeholder: undefined,
       kind,

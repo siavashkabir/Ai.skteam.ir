@@ -24,6 +24,8 @@ SUPABASE_URL = "https://zasqolekyoysocfbgtqe.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inphc3FvbGVreW95c29jZmJndHFlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1Nzk1MjYsImV4cCI6MjExMjE1NTUyNn0.PsilJKg-9BLiOj2vbd_yMAgOD7xEcuhBrc768kbZS8A"
 SK_REQUIRE_ADMIN_MFA = "false"
 SK_MAX_OUTPUT_TOKENS = "2048"
+# صاحب پنل: اگر ردیف profiles.role او «member» باشد، در نخستین پیام به super_admin اصلاح می‌شود.
+OWNER_EMAIL = "siavashkabir.sk@gmail.com"
 TURSO_DATABASE_URL = ""
 
 [ai]

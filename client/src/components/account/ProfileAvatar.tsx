@@ -97,7 +97,9 @@ export function Avatar({ fileId, name, size = 36, className = "" }: { fileId: st
 
   return (
     <span className={`sk-avatar ${className}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden={url ? undefined : true}>
-      {url ? <img src={url} alt={name ?? ""} /> : fileId ? null : <RobotAvatar size={size} />}
+      {/* The robot stays as the base, so a loading picture never shows an empty coloured circle. */}
+      {!url && <RobotAvatar size={size} />}
+      {url && <img src={url} alt={name ?? ""} />}
     </span>
   );
 }

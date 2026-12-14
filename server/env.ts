@@ -9,6 +9,8 @@ export interface Env {
   SK_RUNNER_SECRET?: string;
   SK_REQUIRE_ADMIN_MFA?: string;
   SK_MAX_OUTPUT_TOKENS?: string;
+  /** The panel owner. If the row still says member, the role is repaired on the next message. */
+  OWNER_EMAIL?: string;
   /** Turso (libSQL) for usage logs and the model/config cache. Optional: without it logging and caching are skipped. */
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;

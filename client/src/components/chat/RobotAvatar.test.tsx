@@ -22,10 +22,12 @@ describe("robot avatar", () => {
     expect(html).not.toContain("سیاوش");
   });
 
-  it("keeps the real picture when the account has one", () => {
+  it("keeps a real picture on top of the robot base", () => {
     const html = renderToStaticMarkup(<Avatar fileId="file-1" name="سیاوش" size={40} />);
-    // The picture URL loads in the browser; the letter and the robot must not replace it.
-    expect(html).not.toContain("sk-robot-avatar");
+    // The robot is only the base layer; the picture replaces it as soon as its link is ready.
+    expect(html).not.toContain("سیاوش");
+    const css = readFileSync(path.resolve(import.meta.dirname, "../../index.css"), "utf8");
+    expect(css).toContain(".sk-avatar img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }");
   });
 
   it("keeps the header picture a square circle that never stretches", () => {

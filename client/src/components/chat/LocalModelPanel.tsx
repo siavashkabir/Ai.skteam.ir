@@ -10,7 +10,7 @@ const strings: Record<Language, Record<string, string>> = {
     lead: "پاسخ‌ها در همین مرورگر و با WebGPU ساخته می‌شوند. بدون کلید، بدون اعتبار و بدون ارسال متن به سرور.",
     size: "دانلود اولیه حدود",
     start: "روشن کردن مدل محلی",
-    stop: "خاموش کردن",
+    stop: "خاموش کردن", open: "جزئیات", close: "بستن",
     placeholder: "یک پرسش کوتاه بنویسید…",
     send: "پرسش از مدل محلی",
     loading: "در حال آماده‌سازی",
@@ -26,7 +26,7 @@ const strings: Record<Language, Record<string, string>> = {
     lead: "Answers run in this browser with WebGPU. No key, no credits, and your text is not sent to the server.",
     size: "First download about",
     start: "Turn on the local model",
-    stop: "Turn off",
+    stop: "Turn off", open: "Details", close: "Close",
     placeholder: "Ask a short question…",
     send: "Ask the local model",
     loading: "Preparing",
@@ -42,7 +42,7 @@ const strings: Record<Language, Record<string, string>> = {
     lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir. Anahtar yok, kredi yok; metin sunucuya gitmez.",
     size: "İlk indirme yaklaşık",
     start: "Yerel modeli aç",
-    stop: "Kapat",
+    stop: "Kapat", open: "Ayrıntılar", close: "Kapat",
     placeholder: "Kısa bir soru yazın…",
     send: "Yerel modele sor",
     loading: "Hazırlanıyor",
@@ -121,26 +121,31 @@ export default function LocalModelPanel({ language }: { language: Language }) {
   };
 
   return (
-    <div className="local-model-card">
+    <div className={`local-model-card${open ? " is-open" : ""}`}>
       <div className="local-model-head">
-        <div>
-          <strong><Cpu size={15} /> {t.title}</strong>
-          <small><ShieldCheck size={13} /> {t.lead}</small>
-        </div>
-        <button type="button" className="local-model-toggle" onClick={() => (engine ? (setEngine(null), setOpen(false)) : (setOpen(true), void start()))}>
-          {engine ? t.stop : open ? t.loading : t.start}
+        <strong><Cpu size={15} /> {t.title}</strong>
+        <span className="local-model-size">{Math.round(support.downloadMb)} MB</span>
+        <button type="button" className="local-model-toggle" aria-expanded={open}
+          onClick={() => { if (engine) { setEngine(null); setOpen(false); return; } setOpen(value => !value); }}>
+          {engine ? t.stop : open ? t.close : t.open}
         </button>
       </div>
-      {!engine && !progress && (
-        <p className="local-model-size">{t.size} {Math.round(support.downloadMb)} MB · {support.label}</p>
-      )}
-      {progress && (
-        <div className="local-model-progress" role="status">
-          <Loader2 size={14} className="spin" /> {progress.text} · {progress.percent}%
-          <div className="local-model-bar"><span style={{ width: `${Math.min(progress.percent, 100)}%` }} /></div>
-        </div>
-      )}
-      {error && <p className="local-model-error">{error}</p>}
+      {open && (
+        <div className="local-model-body">
+          <p className="local-model-lead">{t.lead}</p>
+          {!engine && !progress && (
+            <div className="local-model-row">
+              <p className="local-model-size">{t.size} {Math.round(support.downloadMb)} MB · {support.label}</p>
+              <button type="button" className="local-model-start" onClick={() => void start()}>{t.start}</button>
+            </div>
+          )}
+          {progress && (
+            <div className="local-model-progress" role="status">
+              <Loader2 size={14} className="spin" /> {progress.text} · {progress.percent}%
+              <div className="local-model-bar"><span style={{ width: `${Math.min(progress.percent, 100)}%` }} /></div>
+            </div>
+          )}
+          {error && <p className="local-model-error">{error}</p>}
       {engine && (
         <div className="local-model-chat">
           {turns.map((turn, index) => <div key={index} className={`local-turn ${turn.role}`} dir="auto">{turn.text}</div>)}
@@ -148,6 +153,8 @@ export default function LocalModelPanel({ language }: { language: Language }) {
             <input value={input} onChange={event => setInput(event.target.value)} placeholder={t.placeholder} aria-label={t.placeholder} onKeyDown={event => { if (event.key === "Enter") void ask(); }} />
             <button type="button" disabled={busy || !input.trim()} onClick={() => void ask()} aria-label={t.send}><Send size={15} /></button>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>
