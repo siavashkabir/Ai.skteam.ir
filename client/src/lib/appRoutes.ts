@@ -12,6 +12,7 @@ export const APP_PATHS = [
   "/invite",
   "/settings",
   "/help",
+  "/events",
 ] as const;
 
 /** Direct links that map to a panel view when the app opens. */

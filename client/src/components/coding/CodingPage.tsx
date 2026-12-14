@@ -3,6 +3,8 @@ import { Bot, Check, ChevronDown, Download, File, Folder, GitBranch, Keyboard, P
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/lib/api";
 import CodingChat from "./CodingChat";
+import BackgroundJobs from "./BackgroundJobs";
+import { SHORTCUTS } from "@/lib/codingShortcuts";
 
 type Workspace = { id: string; name: string };
 type TreeEntry = { path: string; type: "blob" | "tree" };
@@ -88,7 +90,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     const saved = localStorage.getItem(TAB_KEY);
     return saved === "files" || saved === "editor" || saved === "output" || saved === "agent" ? saved : "editor";
   });
-  const [helpOpen, setHelpOpen] = useState(false);
   const poll = useRef<number | null>(null);
   const outputRef = useRef<HTMLPreElement | null>(null);
   const stickToBottom = useRef(true);
@@ -111,15 +112,20 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     localStorage.setItem(TAB_KEY, next);
   };
 
+  // The shortcut bar turns a key combination into one of these events. The coding page owns the
+  // panes, so Ctrl+` and Ctrl+Shift+E really open them here.
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key === "/") {
-        event.preventDefault();
-        setHelpOpen(value => !value);
-      }
+    const terminal = () => { setLayout(current => ({ ...current, output: true })); setTab("output"); localStorage.setItem(TAB_KEY, "output"); };
+    const files = () => { setLayout(current => ({ ...current, files: true })); setTab("files"); localStorage.setItem(TAB_KEY, "files"); };
+    const stop = () => { window.dispatchEvent(new Event("sk-stop-work")); };
+    window.addEventListener("sk-toggle-terminal", terminal);
+    window.addEventListener("sk-toggle-files", files);
+    window.addEventListener("sk-stop-work", stop);
+    return () => {
+      window.removeEventListener("sk-toggle-terminal", terminal);
+      window.removeEventListener("sk-toggle-files", files);
+      window.removeEventListener("sk-stop-work", stop);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   useEffect(() => {
@@ -297,12 +303,19 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
               {workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <button className="sk-glass-btn coding-help-btn" onClick={() => setHelpOpen(true)} aria-label={t("shortcuts")}>
+          <button className="sk-glass-btn coding-help-btn" onClick={() => window.dispatchEvent(new Event("sk-shortcuts-help"))} aria-label={t("shortcuts")}>
             <Keyboard size={16} /> {t("shortcuts")} <kbd>Ctrl+/</kbd>
           </button>
 
         </div>
       </header>
+
+      {/* The phone bar runs the same actions as the keyboard; nothing here is only a hint. */}
+      <div className="coding-shortcut-bar" role="toolbar" aria-label={t("shortcuts")}>
+        {SHORTCUTS.map(shortcut => (
+          <button key={shortcut.action} onClick={() => window.dispatchEvent(new Event(shortcut.event))}>{shortcut.label}</button>
+        ))}
+      </div>
 
       {(message || error) && (
         <div className={`coding-notice${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>
@@ -400,6 +413,7 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
               language={language}
               onNotice={(text, failed) => { if (failed) setError(text); else setMessage(text); }}
             />
+            <BackgroundJobs workspaceId={workspaceId} branch={branch} />
           </div>
         </section>
 
@@ -454,21 +468,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
         </div>
       )}
 
-      {helpOpen && (
-        <div className="shortcut-help" role="dialog" aria-label={t("shortcuts")} onClick={() => setHelpOpen(false)}>
-          <div onClick={event => event.stopPropagation()}>
-            <h3>{t("shortcuts")}</h3>
-            <ul>
-              <li><kbd>Ctrl+/</kbd> باز و بسته کردن همین راهنما</li>
-              <li><kbd>Ctrl+`</kbd> رفتن به ناحیهٔ گزارش</li>
-              <li><kbd>Ctrl+B</kbd> بستن و باز کردن منوی کنار</li>
-              <li><kbd>Ctrl+K</kbd> جست‌وجو</li>
-            </ul>
-            <p>هر ناحیه با دکمهٔ فلش در تیترش بسته و باز می‌شود و انتخاب تو ذخیره می‌ماند.</p>
-            <Button size="sm" onClick={() => setHelpOpen(false)}>{t("close")}</Button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

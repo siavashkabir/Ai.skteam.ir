@@ -10,7 +10,7 @@ import type { ModelMessage } from "./lib/chatContext";
 import { modelTagText, tagForRole } from "./lib/modelTag";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
-import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, styleInstructions } from "./lib/prompts";
+import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, stripIdentityTail, styleInstructions } from "./lib/prompts";
 import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./lib/language";
 import { answerProblem, isRefusal } from "./lib/answerQuality";
 import { modelFingerprint } from "./lib/fingerprint";
@@ -353,7 +353,9 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   const encoder = new TextEncoder();
   const abort = new AbortController();
   let clientGone = false;
-  const stop = () => { clientGone = true; abort.abort(); };
+  // A closed tab only stops the writes. The turn keeps running in the Worker and is saved, so the
+  // member finds the full answer when the chat is opened again.
+  const stop = () => { clientGone = true; };
   c.req.raw.signal.addEventListener("abort", stop, { once: true });
   writer.closed.catch(stop);
   const send = (event: string, data: unknown) => { if (!clientGone) writer.write(encoder.encode(sseMessage(event, data))).catch(stop); };
@@ -382,6 +384,36 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   })();
   c.executionCtx.waitUntil(work);
   return new Response(readable, { status: 200, headers: sseHeaders });
+}
+
+/**
+ * One request for a server job: same role, prompt and guard as the live chat, but no browser.
+ * The caller writes the steps and the final answer to the job row.
+ */
+export async function runPromptForJob(input: { ownerId: string; prompt: string; category: Category }): Promise<{ text: string; model: string; latencyMs: number }> {
+  const svc = createServiceRoleClient();
+  if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
+  const { data: profile } = await svc.from("profiles").select("role").eq("id", input.ownerId).maybeSingle();
+  const isAdmin = isAdminRole(profile?.role);
+  const runtime = await loadRuntime(svc, input.category, isAdmin ? "admin" : "member");
+  if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
+  const messages: ModelMessage[] = [
+    { role: "system", content: runtime.systemPrompt },
+    { role: "user", content: input.prompt },
+  ];
+  const freeMode = runtime.openness === "free";
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
+    acceptText: (text, rows, partial) => {
+      const expected = expectedLanguage(runtime.languagePolicy, input.prompt);
+      if (expected && !matchesLanguage(expected, detectLanguage(text))) return false;
+      if (expected ? hasForeignSentence(text, expected) : hasMixedSentence(text)) return false;
+      return partial ? true : answerProblem(text) === null;
+    },
+    keepRejected: text => freeMode && isRefusal(text),
+  });
+  const startedAt = Date.now();
+  const routed = await router(messages, new AbortController().signal);
+  return { text: stripIdentityTail(routed.text), model: routed.target.model, latencyMs: Date.now() - startedAt };
 }
 
 export function registerChatRoutes(app: Hono<AppEnv>) {

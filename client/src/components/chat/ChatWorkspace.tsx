@@ -177,6 +177,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const activeIdRef = useRef<string | undefined>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   activeIdRef.current = activeId;
@@ -292,7 +293,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
     element.style.height = `${Math.min(element.scrollHeight, 220)}px`;
   }, [draft]);
 
-  const newChat = () => {
+  const newChat = useCallback(() => {
     abortRef.current?.abort();
     typeQueueRef.current = "";
     stopTyping();
@@ -302,7 +303,20 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
     setSidebarOpen(false);
     setMenuOpen(false);
     setNotice(null);
-  };
+  }, [stopTyping]);
+
+  // The shortcut bar sends these small events; the chat page performs the real action.
+  useEffect(() => {
+    const focusSearch = () => { setSidebarOpen(true); window.setTimeout(() => searchRef.current?.focus(), 30); };
+    window.addEventListener("sk-focus-chat-search", focusSearch);
+    window.addEventListener("sk-focus-search", focusSearch);
+    window.addEventListener("sk-new-chat", newChat);
+    return () => {
+      window.removeEventListener("sk-focus-chat-search", focusSearch);
+      window.removeEventListener("sk-focus-search", focusSearch);
+      window.removeEventListener("sk-new-chat", newChat);
+    };
+  }, [newChat]);
 
   const run = useCallback(async (body: { message?: string; regenerate?: boolean; attachmentIds?: string[] }) => {
     const client = supabase;
@@ -542,7 +556,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
           <button className="skc-new" onClick={newChat}><Plus size={16} /> {t("newChat")}</button>
           <button className="skc-icon skc-only-mobile" aria-label={t("close")} onClick={() => setSidebarOpen(false)}><X size={16} /></button>
         </div>
-        <label className="skc-search"><Search size={14} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder={t("search")} /></label>
+        <label className="skc-search"><Search size={14} /><input ref={searchRef} value={search} onChange={event => setSearch(event.target.value)} placeholder={t("search")} /></label>
         <div className="skc-tabs">
           <button className={!showArchived ? "is-active" : ""} onClick={() => setShowArchived(false)}>{t("activeTab")}</button>
           <button className={showArchived ? "is-active" : ""} onClick={() => setShowArchived(true)}>{t("archivedTab")}</button>

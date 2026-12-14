@@ -31,6 +31,10 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
   /** Public origin used for OAuth redirects. */
   APP_ORIGIN?: string;
+  /** Web Push: the public key is safe to ship; the private key is a Cloudflare secret. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
   /** Workers AI binding. No key needed: the model runs inside the account. */
   AI?: { run: (model: string, input: unknown) => Promise<unknown> };
 }

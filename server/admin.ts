@@ -678,7 +678,10 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   app.get("/api/admin/audit", async c => {
     const auth = await requireAdmin(c);
-    const { data, error } = await auth.client.from("audit_logs").select("id,actor_id,subject_user_id,action,metadata,created_at").order("created_at", { ascending: false }).limit(200);
+    // The overview card takes the newest 20; the full page asks for more with `limit`.
+    const limit = Math.min(Math.max(Number(c.req.query("limit")) || 20, 1), 200);
+    const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+    const { data, error } = await auth.client.from("audit_logs").select("id,actor_id,subject_user_id,action,metadata,created_at").order("created_at", { ascending: false }).range(offset, offset + limit - 1);
     if (error) return c.json({ error: "AUDIT_READ_FAILED" }, 502);
     return c.json({ events: data ?? [] });
   });

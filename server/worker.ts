@@ -38,6 +38,8 @@ import { registerAdminModelTestRoutes } from "./adminModelTest";
 import { registerModelTestRoutes } from "./modelTestRoutes";
 import { registerPushRoutes } from "./push/pushRoutes";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
+import { cleanupOldJobs } from "./jobRunner";
+import { createServiceRoleClient } from "./supabase";
 
 /**
  * Cloudflare Worker entry. Static files (the React app) are served by Workers Static Assets;
@@ -157,5 +159,8 @@ export default {
     // refresh only when its own daily schedule says it is due.
     ctx.waitUntil(runHealthAlerts().catch(() => ({ opened: 0, closed: 0 })));
     ctx.waitUntil(runScheduledCatalogRefresh());
+    // Old finished jobs are removed after a week, so the table never grows without a limit.
+    const svc = createServiceRoleClient();
+    if (svc) ctx.waitUntil(cleanupOldJobs(svc).catch(() => 0));
   },
 };

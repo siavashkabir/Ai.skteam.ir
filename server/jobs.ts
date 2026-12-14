@@ -4,6 +4,7 @@ import { env } from "./env";
 import { ApiError, readBody, requireMember } from "./lib/api";
 import { safeEqual } from "./providerSecrets";
 import { createServiceRoleClient } from "./supabase";
+import { runJob, type JobCategory } from "./jobRunner";
 
 const JOB_COLUMNS =
   "id,owner_id,workspace_id,status,summary,visible_steps,changed_files,commands,tests,created_at,started_at,finished_at,cancelled_at";
@@ -58,6 +59,49 @@ export function registerJobRoutes(app: Hono<AppEnv>) {
       return c.json({ error: "JOB_CREATE_FAILED" }, 409);
     }
     return c.json({ job: data }, 201);
+  });
+
+  /**
+   * Starts a job that runs in the Worker, not in the open page. Closing the tab does not stop it:
+   * the row keeps `running`, then `completed` or `failed`, and the steps stay for the next visit.
+   */
+  app.post("/api/v1/jobs/run", async c => {
+    const session = await requireMember(c);
+    const body = await readBody(c);
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 20_000) : "";
+    if (!prompt) return c.json({ error: "INVALID_PROMPT" }, 400);
+    const category: JobCategory = body.category === "coding" ? "coding" : "chat";
+    if (body.workspaceId !== undefined && typeof body.workspaceId === "string" && !/^[0-9a-f-]{36}$/i.test(body.workspaceId)) {
+      return c.json({ error: "INVALID_WORKSPACE" }, 400);
+    }
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: job, error } = await svc
+      .from("jobs")
+      .insert({
+        owner_id: session.user.id,
+        workspace_id: typeof body.workspaceId === "string" ? body.workspaceId : null,
+        status: "running",
+        summary: prompt.slice(0, 200),
+        visible_steps: ["درخواست ثبت شد."],
+        started_at: new Date().toISOString(),
+      })
+      .select(JOB_COLUMNS)
+      .single();
+    if (error || !job) return c.json({ error: "JOB_CREATE_FAILED" }, 502);
+    c.executionCtx.waitUntil(runJob({ svc, jobId: String(job.id), ownerId: session.user.id, prompt, category }));
+    return c.json({ job }, 201);
+  });
+
+  /** Manual cleanup for old finished jobs (the cron trigger does the same on a schedule). */
+  app.post("/api/internal/jobs/cleanup", async c => {
+    const secret = env.SK_RUNNER_SECRET?.trim() ?? "";
+    const provided = c.req.header("x-sk-runner-secret") ?? "";
+    if (!secret || secret.length < 32 || !(await safeEqual(provided, secret))) return c.json({ error: "UNAUTHORIZED" }, 401);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { cleanupOldJobs } = await import("./jobRunner");
+    return c.json({ removed: await cleanupOldJobs(svc) });
   });
 
   app.get("/api/v1/jobs", async c => {

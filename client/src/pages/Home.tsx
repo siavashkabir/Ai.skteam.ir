@@ -6,6 +6,9 @@ import AdminHealth from "@/components/admin/AdminHealth";
 import ProviderList from "@/components/admin/ProviderList";
 import MemberQuotaPanel from "@/components/admin/MemberQuotaPanel";
 import ModelTestPanel from "@/components/admin/ModelTestPanel";
+import AuditEventsCard from "@/components/admin/AuditEventsCard";
+import EventsView from "@/components/admin/EventsView";
+import NotificationSettings from "@/components/account/NotificationSettings";
 import { closeQuota, openQuota } from "@/components/admin/quotaPanel";
 import PaymentShell from "@/components/billing/PaymentShell";
 import AdminBilling from "@/components/admin/AdminBilling";
@@ -93,7 +96,7 @@ import AssistantProfiles from "@/components/admin/AssistantProfiles";
 import AdminInbox from "@/components/admin/AdminInbox";
 import InviteView from "@/components/account/InviteView";
 
-type ViewKey = "studio" | "chat" | "coding" | "media" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings";
+type ViewKey = "studio" | "chat" | "coding" | "media" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings" | "events";
 type Language = "fa" | "en" | "tr";
 type JobStatus = "queued" | "running" | "waiting" | "done";
 
@@ -140,7 +143,7 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
 
 const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
 
-const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings"];
+const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events"];
 
 // Restore the page the owner was on, so a reload or a copy/paste trip does not drop them into chat.
 function initialView(): ViewKey {
@@ -533,7 +536,7 @@ function AdminOverview() {
     <div className="admin-check"><span className="check-icon"><Users size={17} /></span><div><strong>سقف توکن تعیین‌شده</strong><small>{data === null ? "در حال خواندن…" : data.quotas.configured === 0 ? "برای هیچ عضوی سقف تعیین نشده است؛ از تب اعضا سقف بگذار." : `برای ${count(data.quotas.configured)} عضو سقف تعیین شده است.`}</small></div><ArrowUpRight size={15} /></div>
     <div className="admin-check"><span className="check-icon"><KeyRound size={17} /></span><div><strong>Providerهای هوش مصنوعی</strong><small>{data === null ? "در حال خواندن…" : data.usage.requests > 0 ? "درخواست واقعی ثبت شده است؛ کلیدها کار می‌کنند." : "هنوز درخواستی ثبت نشده؛ کلید و مدل پیش‌فرض را بررسی کن."}</small></div><ArrowUpRight size={15} /></div>
     <div className="admin-check"><span className="check-icon"><CreditCard size={17} /></span><div><strong>دفترکل اعتبار</strong><small>{data === null ? "در حال خواندن…" : data.ledgerEntries === 0 ? "هنوز رکوردی در دفترکل نیست." : `${count(data.ledgerEntries)} رکورد در دفترکل ثبت شده است.`}</small></div><ArrowUpRight size={15} /></div>
-  </div><div className="admin-panel audit-panel"><div className="card-title-row"><div><span className="eyebrow">audit log</span><h2>{tr("auditBoundary", language)}</h2></div><Activity size={18} /></div><div className="empty-audit"><ShieldCheck size={25} /><strong>{tr("sensitiveEvents", language)}</strong><span>رویدادهای حساس از تب امنیت خوانده می‌شوند؛ در این کارت عددی حدس زده نمی‌شود.</span></div></div></div></>;
+  </div><AuditEventsCard /></div></>;
 }
 
 function AdminModels() {
@@ -636,7 +639,7 @@ function AdminSecurity() {
 function SettingsView({ language, onLanguageChange }: { language: Language; onLanguageChange: (language: Language) => void }) {
   const chooseLanguage = (value: Language) => { onLanguageChange(value); void authenticatedFetch("/api/profile", { method: "PATCH", body: JSON.stringify({ preferredLanguage: value }) }); };
   const account = useAccountProfile();
-  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon violet"><Bot size={18} /></div><div><h2>نوار «مدل پیش‌فرض عوض شد»</h2><p>وقتی مدل پیش‌فرض پنل وسط یک گفت‌وگو عوض شود، یک نوار کوتاه پیشنهاد گفت‌گوی تازه می‌دهد. اگر آزارت می‌دهد، همین‌جا خاموشش کن.</p></div><label className="switch-line"><input type="checkbox" defaultChecked={localStorage.getItem("sk-hide-model-banner") !== "1"} onChange={event => { localStorage.setItem("sk-hide-model-banner", event.target.checked ? "0" : "1"); window.dispatchEvent(new Event("sk-model-banner-change")); }} /> نمایش داده شود</label></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><GithubConnection /><TursoCard /><ShortcutSettings /><TeamPanel language={language} /></div></div>;
+  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon violet"><Bot size={18} /></div><div><h2>نوار «مدل پیش‌فرض عوض شد»</h2><p>وقتی مدل پیش‌فرض پنل وسط یک گفت‌وگو عوض شود، یک نوار کوتاه پیشنهاد گفت‌گوی تازه می‌دهد. اگر آزارت می‌دهد، همین‌جا خاموشش کن.</p></div><label className="switch-line"><input type="checkbox" defaultChecked={localStorage.getItem("sk-hide-model-banner") !== "1"} onChange={event => { localStorage.setItem("sk-hide-model-banner", event.target.checked ? "0" : "1"); window.dispatchEvent(new Event("sk-model-banner-change")); }} /> نمایش داده شود</label></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><GithubConnection /><TursoCard /><NotificationSettings /><ShortcutSettings /><TeamPanel language={language} /></div></div>;
 }
 
 export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
@@ -756,6 +759,15 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
 
   const navigate = (view: ViewKey) => { setActiveView(view); setSidebarOpen(false); };
 
+  // The events card and the shortcut bar speak to the shell with small window events.
+  useEffect(() => {
+    const openEvents = () => setActiveView("events");
+    const toggleSidebar = () => setSidebarOpen(value => !value);
+    window.addEventListener("sk-open-events", openEvents);
+    window.addEventListener("sk-toggle-sidebar", toggleSidebar);
+    return () => { window.removeEventListener("sk-open-events", openEvents); window.removeEventListener("sk-toggle-sidebar", toggleSidebar); };
+  }, []);
+
   return <LanguageContext.Provider value={language}><div className="app-shell neon-dashboard">
     <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
       <div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><div><strong>Ai.Skteam</strong><small>{language === "en" ? "فضای کار هوشمند" : language === "tr" ? "akıllı çalışma alanı" : "فضای کار هوشمند"}</small></div><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button></div>
@@ -782,7 +794,7 @@ export default function Home({ isAdmin: adminAccess = false, onSignOut }: { isAd
           <button onClick={() => navigate("usage")}>شارژ اعتبار</button>
         </div>
       )}
-      <ShortcutBar /><div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && <UnifiedStudio language={language} initialMode="image" />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
+      <ShortcutBar /><div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && <UnifiedStudio language={language} initialMode="image" />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

@@ -26,6 +26,9 @@ SK_REQUIRE_ADMIN_MFA = "false"
 SK_MAX_OUTPUT_TOKENS = "2048"
 # صاحب پنل: اگر ردیف profiles.role او «member» باشد، در نخستین پیام به super_admin اصلاح می‌شود.
 OWNER_EMAIL = "siavashkabir.sk@gmail.com"
+# Web Push: the public key is safe in the bundle; the private key is a Cloudflare secret.
+VAPID_PUBLIC_KEY = "BJfNeVu_2yWi-XW2PNf6FEcIg5fHRnDztR6V9mrZ4WNjRTB7UPSBQGcGvleFfhbqfGYkf8jGvCNBv601lkrl1xw"
+VAPID_SUBJECT = "mailto:siavashkabir.sk@gmail.com"
 TURSO_DATABASE_URL = ""
 
 [ai]
