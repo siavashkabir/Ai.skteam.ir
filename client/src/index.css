@@ -1630,3 +1630,7 @@ html.theme-light, html.theme-light body, html.theme-light #root { background: va
 .memory-kind { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line, #1f3442); color: var(--muted-ink, #8ba7b6); white-space: nowrap; }
 .memory-kind.name { border-color: #5dd3bd55; color: #5dd3bd; }
 .memory-kind.preference { border-color: #ffb45455; color: #ffb454; }
+
+/* ---- Routing warning on the admin routing card ---- */
+.routing-warning { margin: 6px 0 0; font-size: 11.5px; color: #ffb454; line-height: 1.7; }
+.skc-menu button:disabled { opacity: 0.55; cursor: not-allowed; }

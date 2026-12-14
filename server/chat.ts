@@ -20,7 +20,8 @@ import { callOnce } from "./provider";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, logUsage } from "./turso";
 import { grantInviteReward } from "./lib/invite";
-import { attachmentContext } from "./lib/attachments";
+import { attachmentContext, imageAttachmentIds } from "./lib/attachments";
+import { isVisionCapable, orderVisionFirst } from "./lib/vision";
 import { memoryBlock } from "./lib/memory";
 import { loadMemory, rememberMessage } from "./memoryRoutes";
 
@@ -110,8 +111,17 @@ ${languageRule}`);
       if (key && Number.isFinite(rate) && rate > 0) modelCredits[key] = rate;
     }
   }
+  // A stable panel choice for the "model changed" bar: the owner's policy or the first ready
+  // model. A temporary chain head (a rate-limited key) must not look like a model change.
+  let panelModel: string | undefined;
+  const { data: policyRow } = await svc.from("ai_routing_policies").select("selection_mode,selected_model_id").eq("category", category).maybeSingle();
+  if ((policyRow as { selection_mode?: string } | null)?.selection_mode === "manual" && (policyRow as { selected_model_id?: string | null }).selected_model_id) {
+    const { data: chosen } = await svc.from("ai_models").select("catalog_key").eq("id", (policyRow as { selected_model_id: string }).selected_model_id).maybeSingle();
+    panelModel = (chosen as { catalog_key?: string } | null)?.catalog_key ?? undefined;
+  }
   const runtime: Runtime = {
     chain,
+    panelModel: panelModel ?? chain[0]?.model,
     systemPrompt: parts.map(part => part.trim()).filter(Boolean).join("\n\n"),
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
     modelCredits,
@@ -308,7 +318,21 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     const cap = await dailyMessagesUsed(svc, session.user.id);
     if (cap.limit !== null && cap.used >= cap.limit) throw new ChatError(429, "DAILY_MESSAGE_LIMIT");
   }
-  const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
+  let runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
+  // An image needs a model that reads images. The vision model goes first; with none, the member
+  // gets one clear sentence instead of a vague "the model rejected the photo".
+  if ((await imageAttachmentIds(svc, session.user.id, body.attachmentIds)).length > 0) {
+    const { data: visionRows } = await svc
+      .from("ai_models")
+      .select("catalog_key,capabilities")
+      .in("catalog_key", runtime.chain.map(target => target.model))
+      .limit(100);
+    const visionModels = new Set((visionRows ?? [])
+      .filter(row => isVisionCapable(String((row as { catalog_key: string }).catalog_key), (row as { capabilities?: unknown }).capabilities))
+      .map(row => String((row as { catalog_key: string }).catalog_key)));
+    if (visionModels.size === 0) throw new ChatError(400, "MODEL_CANNOT_READ_IMAGE");
+    runtime = { ...runtime, chain: orderVisionFirst(runtime.chain, visionModels) };
+  }
   // Only the answer is checked as a whole when it is short; the first sentence is checked early so
   // the rest can stream live. A rejected answer is not shown, and the same model gets one nudge for
   // a wrong language before the chain moves on.

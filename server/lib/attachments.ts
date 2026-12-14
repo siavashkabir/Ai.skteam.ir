@@ -15,6 +15,16 @@ function prettySize(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** The ids of the image files in this turn, so the panel can pick a vision model first. */
+export async function imageAttachmentIds(svc: SupabaseClient, ownerId: string, fileIds: unknown): Promise<string[]> {
+  const ids = Array.isArray(fileIds)
+    ? [...new Set(fileIds.filter((id): id is string => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)))].slice(0, 5)
+    : [];
+  if (!ids.length) return [];
+  const { data } = await svc.from("files").select("id,mime_type").in("id", ids).eq("owner_id", ownerId);
+  return (data ?? []).filter(row => String((row as { mime_type?: string }).mime_type ?? "").toLowerCase().startsWith("image/")).map(row => String((row as { id: string }).id));
+}
+
 /**
  * Turns the member's uploaded files into text the model can read.
  *
@@ -44,6 +54,10 @@ export async function attachmentContext(
     const mime = String(row.mime_type ?? "application/octet-stream");
     const size = Number(row.size_bytes ?? 0);
     const header = `[${name} · ${mime} · ${prettySize(size)}]`;
+    if (mime.toLowerCase().startsWith("image/")) {
+      parts.push(`${header}\n(عکس پیوست شد. اگر این مدل عکس را نمی‌خواند، صریح بگو که نمی‌توانی عکس را ببینی.)`);
+      continue;
+    }
     if (!isTextLike(mime) || size > MAX_TEXT_BYTES) {
       parts.push(`${header}\n(فایل پیوست شد؛ محتوای دودویی برای مدل ارسال نشد.)`);
       continue;

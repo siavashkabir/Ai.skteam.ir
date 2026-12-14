@@ -115,6 +115,8 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
       return {
         id: row.id,
         catalogKey: row.catalog_key,
+        // The single stored hint; the full list is in `categories` below.
+        category: row.category ?? null,
         providerId,
         providerName: row.provider_connections?.provider_name ?? null,
         providerLabel: row.provider_connections?.display_name ?? row.provider_connections?.provider_name ?? null,

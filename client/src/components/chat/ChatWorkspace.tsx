@@ -135,6 +135,7 @@ const CHAT_ERROR_FA: Record<string, string> = {
   INSUFFICIENT_CREDITS: strings.fa.INSUFFICIENT_CREDITS,
   RATE_LIMITED: strings.fa.RATE_LIMITED,
   DAILY_MESSAGE_LIMIT: "سقف امروزت پر شد؛ فردا دوباره امتحان کن.",
+  MODEL_CANNOT_READ_IMAGE: "این مدل عکس را نمی‌خواند و مدل بینایی هم در پنل آماده نیست. به مدیر بگو یک مدل بینایی فعال کند، یا عکس را بردار و دوباره بفرست.",
   DAILY_TOKEN_LIMIT: "سقف مصرف امروزت پر شد؛ فردا دوباره امتحان کن.",
   SESSION_REVOKED: "این نشست از پنل بسته شده؛ یک بار دیگر وارد شو.",
   ACCOUNT_SUSPENDED: strings.fa.ACCOUNT_SUSPENDED,
@@ -148,6 +149,8 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
   const [shareOpen, setShareOpen] = useState(false);
+  // The microphone is disabled until the server says a transcription model is ready.
+  const [voiceReady, setVoiceReady] = useState(true);
   const [mountedAt] = useState(() => Date.now());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -185,6 +188,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   const searchRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   activeIdRef.current = activeId;
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
@@ -288,6 +292,14 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   }, []);
 
   useEffect(() => { void loadBalance(); }, [loadBalance]);
+
+  useEffect(() => {
+    void authenticatedFetch("/api/v1/voice/status").then(async response => {
+      if (!response.ok) return;
+      const payload = (await response.json()) as { ready?: boolean };
+      setVoiceReady(payload.ready === true);
+    }).catch(() => undefined);
+  }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages]);
 
   // The composer grows with the text, up to a limit, then scrolls.
@@ -569,7 +581,8 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   return (
     <div className={`skc-shell${sidebarOpen ? " skc-open" : ""}`}>
       <input ref={fileInputRef} type="file" hidden multiple accept="image/*,video/*,audio/*,text/*,.pdf,.zip,.json" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
-      <input ref={imageInputRef} type="file" hidden accept="image/*" capture="environment" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
+      <input ref={imageInputRef} type="file" hidden multiple accept="image/png,image/jpeg,image/webp,image/gif" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
+      <input ref={cameraInputRef} type="file" hidden accept="image/*" capture="environment" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
       {sidebarOpen && <button className="skc-backdrop" aria-label={t("close")} onClick={() => setSidebarOpen(false)} />}
       <aside className="skc-side" aria-label={t("menu")}>
         <div className="skc-side-top">
@@ -710,7 +723,8 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
                 <div className="skc-menu" role="menu">
                   <button role="menuitem" onClick={() => fileInputRef.current?.click()}><Paperclip size={15} />{t("attach")}</button>
                   <button role="menuitem" onClick={() => imageInputRef.current?.click()}><ImageIcon size={15} />{t("image")}</button>
-                  <button role="menuitem" onClick={() => void startRecording()}><Mic size={15} />{t("mic")}</button>
+                  <button role="menuitem" onClick={() => cameraInputRef.current?.click()}><ImageIcon size={15} />دوربین</button>
+                  <button role="menuitem" disabled={!voiceReady} title={voiceReady ? t("mic") : "رونویسی صدا هنوز وصل نشده"} onClick={() => void startRecording()}><Mic size={15} />{voiceReady ? t("mic") : "رونویسی صدا هنوز وصل نشده"}</button>
                   <button role="menuitem" onClick={newChat}><Smartphone size={15} />{t("newChat")}</button>
                 </div>
               )}

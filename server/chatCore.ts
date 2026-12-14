@@ -36,7 +36,7 @@ export interface ChatStore {
 }
 
 export type Tuning = { temperature: number; topP: number; maxTokens: number };
-export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string; /** The admin's topic level. "free" means the panel adds no rule of its own. */ openness?: string };
+export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string; /** The admin's topic level. "free" means the panel adds no rule of its own. */ openness?: string; /** The owner's stable chat choice; a temporary chain head must not look like a model change. */ panelModel?: string };
 /** The credit rate for this model: its own price when set, otherwise the global rate. */
 export function resolveModelRate(modelCredits: Record<string, number> | undefined, model: string, fallback: number): number {
   const own = modelCredits?.[model];
@@ -117,7 +117,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   if (answer.trim()) {
     // `panel` is the default model the panel would pick now. The answer itself may come from a
     // substitute model after a failure; only a real default change must warn the member.
-    const panelModel = runtime.chain[0]?.model;
+    const panelModel = runtime.panelModel ?? runtime.chain[0]?.model;
     messageId = await store.saveAssistantMessage(conversationId, answer, {
       model: routed.target.model, provider: routed.target.provider, tokens: routed.usage.totalTokens,
       partial: routed.aborted, attempts: routed.attempts, latencyMs,

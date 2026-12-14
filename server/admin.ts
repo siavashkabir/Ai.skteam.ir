@@ -452,8 +452,26 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     ]);
     if (policiesError || refreshError) return c.json({ error: "MODEL_ROUTING_READ_FAILED" }, 502);
     const snapshot = await catalogSnapshot(auth.client);
+    // The saved manual model may be deleted, disabled or without a healthy key. The panel must say
+    // so in Persian and show which model really answers, instead of silently looking "not saved".
+    const selectedIds = (policies ?? []).map(row => String((row as { selected_model_id?: string | null }).selected_model_id ?? "")).filter(Boolean);
+    const counts = await keyCounts(auth.client);
+    const { data: chosenRows } = selectedIds.length
+      ? await auth.client.from("ai_models").select("id,catalog_key,enabled,availability_status,provider_connection_id").in("id", selectedIds).limit(50)
+      : { data: [] as Array<Record<string, unknown>> };
+    const chosenById = new Map((chosenRows ?? []).map(row => [String((row as { id: string }).id), row as Record<string, unknown>]));
+    const policiesWithState = (policies ?? []).map(row => {
+      const chosen = chosenById.get(String((row as { selected_model_id?: string | null }).selected_model_id ?? ""));
+      const providerId = String(chosen?.provider_connection_id ?? "");
+      const activeKeys = providerId ? (counts.get(providerId)?.active ?? 0) : 0;
+      return {
+        ...row,
+        selected_model_key: chosen ? String(chosen.catalog_key ?? "") : null,
+        selected_ready: Boolean(chosen && chosen.enabled === true && chosen.availability_status === "available" && activeKeys > 0),
+      };
+    });
     return c.json({
-      policies: policies ?? [],
+      policies: policiesWithState,
       refresh,
       categories: ROUTING_CATEGORIES,
       ...("error" in snapshot ? { counts: null, ready: null } : { counts: snapshot.counts, ready: snapshot.ready, total: snapshot.total }),

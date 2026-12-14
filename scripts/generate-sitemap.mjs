@@ -12,6 +12,7 @@ const pages = [
   { path: "/coding", priority: "0.9" },
   { path: "/media", priority: "0.9" },
   { path: "/pricing", priority: "0.8" },
+  { path: "/terms", priority: "0.7" },
   { path: "/faq", priority: "0.8" },
   { path: "/about", priority: "0.6" },
   { path: "/invite", priority: "0.6" },

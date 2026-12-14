@@ -50,6 +50,15 @@ async function pickTranscriptionModel(svc: NonNullable<ReturnType<typeof createS
 
 /** Turns a recorded voice message into text, so the chat model can read it. */
 export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
+  // "Can a voice note become text right now?" The panel disables the microphone when the answer is no.
+  app.get("/api/v1/voice/status", async c => {
+    await requireMember(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
+    const model = await pickTranscriptionModel(svc).catch(() => null);
+    return c.json({ ready: Boolean(model), reason: model ? null : "TRANSCRIPTION_NOT_CONFIGURED" });
+  });
+
   app.post("/api/v1/voice/transcribe", async c => {
     const session = await requireMember(c);
     const body = await readBody(c);

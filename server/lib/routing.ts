@@ -25,6 +25,14 @@ export function normalizeRoutingPolicy(policy: RoutingPolicyInput) {
   };
 }
 
+/** A clear Persian sentence when the saved manual model is gone or not ready. */
+export function routingWarning(policy: { category: string; selection_mode: string; selected_model_id?: string | null; selected_model_key?: string | null; selected_ready?: boolean }): string | null {
+  if (policy.selection_mode !== "manual" || !policy.selected_model_id) return null;
+  if (policy.selected_ready === true) return null;
+  const key = policy.selected_model_key ? ` (${policy.selected_model_key})` : "";
+  return `مدل انتخابی این گروه${key} حذف، غیرفعال یا بدون کلید سالم شده است. تا انتخاب دوباره، مدل سالم بعدی جواب می‌دهد.`;
+}
+
 /** A manual policy without a model would silently fall back to auto, so it becomes auto. */
 export function routingPolicyForSave(policy: RoutingPolicyInput) {
   const normalized = normalizeRoutingPolicy(policy);
