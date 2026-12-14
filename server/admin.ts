@@ -262,14 +262,23 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     // One source of truth: the old personality row only fills an empty admin profile, once.
     const legacy = await svc.from("admin_ai_profiles").select("assistant_name,system_prompt,response_style,language_policy").eq("id", true).maybeSingle();
     await svc.rpc("seed_assistant_admin_profile").then(() => undefined, () => undefined);
-    const { data, error } = await svc
-      .from("assistant_profiles")
-      .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
-      .order("kind", { ascending: true })
-      .limit(10);
+    const columns = "kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,audience,openness,updated_at";
+    const baseColumns = "kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at";
+    // An older database may not have the two admin columns yet: the page still loads, and says so.
+    let needsMigration = false;
+    const first = await svc.from("assistant_profiles").select(columns).order("kind", { ascending: true }).limit(10);
+    let data = first.data as Array<Record<string, unknown>> | null;
+    let error: { message: string } | null = first.error;
+    if (error) {
+      needsMigration = true;
+      const second = await svc.from("assistant_profiles").select(baseColumns).order("kind", { ascending: true }).limit(10);
+      data = second.data as Array<Record<string, unknown>> | null;
+      error = second.error;
+    }
     if (error) return c.json({ error: "ASSISTANT_PROFILES_READ_FAILED", detail: error.message }, 502);
     return c.json({
       profiles: data ?? [],
+      needsMigration,
       legacyAvailable: Boolean(legacy.data?.system_prompt?.trim()),
       singleSource: "پرامپت‌ها فقط در همین بخش ذخیره می‌شوند؛ تب قدیمی «شخصیت هوش مصنوعی» حذف شده است.",
     });
@@ -290,6 +299,9 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const maxTokens = number(body.maxTokens, 64, 16_384);
     const tone = typeof body.tone === "string" ? body.tone.trim().slice(0, 40) : "friendly";
     const historyMode = body.historyMode === "off" || body.historyMode === "full" ? body.historyMode : "summary";
+    // Audience and openness exist only for the admin chat; a member row is always cleared.
+    const audience = kind === "admin" && typeof body.audience === "string" ? body.audience.trim().slice(0, 300) : "";
+    const openness = kind === "admin" && (body.openness === "clinical" || body.openness === "open") ? body.openness : "conservative";
     const patch: Record<string, unknown> = {
       update_at_placeholder: undefined,
       kind,
@@ -302,6 +314,8 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       top_p: topP ?? 0.9,
       max_tokens: Math.round(maxTokens ?? 2048),
       history_mode: historyMode,
+      audience,
+      openness,
       updated_by: auth.user.id,
       updated_at: new Date().toISOString(),
     };
@@ -309,16 +323,28 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     // Service role: the row belongs to the panel, not to one login, and RLS must not block a save.
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
-    const { data, error } = await svc
+    let save = await svc
       .from("assistant_profiles")
       .upsert(patch, { onConflict: "kind" })
-      .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
+      .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,audience,openness,updated_at")
       .single();
+    let needsMigration = false;
+    if (save.error) {
+      // Retry without the two new columns, so the rest of the profile is never lost.
+      const { audience: _a, openness: _o, ...rest } = patch as Record<string, unknown>;
+      needsMigration = true;
+      save = await svc
+        .from("assistant_profiles")
+        .upsert(rest, { onConflict: "kind" })
+        .select("kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at")
+        .single();
+    }
+    const { data, error } = save;
     if (error || !data) {
       return c.json({ error: "ASSISTANT_PROFILE_SAVE_FAILED", detail: error?.message ?? "ذخیره پروفایل برنگشت." }, 502);
     }
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.assistant_profile.update", metadata: { kind } });
-    return c.json({ profile: data });
+    return c.json({ profile: data, needsMigration });
   });
 
   app.get("/api/admin/media-settings", async c => {

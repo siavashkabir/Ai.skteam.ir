@@ -6,11 +6,14 @@ import RobotAvatar from "./RobotAvatar";
 import { Avatar } from "@/components/account/ProfileAvatar";
 
 describe("robot avatar", () => {
-  it("draws the green robot with the white band", () => {
+  it("draws the white robot with the blue glowing eyes", () => {
     const html = renderToStaticMarkup(<RobotAvatar size={44} />);
     expect(html).toContain("sk-robot-avatar");
-    expect(html).toContain("#23a06a");
-    expect(html).toContain('fill="#ffffff"');
+    expect(html).toContain("#6ff2ff");
+    expect(html).toContain('stop-color="#ffffff"');
+    // No green from the old cube and no emoji.
+    expect(html).not.toContain("#23a06a");
+    expect(/[\u{1F000}-\u{1FAFF}]/u.test(html)).toBe(false);
   });
 
   it("is the default avatar when the account has no picture", () => {

@@ -14,6 +14,9 @@ type Profile = {
   top_p: number;
   max_tokens: number;
   history_mode: string;
+  /** Admin only: who reads the answer, and how open the topic may be. */
+  audience: string;
+  openness: string;
 };
 
 const DEFAULTS: Record<"member" | "admin", Profile> = {
@@ -21,13 +24,14 @@ const DEFAULTS: Record<"member" | "admin", Profile> = {
     kind: "member", display_name: "دستیار هوشمند SK Team",
     system_prompt: "تو دستیار پنل SK Team برای اعضای پنل هستی. صادق، دقیق و کاربردی جواب بده.",
     tone: "friendly", response_style: "balanced", language_policy: "user-language",
-    temperature: 0.6, top_p: 0.9, max_tokens: 2048, history_mode: "summary",
+    temperature: 0.6, top_p: 0.9, max_tokens: 2048, history_mode: "summary", audience: "", openness: "conservative",
   },
   admin: {
     kind: "admin", display_name: "دستیار شخصی مدیر SK Team",
     system_prompt: "تو دستیار شخصی و حرفه‌ای مدیر پنل SK Team هستی.",
     tone: "professional", response_style: "detailed", language_policy: "user-language",
     temperature: 0.9, top_p: 0.95, max_tokens: 4096, history_mode: "full",
+    audience: "", openness: "clinical",
   },
 };
 
@@ -51,7 +55,12 @@ const LABELS: Record<Language, Record<string, string>> = {
     title: "دو پروفایل دستیار", lead: "یکی برای همهٔ اعضا، یکی فقط برای مدیر. تغییر هر کدام روی دیگری اثر ندارد.",
     member: "دستیار اعضا", admin: "دستیار شخصی مدیر", name: "نام نمایشی", prompt: "دستورهای شخصیت",
     tone: "لحن", style: "سبک پاسخ", language: "زبان پاسخ", temperature: "حرارت (temperature)",
-    temperatureHint: "۰ یعنی پاسخ‌های محافظه‌کار و تکرارپذیر، ۲ یعنی خلاق‌تر. پیشنهاد: عضو ۰٫۶، مدیر ۰٫۹.",
+    temperatureHint: "۰ یعنی پاسخ‌های محافظه‌کار و تکرارپذیر. پیشنهاد: عضو ۰٫۶.",
+    temperatureAdmin: "فقط برای مدیر: تا ۲، بیشترین مقدار ممکن. پاسخ بازتر و آزادتر می‌شود.",
+    audience: "مخاطب و سن", audiencePlaceholder: "مثلاً: مخاطب من بالای ۴۰ سال است، باز و صریح بنویس",
+    audienceHint: "این جمله مستقیم به پرامپت مدیر اضافه می‌شود. روی پرامپت عضو اثری ندارد.",
+    openness: "سطح باز بودن موضوع", opennessConservative: "محافظه‌کارانه", opennessClinical: "بالینی", opennessOpen: "باز غیرگرافیکی",
+    opennessHint: "در هر سه سطح، توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک ممنوع می‌ماند.",
     topP: "دقت و تمرکز (top_p)", maxTokens: "حداکثر توکن پاسخ", history: "مرور تاریخچه",
     historyOff: "خاموش", historySummary: "خلاصه", historyFull: "کامل",
     save: "ذخیره", reset: "بازگشت به پیش‌فرض", saved: "ذخیره شد.", failed: "ذخیره انجام نشد.",
@@ -59,12 +68,18 @@ const LABELS: Record<Language, Record<string, string>> = {
     promptEditable: "این متن کامل قابل ویرایش است؛ هر چیزی که بنویسی در همان پیام بعدی اعمال می‌شود.",
     onlyHere: "پرامپت عضو و مدیر فقط در همین بخش ذخیره می‌شود. تب قدیمی «شخصیت هوش مصنوعی» حذف شده است و دیگر اثری ندارد.",
     saveFailed: "ذخیره انجام نشد:",
+    needsMigration: "دو فیلد «مخاطب و سن» و «سطح باز بودن» به یک migration کوچک نیاز دارند: فایل supabase/migrations/20261213_0210_admin_audience_openness.sql را اجرا کن. بقیهٔ پروفایل ذخیره شد.",
   },
   en: {
     title: "Two assistant profiles", lead: "One for every member, one only for the admin. Changing one never changes the other.",
     member: "Member assistant", admin: "Admin personal assistant", name: "Display name", prompt: "Personality instructions",
     tone: "Tone", style: "Response style", language: "Answer language", temperature: "Temperature",
-    temperatureHint: "0 gives careful, repeatable answers; 2 gives creative ones. Suggested: member 0.6, admin 0.9.",
+    temperatureHint: "0 gives careful, repeatable answers. Suggested: member 0.6.",
+    temperatureAdmin: "Admin only: up to 2, the highest value. Answers become freer.",
+    audience: "Reader and age", audiencePlaceholder: "e.g. my readers are over 40, write openly and plainly",
+    audienceHint: "This line goes into the admin prompt only. It never changes the member prompt.",
+    openness: "How open the topic may be", opennessConservative: "Conservative", opennessClinical: "Clinical", opennessOpen: "Open, not graphic",
+    opennessHint: "All three levels keep the same limits: no graphic text, no scenes, no vulgar words.",
     topP: "Focus (top_p)", maxTokens: "Max answer tokens", history: "History review",
     historyOff: "Off", historySummary: "Summary", historyFull: "Full",
     save: "Save", reset: "Restore defaults", saved: "Saved.", failed: "Save failed.",
@@ -72,12 +87,18 @@ const LABELS: Record<Language, Record<string, string>> = {
     promptEditable: "This whole text is editable; the next message uses it as written.",
     onlyHere: "Member and admin prompts live only in this section. The old AI personality tab is removed and has no effect.",
     saveFailed: "Save failed:",
+    needsMigration: "The audience and openness fields need one small migration: run supabase/migrations/20261213_0210_admin_audience_openness.sql. The rest of the profile was saved.",
   },
   tr: {
     title: "İki asistan profili", lead: "Biri tüm üyeler, biri yalnızca yönetici için. Birini değiştirmek diğerini etkilemez.",
     member: "Üye asistanı", admin: "Yönetici kişisel asistanı", name: "Görünen ad", prompt: "Kişilik talimatları",
     tone: "Ton", style: "Yanıt stili", language: "Yanıt dili", temperature: "Sıcaklık",
-    temperatureHint: "0 dikkatli ve tekrarlanabilir, 2 yaratıcı yanıtlar. Öneri: üye 0.6, yönetici 0.9.",
+    temperatureHint: "0 dikkatli ve tekrarlanabilir yanıtlar. Öneri: üye 0.6.",
+    temperatureAdmin: "Yalnızca yönetici: 2'ye kadar, en yüksek değer. Yanıtlar daha serbest olur.",
+    audience: "Okuyucu ve yaş", audiencePlaceholder: "örn. okuyucularım 40 yaş üstü, açık ve net yaz",
+    audienceHint: "Bu satır yalnızca yönetici istemine eklenir. Üye istemini değiştirmez.",
+    openness: "Konunun açıklık düzeyi", opennessConservative: "Tutucu", opennessClinical: "Klinik", opennessOpen: "Açık, grafik olmayan",
+    opennessHint: "Üç düzeyde de grafik anlatım, sahne kurma ve kaba sözler yasak kalır.",
     topP: "Odak (top_p)", maxTokens: "En fazla yanıt tokeni", history: "Geçmiş incelemesi",
     historyOff: "Kapalı", historySummary: "Özet", historyFull: "Tam",
     save: "Kaydet", reset: "Varsayılana dön", saved: "Kaydedildi.", failed: "Kaydetme başarısız.",
@@ -85,6 +106,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     promptEditable: "Bu metnin tamamı düzenlenebilir; sonraki mesaj onu aynen kullanır.",
     onlyHere: "Üye ve yönetici istemleri yalnızca burada saklanır. Eski yapay zeka kişiliği sekmesi kaldırıldı.",
     saveFailed: "Kaydetme başarısız:",
+    needsMigration: "Okuyucu ve açıklık alanları küçük bir migration gerektirir: supabase/migrations/20261213_0210_admin_audience_openness.sql dosyasını çalıştırın. Profilin geri kalanı kaydedildi.",
   },
 };
 
@@ -94,11 +116,14 @@ export default function AssistantProfiles({ language }: { language: Language }) 
   const [active, setActive] = useState<"member" | "admin">("member");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The two admin fields need one database migration; the page says so instead of failing silently.
+  const [needsMigration, setNeedsMigration] = useState(false);
 
   const load = useCallback(async () => {
     const response = await authenticatedFetch("/api/admin/assistant-profiles");
     if (!response.ok) return;
-    const payload = (await response.json()) as { profiles: Profile[] };
+    const payload = (await response.json()) as { profiles: Profile[]; needsMigration?: boolean };
+    setNeedsMigration(payload.needsMigration === true);
     setProfiles(current => {
       const next = { ...current };
       for (const row of payload.profiles) {
@@ -128,9 +153,13 @@ export default function AssistantProfiles({ language }: { language: Language }) 
         topP: Number(profile.top_p),
         maxTokens: Number(profile.max_tokens),
         historyMode: profile.history_mode,
+        // These two fields are sent only for the admin tab; the server clears them for a member.
+        ...(active === "admin" ? { audience: profile.audience, openness: profile.openness } : {}),
       }),
     });
     if (response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as { needsMigration?: boolean };
+      setNeedsMigration(payload.needsMigration === true);
       setNotice(t("saved"));
       await load();
     } else {
@@ -186,9 +215,26 @@ export default function AssistantProfiles({ language }: { language: Language }) 
           </label>
           <label>
             <span>{t("temperature")} ({Number(profile.temperature).toFixed(2)})</span>
-            <input type="range" min={0} max={2} step={0.05} value={profile.temperature} onChange={event => update({ temperature: Number(event.target.value) })} />
-            <small>{t("temperatureHint")}</small>
+            <input
+              type="range" min={0} max={active === "admin" ? 2 : 1.2} step={0.05}
+              value={profile.temperature}
+              onChange={event => update({ temperature: Number(event.target.value) })}
+            />
+            <small>{active === "admin" ? t("temperatureAdmin") : t("temperatureHint")}</small>
           </label>
+          {active === "admin" && (
+            <>
+              <label>
+                <span>{t("openness")}</span>
+                <select value={profile.openness} onChange={event => update({ openness: event.target.value })}>
+                  <option value="conservative">{t("opennessConservative")}</option>
+                  <option value="clinical">{t("opennessClinical")}</option>
+                  <option value="open">{t("opennessOpen")}</option>
+                </select>
+                <small>{t("opennessHint")}</small>
+              </label>
+            </>
+          )}
           <label>
             <span>{t("topP")} ({Number(profile.top_p).toFixed(2)})</span>
             <input type="range" min={0.1} max={1} step={0.05} value={profile.top_p} onChange={event => update({ top_p: Number(event.target.value) })} />
@@ -204,6 +250,14 @@ export default function AssistantProfiles({ language }: { language: Language }) 
           </label>
         </div>
 
+        {active === "admin" && (
+          <label className="wide-field">
+            <span>{t("audience")}</span>
+            <textarea rows={2} value={profile.audience} placeholder={t("audiencePlaceholder")} onChange={event => update({ audience: event.target.value })} />
+            <small>{t("audienceHint")}</small>
+          </label>
+        )}
+
         <label className="wide-field">
           <span>{t("prompt")}</span>
           <textarea rows={10} value={profile.system_prompt} onChange={event => update({ system_prompt: event.target.value })} />
@@ -212,6 +266,7 @@ export default function AssistantProfiles({ language }: { language: Language }) 
         <p className="panel-lead" style={{ fontSize: 12 }}>{t("identity")}</p>
         <p className="panel-lead" style={{ fontSize: 12 }}>{t("onlyHere")}</p>
 
+        {needsMigration && <p className="provider-wizard-alert">{t("needsMigration")}</p>}
         {notice && <div className="empty-note"><CheckCircle2 size={16} /><span>{notice}</span></div>}
 
         <div className="modal-actions">

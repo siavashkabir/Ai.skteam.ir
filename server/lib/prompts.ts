@@ -55,9 +55,31 @@ export const CONTENT_SCOPE_ADMIN = [
   "دربارهٔ کودکان و نوجوانان محتوای جنسی ننویس و آن را به متخصص ارجاع بده.",
 ].join("\n");
 
-/** The content scope for one role. A member never receives the admin scope. */
-export function pickContentScope(kind: "member" | "admin"): string {
-  return kind === "admin" ? CONTENT_SCOPE_ADMIN : CONTENT_SCOPE_MEMBER;
+/**
+ * The three levels the admin picks for one chat: how open the topic may be.
+ * Every level keeps the same limits: clinical language, no graphic text, no scene, no vulgar words.
+ */
+export const OPENNESS: Record<string, string> = {
+  conservative: "سطح باز بودن: محافظه‌کارانه. فقط اطلاعات عمومی و آموزشی کلی بده و برای جزئیات به متخصص ارجاع بده.",
+  clinical: "سطح باز بودن: بالینی. جزئیات آموزشی را با واژه‌های علمی و بالینی توضیح بده؛ توصیف گرافیکی و صحنه‌سازی همچنان ممنوع است.",
+  open: "سطح باز بودن: باز ولی غیرگرافیکی. موضوع را بی‌پرده و روشن توضیح بده؛ توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک همچنان ممنوع است.",
+};
+
+/**
+ * The content scope for one role. A member never receives the admin scope, and the admin's own
+ * fields (audience, openness) never affect the member prompt.
+ */
+export function pickContentScope(
+  kind: "member" | "admin",
+  admin?: { audience?: string | null; openness?: string | null },
+): string {
+  if (kind !== "admin") return CONTENT_SCOPE_MEMBER;
+  const parts = [CONTENT_SCOPE_ADMIN];
+  const openness = admin?.openness && OPENNESS[admin.openness] ? admin.openness : "conservative";
+  parts.push(OPENNESS[openness]);
+  const audience = typeof admin?.audience === "string" ? admin.audience.trim().slice(0, 300) : "";
+  if (audience) parts.push(`مخاطب و سن: ${audience}`);
+  return parts.join("\n");
 }
 
 /** Short version of the identity rule, used where a small prompt is enough (coding agent). */

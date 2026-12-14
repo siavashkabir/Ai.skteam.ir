@@ -36,9 +36,12 @@ const LABELS: Record<Language, Record<MascotMood, string>> = {
 const GREETING_MS = 2600;
 
 /**
- * The Ai.Skteam cube robot: a green cube with a white band, sitting behind a table edge.
- * Inline SVG plus CSS keyframes only. Breathing and blinking never stop; one mood changes one
- * part of the drawing. With `prefers-reduced-motion` the drawing stands still.
+ * The Ai.Skteam robot: a white robot with a dark visor, two glowing blue eyes and a smile,
+ * sitting behind a desk with a tablet. Inline SVG plus CSS keyframes only.
+ *
+ * Every mood lives on this face: the eyes, the mouth, the brows and the arms change. There is no
+ * emoji and no bubble next to the head. Breathing and blinking never stop; with
+ * `prefers-reduced-motion` the drawing stands still.
  */
 export default function ChatMascot({
   mood = "idle",
@@ -64,7 +67,7 @@ export default function ChatMascot({
   }, [greetKey]);
 
   const state: MascotMood = serverMood ?? (greeting && mood === "idle" ? "greeting" : mood);
-  // A wait longer than a few seconds turns into a yawn and a stretch, then a sleepy face.
+  // A wait longer than a few seconds turns into a stretch and then a sleepy face.
   const [longWait, setLongWait] = useState(false);
   useEffect(() => {
     if (state !== "thinking") { setLongWait(false); return; }
@@ -76,64 +79,95 @@ export default function ChatMascot({
     <span className={`sk-mascot mood-${state}${longWait ? " is-long" : ""}`} role="img" aria-label={LABELS[language][state]} title={LABELS[language][state]}>
       <svg viewBox="0 0 120 92" aria-hidden="true" focusable="false">
         <defs>
-          <linearGradient id="sk-mascot-body" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#5fe0a4" />
-            <stop offset="100%" stopColor="#23a06a" />
+          <linearGradient id="sk-mascot-shell" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="55%" stopColor="#eef2f8" />
+            <stop offset="100%" stopColor="#c9d4e2" />
           </linearGradient>
-          <clipPath id="sk-mascot-frame"><rect x="22" y="14" width="76" height="60" rx="16" /></clipPath>
+          <linearGradient id="sk-mascot-body" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#f7faff" />
+            <stop offset="100%" stopColor="#c2cddb" />
+          </linearGradient>
+          <radialGradient id="sk-mascot-eye" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stopColor="#d9ffff" />
+            <stop offset="55%" stopColor="#6ff2ff" />
+            <stop offset="100%" stopColor="#1fb6e8" />
+          </radialGradient>
+          <clipPath id="sk-mascot-visor"><rect x="32" y="22" width="56" height="23" rx="11" /></clipPath>
+          <filter id="sk-mascot-glow" x="-60%" y="-60%" width="220%" height="220%">
+            <feGaussianBlur stdDeviation="1.6" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
-        {/* table edge: the robot sits behind this line */}
+        {/* Desk edge and the tablet the robot works on. */}
         <g className="sk-mascot-table">
-          <path d="M4 74h112" stroke="#2f6f57" strokeWidth="3" strokeLinecap="round" />
-          <path d="M4 74h112" stroke="#8ff0bd" strokeWidth="1" strokeLinecap="round" opacity="0.5" transform="translate(0 -2)" />
+          <rect x="30" y="68" width="60" height="15" rx="4" fill="#182231" stroke="#7fd8ff" strokeOpacity="0.55" />
+          <rect x="34" y="71" width="52" height="9" rx="2" fill="#0e1724" />
+          <circle className="sk-mascot-table-dot" cx="48" cy="75.5" r="2.6" fill="#6ff2ff" opacity="0.85" />
+          <circle cx="60" cy="75.5" r="2.6" fill="#2d3a4d" />
+          <circle cx="72" cy="75.5" r="2.6" fill="#2d3a4d" />
+          <path d="M4 84h112" stroke="#7c8a9c" strokeWidth="3" strokeLinecap="round" />
         </g>
 
         <g className="sk-mascot-body">
+          {/* Shoulders and arms behind the desk. */}
           <g className="sk-mascot-arm sk-mascot-arm-left">
-            <rect x="14" y="46" width="11" height="22" rx="5.5" fill="#2bbd7d" />
-            <circle cx="19.5" cy="66" r="6" fill="#8ff0bd" />
+            <rect x="6" y="52" width="13" height="28" rx="6.5" fill="url(#sk-mascot-body)" stroke="#aab6c6" strokeWidth="1.4" />
+            <circle cx="12.5" cy="72" r="6" fill="#e6ecf5" stroke="#aab6c6" strokeWidth="1.2" />
           </g>
           <g className="sk-mascot-arm sk-mascot-arm-right">
-            <rect x="95" y="46" width="11" height="22" rx="5.5" fill="#2bbd7d" />
-            <circle cx="100.5" cy="66" r="6" fill="#8ff0bd" />
+            <rect x="101" y="52" width="13" height="28" rx="6.5" fill="url(#sk-mascot-body)" stroke="#aab6c6" strokeWidth="1.4" />
+            <circle cx="107.5" cy="72" r="6" fill="#e6ecf5" stroke="#aab6c6" strokeWidth="1.2" />
           </g>
+          <path d="M30 82c0-14 8-24 30-24s30 10 30 24z" fill="url(#sk-mascot-body)" stroke="#aab6c6" strokeWidth="1.6" />
+          <rect x="52" y="56" width="16" height="9" rx="4" fill="#0f1724" />
 
-          <rect x="22" y="14" width="76" height="60" rx="16" fill="url(#sk-mascot-body)" />
-          <rect x="22" y="14" width="76" height="60" rx="16" fill="none" stroke="#1c7f56" strokeWidth="2" />
+          {/* Ears. */}
+          <rect x="17" y="26" width="10" height="15" rx="5" fill="#d7e0ec" stroke="#9eabbb" strokeWidth="1.4" />
+          <rect x="93" y="26" width="10" height="15" rx="5" fill="#d7e0ec" stroke="#9eabbb" strokeWidth="1.4" />
 
-          <g clipPath="url(#sk-mascot-frame)">
-            <circle className="sk-mascot-blush" cx="34" cy="45" r="6" fill="#ff9aa8" />
-            <circle className="sk-mascot-blush" cx="86" cy="45" r="6" fill="#ff9aa8" />
+          {/* Head. */}
+          <path d="M28 32c0-13 14-21 32-21s32 8 32 21v8c0 9-12 14-32 14s-32-5-32-14z" fill="url(#sk-mascot-shell)" stroke="#aab6c6" strokeWidth="1.6" />
+
+          {/* Dark visor with two glowing blue eyes. */}
+          <rect x="32" y="22" width="56" height="23" rx="11" fill="#0b1220" />
+          <g clipPath="url(#sk-mascot-visor)">
+            <circle className="sk-mascot-blush" cx="38" cy="40" r="5.4" fill="#ff9aa8" opacity="0.9" />
+            <circle className="sk-mascot-blush" cx="82" cy="40" r="5.4" fill="#ff9aa8" opacity="0.9" />
           </g>
-
-          <rect x="22" y="52" width="76" height="13" fill="#ffffff" opacity="0.92" />
-          <rect x="22" y="52" width="76" height="13" fill="none" stroke="#cfe9dd" strokeWidth="1" />
-
-          <path d="M60 14V6" stroke="#1c7f56" strokeWidth="2.4" strokeLinecap="round" />
-          <circle className="sk-mascot-bulb" cx="60" cy="4.4" r="3.2" fill="#ffd166" />
 
           <g className="sk-mascot-face">
             <g className="sk-mascot-eyes">
               <g className="sk-mascot-eye">
-                <ellipse cx="45" cy="36" rx="6" ry="7" fill="#0d2b20" />
-                <circle cx="47" cy="33.4" r="1.9" fill="#ffffff" />
+                <circle cx="49" cy="33" r="6.4" fill="url(#sk-mascot-eye)" filter="url(#sk-mascot-glow)" />
               </g>
               <g className="sk-mascot-eye">
-                <ellipse cx="75" cy="36" rx="6" ry="7" fill="#0d2b20" />
-                <circle cx="77" cy="33.4" r="1.9" fill="#ffffff" />
+                <circle cx="73" cy="33" r="6.4" fill="url(#sk-mascot-eye)" filter="url(#sk-mascot-glow)" />
               </g>
             </g>
-            <g className="sk-mascot-brows">
-              <path d="M38 27h13" stroke="#0d2b20" strokeWidth="2.2" strokeLinecap="round" />
-              <path d="M69 27h13" stroke="#0d2b20" strokeWidth="2.2" strokeLinecap="round" />
+            {/* Happy eyes: two arcs, shown in the laugh mood. */}
+            <g className="sk-mascot-eye-happy" fill="none" stroke="#6ff2ff" strokeWidth="2.6" strokeLinecap="round">
+              <path d="M43 35q6-7 12 0" />
+              <path d="M67 35q6-7 12 0" />
             </g>
-            <path className="sk-mascot-mouth" d="M52 44q8 5 16 0" stroke="#0d2b20" strokeWidth="2.4" fill="none" strokeLinecap="round" />
-            <ellipse className="sk-mascot-open-mouth" cx="60" cy="45" rx="6" ry="4" fill="#0d2b20" />
-            <ellipse className="sk-mascot-tear" cx="40" cy="44" rx="2.4" ry="3.2" fill="#8fd8ff" />
+            <g className="sk-mascot-brows" stroke="#8fa0b4" strokeWidth="2.2" strokeLinecap="round">
+              <path d="M41 23h14" />
+              <path d="M67 23h14" />
+            </g>
           </g>
 
-          <text className="sk-mascot-z" x="96" y="20" fontSize="11" fill="#e7f8ef" textAnchor="middle">z</text>
+          {/* Smile, plus the alternative mouths each mood shows. */}
+          <path className="sk-mascot-mouth" d="M53 41q7 5 14 0" stroke="#0f1724" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          <ellipse className="sk-mascot-open-mouth" cx="60" cy="42" rx="5.6" ry="4" fill="#0f1724" />
+          <path className="sk-mascot-mouth-flat" d="M55 42h10" stroke="#0f1724" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          <path className="sk-mascot-mouth-sad" d="M53 44q7-5 14 0" stroke="#0f1724" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          <ellipse className="sk-mascot-tear" cx="44" cy="42" rx="2.2" ry="3" fill="#8fd8ff" />
+
+          <text className="sk-mascot-z" x="99" y="18" fontSize="11" fill="#cfe3f3" textAnchor="middle">z</text>
         </g>
       </svg>
     </span>

@@ -2,20 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, Download, File, Folder, GitBranch, Keyboard, Play, Save, Square, Terminal, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/lib/api";
+import CodingChat from "./CodingChat";
 
 type Workspace = { id: string; name: string };
 type TreeEntry = { path: string; type: "blob" | "tree" };
 type Repo = { fullName: string; private: boolean; defaultBranch: string };
 type GithubStatus = { connected: boolean; login: string | null; tokenEnd: string | null; repo: string | null; method: string | null; oauthAvailable: boolean };
 type Run = { id: string; status: string; conclusion: string | null; lines: string[]; command: string; startedAt: string | null; durationMs: number | null; changedFiles: Array<{ path: string; status: string }> };
-type Step = { key: string; title: string; detail: string; status: "done" | "failed" | "waiting"; at: string };
-type DiffLine = { sign: "-" | "+" | " "; text: string };
-type AgentRun = { id: string; status: string; reason: string | null; steps: Step[]; edits: Array<{ path: string; diff: DiffLine[] }>; pr_url: string | null };
 type Language = "fa" | "en" | "tr";
 type PaneKey = "files" | "editor" | "output" | "agent";
 type Layout = Record<PaneKey, boolean>;
 
-const agentKey = (workspaceId: string) => `sk-agent-run:${workspaceId}`;
 const LAYOUT_KEY = "sk-coding-layout";
 const TAB_KEY = "sk-coding-tab";
 const DEFAULT_LAYOUT: Layout = { files: true, editor: true, output: true, agent: true };
@@ -81,8 +78,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
   const [content, setContent] = useState("");
   const [command, setCommand] = useState("npm test");
   const [run, setRun] = useState<Run | null>(null);
-  const [agent, setAgent] = useState<AgentRun | null>(null);
-  const [request, setRequest] = useState("");
   const [approval, setApproval] = useState<{ id: string; path: string; branch: string; reason: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
@@ -95,7 +90,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
   });
   const [helpOpen, setHelpOpen] = useState(false);
   const poll = useRef<number | null>(null);
-  const agentPoll = useRef<number | null>(null);
   const outputRef = useRef<HTMLPreElement | null>(null);
   const stickToBottom = useRef(true);
 
@@ -152,17 +146,7 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     if (!workspaceId) return;
     setTree([]); setPath(""); setContent(""); setRun(null); setApproval(null);
     void loadGithub(workspaceId);
-    const saved = localStorage.getItem(agentKey(workspaceId));
-    if (saved) void restoreAgent(saved);
   }, [workspaceId]);
-
-  const restoreAgent = async (id: string) => {
-    const response = await authenticatedFetch(`/api/coding/agent/${id}`);
-    if (!response.ok) { localStorage.removeItem(agentKey(workspaceId)); return; }
-    const payload = (await response.json() as { run: AgentRun }).run;
-    setAgent(payload);
-    if (payload.status === "running") setMessage("اجرای قبلی هنوز در جریان است…");
-  };
 
   const connect = async () => {
     setBusy("connect"); setError("");
@@ -269,20 +253,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     URL.revokeObjectURL(url);
   };
 
-  const startAgent = async () => {
-    const response = await authenticatedFetch("/api/coding/agent", { method: "POST", body: JSON.stringify({ workspaceId, request, branch }) });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({})) as { detail?: string; error?: string };
-      setError(payload.detail ?? payload.error ?? "عامل شروع نشد.");
-      return;
-    }
-    const { run: created } = await response.json() as { run: { id: string } };
-    localStorage.setItem(agentKey(workspaceId), created.id);
-    setAgent({ id: created.id, status: "running", reason: null, steps: [], edits: [], pr_url: null });
-    chooseTab("agent");
-    setMessage("عامل کار می‌کند…");
-  };
-
   useEffect(() => {
     if (!run || ["completed", "cancelled"].includes(run.status)) return;
     poll.current = window.setInterval(async () => {
@@ -294,18 +264,6 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     }, 2000);
     return () => { if (poll.current) window.clearInterval(poll.current); };
   }, [run]);
-
-  useEffect(() => {
-    if (!agent || agent.status !== "running") return;
-    agentPoll.current = window.setInterval(async () => {
-      const response = await authenticatedFetch(`/api/coding/agent/${agent.id}`);
-      if (!response.ok) return;
-      const fresh = (await response.json() as { run: AgentRun }).run;
-      setAgent(fresh);
-      if (fresh.status !== "running" && agentPoll.current) { window.clearInterval(agentPoll.current); agentPoll.current = null; }
-    }, 3000);
-    return () => { if (agentPoll.current) window.clearInterval(agentPoll.current); };
-  }, [agent]);
 
   // The report panel follows new lines, but only while the member is already at the bottom.
   const lines = run?.lines ?? [];
@@ -435,39 +393,13 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
             <h2><Bot size={15} /> {t("agent")}</h2>
             <button className="sk-pane-toggle" aria-label={t("collapse")} onClick={() => togglePane("agent")}><ChevronDown size={15} /></button>
           </div>
-          <div className="sk-pane-body">
-            <div className="coding-row">
-              <input className="terminal-input" value={request} placeholder="مثلاً: تست ورودی خالی را اضافه کن" onChange={event => setRequest(event.target.value)} />
-              <Button size="sm" disabled={!request.trim() || !workspaceId || agent?.status === "running"} onClick={() => void startAgent()}><Play size={14} /> {t("startAgent")}</Button>
-            </div>
-            {agent && (
-              <>
-                <ol className="agent-steps">
-                  {agent.steps.map((step, index) => (
-                    <li key={`${step.key}-${index}`} className={step.status}>
-                      <span className="agent-step-title">{step.title}</span>
-                      <span className="agent-step-detail">{step.detail}</span>
-                      <time>{new Date(step.at).toLocaleTimeString("fa-IR")}</time>
-                    </li>
-                  ))}
-                  {agent.status === "running" && <li className="waiting"><span className="agent-step-title">در حال کار…</span></li>}
-                </ol>
-                {agent.edits.length > 0 && (
-                  <div className="agent-diffs">
-                    {agent.edits.map(edit => (
-                      <div key={edit.path} className="agent-diff">
-                        <strong>{edit.path}</strong>
-                        <pre dir="ltr">{edit.diff.map((line, index) => (
-                          <span key={index} className={line.sign === "+" ? "diff-add" : line.sign === "-" ? "diff-del" : "diff-same"}>{line.sign}{line.text}{"\n"}</span>
-                        ))}</pre>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {agent.pr_url && <p className="muted">PR: <a href={agent.pr_url} target="_blank" rel="noreferrer">{agent.pr_url}</a></p>}
-                {agent.status !== "running" && <p className="muted">پایان: {agent.status}{agent.reason ? ` · ${agent.reason}` : ""}</p>}
-              </>
-            )}
+          <div className="sk-pane-body coding-pane-body">
+            <CodingChat
+              workspaceId={workspaceId}
+              branch={branch}
+              language={language}
+              onNotice={(text, failed) => { if (failed) setError(text); else setMessage(text); }}
+            />
           </div>
         </section>
 

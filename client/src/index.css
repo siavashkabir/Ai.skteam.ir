@@ -1267,3 +1267,151 @@ html, body { height: 100%; }
 .sk-pane-files .coding-row .field-label, .sk-pane-agent .coding-row .terminal-input { width: 100%; flex: 0 0 auto; }
 .sk-pane-files .coding-row > button, .sk-pane-agent .coding-row > button { width: 100%; }
 .sk-pane-output .coding-row > button { flex: 0 0 auto; }
+
+/* --- White robot mascot: every mood is a change on the face, never an emoji --- */
+.sk-mascot .sk-mascot-eye-happy,
+.sk-mascot .sk-mascot-mouth-flat,
+.sk-mascot .sk-mascot-mouth-sad,
+.sk-mascot .sk-mascot-tear { opacity: 0; }
+
+/* Happy: the blue eyes close into two arcs and the mouth opens. */
+.sk-mascot.mood-laugh .sk-mascot-eyes { opacity: 0; }
+.sk-mascot.mood-laugh .sk-mascot-eye-happy { opacity: 1; animation: sk-mascot-eye-bounce .9s ease-in-out infinite; }
+.sk-mascot.mood-laugh .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-laugh .sk-mascot-open-mouth { opacity: 1; }
+
+/* Surprised: wide eyes and a small open mouth. */
+.sk-mascot.mood-wow .sk-mascot-eye { animation: sk-mascot-blink 5.6s ease-in-out infinite, sk-mascot-wide 1.6s ease-in-out infinite; }
+.sk-mascot.mood-wow .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-wow .sk-mascot-open-mouth { opacity: 1; }
+
+/* Shy: cheeks glow, the head tilts down, one hand goes up. */
+.sk-mascot.mood-shy .sk-mascot-blush { opacity: .75; animation: sk-mascot-blush-pulse 2.6s ease-in-out infinite; }
+.sk-mascot.mood-shy .sk-mascot-body { animation: sk-mascot-breathe 5s ease-in-out infinite, sk-mascot-head-down 3.4s ease-in-out infinite; }
+.sk-mascot.mood-shy .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-shy .sk-mascot-mouth-flat { opacity: 1; }
+.sk-mascot.mood-shy .sk-mascot-arm-left { animation: sk-mascot-cover-eye 3.4s ease-in-out infinite; }
+
+/* Disappointed: brows down, mouth down, shoulders drop. */
+.sk-mascot.mood-refuse .sk-mascot-brows { opacity: 1; }
+.sk-mascot.mood-refuse .sk-mascot-brows path:first-child { transform: rotate(16deg); transform-box: fill-box; transform-origin: right center; }
+.sk-mascot.mood-refuse .sk-mascot-brows path:last-child { transform: rotate(-16deg); transform-box: fill-box; transform-origin: left center; }
+.sk-mascot.mood-refuse .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-refuse .sk-mascot-mouth-sad { opacity: 1; }
+.sk-mascot.mood-refuse .sk-mascot-body { animation: sk-mascot-slump 3.6s ease-in-out infinite; }
+
+/* Sad: the same frown plus one tear. */
+.sk-mascot.mood-cry .sk-mascot-mouth, .sk-mascot.mood-error .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-cry .sk-mascot-mouth-sad, .sk-mascot.mood-error .sk-mascot-mouth-sad { opacity: 1; }
+.sk-mascot.mood-cry .sk-mascot-tear, .sk-mascot.mood-error .sk-mascot-tear { opacity: 1; animation: sk-mascot-tear-drop 1.8s ease-in-out infinite; }
+.sk-mascot.mood-cry .sk-mascot-brows, .sk-mascot.mood-error .sk-mascot-brows { opacity: 1; }
+
+/* Sleepy: the blue eyes half close and a "z" floats. */
+.sk-mascot.mood-lowcredit .sk-mascot-eye, .sk-mascot.mood-sleepy .sk-mascot-eye { animation: sk-mascot-sleepy 3.6s ease-in-out infinite; }
+.sk-mascot.mood-lowcredit .sk-mascot-mouth, .sk-mascot.mood-sleepy .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-lowcredit .sk-mascot-mouth-flat, .sk-mascot.mood-sleepy .sk-mascot-mouth-flat { opacity: 1; }
+.sk-mascot.mood-lowcredit .sk-mascot-z, .sk-mascot.mood-sleepy .sk-mascot-z { opacity: 1; animation: sk-mascot-float 3.6s ease-in-out infinite; }
+.sk-mascot.mood-lowcredit .sk-mascot-body, .sk-mascot.mood-sleepy .sk-mascot-body { animation: sk-mascot-breathe 5.4s ease-in-out infinite; }
+
+/* Thinking: eyes look up, one hand under the chin, flat mouth. */
+.sk-mascot.mood-thinking .sk-mascot-eyes { animation: sk-mascot-look-up 2.4s ease-in-out infinite; }
+.sk-mascot.mood-thinking .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-thinking .sk-mascot-mouth-flat { opacity: 1; }
+.sk-mascot.mood-thinking .sk-mascot-arm-left { animation: sk-mascot-chin 2.4s ease-in-out infinite; }
+
+/* Shrug: shoulders up, both hands open, flat mouth. */
+.sk-mascot.mood-unknown .sk-mascot-arm-left { animation: sk-mascot-shrug-left 2.2s ease-in-out infinite; }
+.sk-mascot.mood-unknown .sk-mascot-arm-right { animation: sk-mascot-shrug-right 2.2s ease-in-out infinite; }
+.sk-mascot.mood-unknown .sk-mascot-body { animation: sk-mascot-breathe 4.2s ease-in-out infinite, sk-mascot-shoulders 2.2s ease-in-out infinite; }
+.sk-mascot.mood-unknown .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-unknown .sk-mascot-mouth-flat { opacity: 1; }
+
+/* The rest keep their own small movement on the same face. */
+.sk-mascot.mood-greeting .sk-mascot-arm-right { animation: sk-mascot-wave .55s ease-in-out .2s 4 alternate; }
+.sk-mascot.mood-typing .sk-mascot-arm-left { animation: sk-mascot-tap .32s ease-in-out infinite alternate; }
+.sk-mascot.mood-typing .sk-mascot-arm-right { animation: sk-mascot-tap .32s ease-in-out .16s infinite alternate; }
+.sk-mascot.mood-typing .sk-mascot-eyes { animation: sk-mascot-look-down 2.6s ease-in-out infinite; }
+.sk-mascot.mood-ready .sk-mascot-body { animation: sk-mascot-breathe 4.2s ease-in-out infinite, sk-mascot-nod .75s ease-in-out 2; }
+.sk-mascot.mood-love .sk-mascot-blush { opacity: .65; animation: sk-mascot-blush-pulse 2.4s ease-in-out infinite; }
+.sk-mascot.mood-hush .sk-mascot-arm-left { animation: sk-mascot-finger-lips 2.8s ease-in-out infinite; }
+.sk-mascot.mood-hush .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-hush .sk-mascot-mouth-flat { opacity: 1; }
+.sk-mascot.mood-awkward .sk-mascot-arm-right { animation: sk-mascot-tap .8s ease-in-out infinite alternate; }
+.sk-mascot.mood-awkward .sk-mascot-mouth { opacity: 0; }
+.sk-mascot.mood-awkward .sk-mascot-mouth-flat { opacity: 1; }
+.sk-mascot.is-long .sk-mascot-arm-left, .sk-mascot.is-long .sk-mascot-arm-right { animation: sk-mascot-stretch-left 3.2s ease-in-out infinite; }
+.sk-mascot.is-long .sk-mascot-body { animation: sk-mascot-yawn 3.2s ease-in-out infinite; }
+
+@keyframes sk-mascot-look-down { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
+@keyframes sk-mascot-blush-pulse { 0%, 100% { opacity: .45; } 50% { opacity: .85; } }
+@keyframes sk-mascot-eye-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.2px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-mascot .sk-mascot-eye-happy, .sk-mascot .sk-mascot-mouth-flat,
+  .sk-mascot .sk-mascot-mouth-sad, .sk-mascot .sk-mascot-tear { animation: none !important; }
+  .sk-mascot.mood-laugh .sk-mascot-eye-happy, .sk-mascot.mood-shy .sk-mascot-mouth-flat,
+  .sk-mascot.mood-refuse .sk-mascot-mouth-sad, .sk-mascot.mood-cry .sk-mascot-tear,
+  .sk-mascot.mood-thinking .sk-mascot-mouth-flat, .sk-mascot.mood-unknown .sk-mascot-mouth-flat,
+  .sk-mascot.mood-lowcredit .sk-mascot-mouth-flat, .sk-mascot.mood-sleepy .sk-mascot-mouth-flat { opacity: 1; }
+}
+
+/* --- Coding chat: grouped work like claude.ai, a folded thinking part, a fixed composer --- */
+.coding-pane-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.coding-chat { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 8px; }
+.coding-chat-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.coding-mode { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--sk-border, rgba(127,127,127,.3)); border-radius: 10px; background: rgba(255,255,255,.04); }
+.coding-mode button { border: 0; background: transparent; color: inherit; font-size: 11.5px; padding: 0 10px; min-height: 34px; border-radius: 8px; cursor: pointer; }
+.coding-mode button.is-active { background: var(--mint-strong, #14805f); color: #fff; font-weight: 600; }
+.coding-stop { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(192,57,43,.45); background: rgba(192,57,43,.14); color: #ffb3ac; font-size: 12px; cursor: pointer; }
+.coding-stop:disabled { opacity: .45; cursor: default; }
+
+.coding-chat-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; padding-inline-end: 4px; }
+.coding-group, .coding-think { border: 1px solid var(--sk-border, rgba(127,127,127,.25)); border-radius: 12px; background: rgba(255,255,255,.035); overflow: hidden; }
+.coding-group-head, .coding-thinking-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; background: transparent; color: inherit; font-size: 12px; cursor: pointer; text-align: start; }
+.coding-chevron { transition: transform .18s ease; flex: none; }
+.coding-group.is-open .coding-chevron, .coding-think.is-open .coding-chevron { transform: rotate(180deg); }
+.coding-group-title { font-weight: 600; }
+.coding-group-head time { margin-inline-start: auto; font-size: 11px; opacity: .6; }
+.coding-group-body, .coding-think-body { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.coding-step-title { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12px; }
+.coding-step-title time { font-size: 10.5px; opacity: .55; }
+.coding-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.coding-two > div { border: 1px solid rgba(127,127,127,.25); border-radius: 10px; background: rgba(0,0,0,.22); padding: 6px 8px; min-width: 0; }
+.coding-two span { display: block; font-size: 10.5px; opacity: .6; margin-bottom: 4px; }
+.coding-two pre { margin: 0; font-family: var(--sk-font-mono, ui-monospace, monospace); font-size: 11px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; max-height: 140px; overflow: auto; }
+.coding-think-body p { margin: 0; font-size: 11.5px; line-height: 1.8; opacity: .8; }
+.coding-spin-dots { display: inline-flex; gap: 3px; }
+.coding-spin-dots i { width: 5px; height: 5px; border-radius: 50%; background: #6ff2ff; animation: coding-dot 1.1s ease-in-out infinite; }
+.coding-spin-dots i:nth-child(2) { animation-delay: .15s; }
+.coding-spin-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes coding-dot { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+
+.coding-preview { border: 1px solid rgba(127,127,127,.25); border-radius: 12px; padding: 8px 10px; font-size: 11.5px; }
+.coding-preview-head { display: flex; align-items: center; gap: 10px; }
+.coding-preview-head strong { font-size: 12px; }
+.coding-preview-head button { margin-inline-start: auto; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid rgba(127,127,127,.3); background: rgba(255,255,255,.05); color: inherit; cursor: pointer; }
+.coding-preview p { margin: 6px 0 0; }
+.coding-preview .is-ok { color: #1fbd8a; }
+.coding-preview .is-warn { color: #e0b25a; }
+.coding-preview .muted { opacity: .6; }
+
+.coding-composer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid rgba(127,127,127,.28); border-radius: 14px; background: rgba(10,18,30,.72); backdrop-filter: blur(10px); }
+.coding-composer input { flex: 1; min-width: 0; min-height: 40px; border: 0; background: transparent; color: inherit; font-size: 13px; }
+.coding-composer input:focus { outline: none; }
+.coding-composer .skc-icon { min-width: 40px; min-height: 40px; }
+
+@media (max-width: 850px) {
+  .coding-two { grid-template-columns: 1fr; }
+  .coding-group-head, .coding-thinking-head, .coding-stop { min-height: 44px; }
+  .coding-composer input { min-height: 44px; }
+  .coding-composer .skc-icon, .coding-composer .skc-send { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 850px) {
+  .coding-mode button { min-height: 44px; }
+  .coding-preview-head button { min-height: 44px; }
+}
+/* A group keeps its own height inside the scrolling log; nothing is squeezed. */
+.coding-group, .coding-think { flex: 0 0 auto; }
+.coding-group-body, .coding-think-body { flex: 0 0 auto; }
+.coding-two > div { min-height: 0; }
+.coding-preview p { line-height: 1.85; }

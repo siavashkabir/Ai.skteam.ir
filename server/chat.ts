@@ -39,17 +39,25 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   const cacheKey = `runtime:${category}:${kind}`;
   const cached = await cacheGet<Runtime>(cacheKey);
   if (cached) return cached;
-  const [chainRows, profile, billing, legacy] = await Promise.all([
+  const profileQuery = () => svc.from("assistant_profiles")
+    .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,audience,openness")
+    .eq("kind", kind)
+    .maybeSingle();
+  const [chainRows, profileRead, billing, legacy] = await Promise.all([
     svc.rpc("get_route_chain", { p_category: category }),
-    svc.from("assistant_profiles")
-      .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens")
-      .eq("kind", kind)
-      .maybeSingle(),
+    profileQuery(),
     svc.from("billing_settings").select("credits_per_1k_tokens,min_balance_to_chat").eq("id", true).maybeSingle(),
     kind === "admin"
       ? svc.from("admin_ai_profiles").select("system_prompt,response_style,language_policy").eq("id", true).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
+  // An older database may lack the two admin-only columns; chat still works without them.
+  const profile = profileRead.error
+    ? await svc.from("assistant_profiles")
+      .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens")
+      .eq("kind", kind)
+      .maybeSingle()
+    : profileRead;
   let chain = chainFromRows((chainRows.data ?? []) as ChainRow[]);
   if (chain.length === 0) {
     // Nothing configured in the fallback chain yet: use every enabled provider's default model.
@@ -65,7 +73,14 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   // The language rule sits at the start AND at the end, so a long profile or old history cannot push it out.
   const languageRule = languageInstruction(profile.data?.language_policy as string | null | undefined ?? legacy.data?.language_policy as string | null | undefined);
   // The role also sets what the assistant may write about: the admin scope is never used for a member.
-  const parts = [ASSISTANT_IDENTITY, languageRule, style, pickContentScope(kind), profileText];
+  const parts = [
+    ASSISTANT_IDENTITY, languageRule, style,
+    pickContentScope(kind, kind === "admin" ? {
+      audience: (profile.data as { audience?: string | null } | null)?.audience ?? null,
+      openness: (profile.data as { openness?: string | null } | null)?.openness ?? null,
+    } : undefined),
+    profileText,
+  ];
   if (category === "coding") parts.push(CODING_PROMPT);
   parts.push(`---
 ${languageRule}`);

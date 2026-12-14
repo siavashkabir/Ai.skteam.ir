@@ -152,6 +152,19 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
     return c.json({ run: data });
   });
 
+  // Stop one run: the member sees "stopped" at once, and no new step is added to the row.
+  app.post("/api/coding/agent/:id/stop", async c => {
+    const session = await requireMember(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_RUN" }, 400);
+    const { data } = await session.client.from("coding_agent_runs")
+      .update({ status: "cancelled", updated_at: new Date().toISOString() })
+      .eq("id", id).eq("owner_id", session.user.id)
+      .select("id,status").maybeSingle();
+    if (!data) return c.json({ error: "RUN_NOT_FOUND" }, 404);
+    return c.json({ run: data });
+  });
+
   app.get("/api/coding/agent", async c => {
     const session = await requireMember(c);
     const workspaceId = c.req.query("workspaceId") ?? "";

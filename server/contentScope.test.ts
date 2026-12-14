@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTENT_SCOPE_ADMIN, CONTENT_SCOPE_MEMBER, pickContentScope } from "./lib/prompts";
+import { CONTENT_SCOPE_ADMIN, CONTENT_SCOPE_MEMBER, OPENNESS, pickContentScope } from "./lib/prompts";
 
 describe("content scope per role", () => {
   it("lets the admin write clinical education about relationships and sex", () => {
@@ -19,9 +19,31 @@ describe("content scope per role", () => {
     expect(CONTENT_SCOPE_MEMBER).not.toContain("مجاز است");
   });
 
+  it("adds the admin audience text and openness level", () => {
+    const scope = pickContentScope("admin", { audience: "مخاطب من بالای ۴۰ سال است، باز و صریح بنویس", openness: "clinical" });
+    expect(scope).toContain("مخاطب من بالای ۴۰ سال است، باز و صریح بنویس");
+    expect(scope).toContain("سطح باز بودن: بالینی");
+  });
+
+  it("keeps the member prompt untouched by the admin fields", () => {
+    const member = pickContentScope("member", { audience: "مخاطب من بالای ۴۰ سال است", openness: "open" });
+    expect(member).toBe(CONTENT_SCOPE_MEMBER);
+    expect(member).not.toContain("بالای ۴۰ سال");
+    expect(member).not.toContain("باز ولی غیرگرافیکی");
+  });
+
+  it("has a level text for every allowed openness value", () => {
+    for (const level of ["conservative", "clinical", "open"]) {
+      expect(OPENNESS[level]).toBeTruthy();
+      expect(pickContentScope("admin", { openness: level })).toContain(OPENNESS[level]);
+    }
+  });
+
   it("picks one scope by role and never mixes them", () => {
-    expect(pickContentScope("admin")).toBe(CONTENT_SCOPE_ADMIN);
+    // The admin scope always starts with the admin text, then the chosen level.
+    expect(pickContentScope("admin").startsWith(CONTENT_SCOPE_ADMIN)).toBe(true);
+    expect(pickContentScope("admin")).toContain("سطح باز بودن: محافظه‌کارانه");
     expect(pickContentScope("member")).toBe(CONTENT_SCOPE_MEMBER);
-    expect(pickContentScope("member")).not.toBe(CONTENT_SCOPE_ADMIN);
+    expect(pickContentScope("member")).not.toContain(CONTENT_SCOPE_ADMIN);
   });
 });
