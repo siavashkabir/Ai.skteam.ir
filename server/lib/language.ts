@@ -90,6 +90,57 @@ export function languageInstruction(policy: string | null | undefined): string {
   ].join("\n");
 }
 
+/** Removes fenced and inline code, so code is never read as a foreign language. */
+function proseOnly(text: string): string {
+  return text.replace(/```[\s\S]*?```/gu, " ").replace(/`[^`\n]*`/gu, " ");
+}
+
+/** A sentence counts as a whole sentence from the threshold on, not as a name or a label. */
+const WHOLE_SENTENCE_WORDS = 4;
+
+/** True when this sentence is written almost fully in one script. */
+function sentenceInScript(sentence: string, script: "arabic" | "latin"): boolean {
+  const words = sentence.trim().split(/\s+/u).filter(Boolean);
+  if (words.length < WHOLE_SENTENCE_WORDS) return false;
+  const arabic = count(sentence, ARABIC_SCRIPT);
+  const latin = count(sentence, LATIN_SCRIPT);
+  const letters = arabic + latin;
+  if (letters < 8) return false;
+  return script === "arabic" ? arabic / letters >= 0.8 : latin / letters >= 0.8;
+}
+
+function sentencesOf(text: string): string[] {
+  return proseOnly(text).split(/[.!?؟…\n]+/u).map(part => part.trim()).filter(Boolean);
+}
+
+/**
+ * A whole sentence in each script: the mixed answer that came back broken in the panel
+ * (Persian text with an English sentence about the answer language). Code is ignored.
+ */
+export function hasMixedSentence(text: string): boolean {
+  const prose = proseOnly(text);
+  const arabic = count(prose, ARABIC_SCRIPT);
+  const latin = count(prose, LATIN_SCRIPT);
+  const letters = arabic + latin;
+  if (letters < 40) return false;
+  // One script only: nothing to judge.
+  if (Math.min(arabic, latin) / letters < 0.15) return false;
+  const sentences = sentencesOf(text);
+  return sentences.some(sentence => sentenceInScript(sentence, "arabic"))
+    && sentences.some(sentence => sentenceInScript(sentence, "latin"));
+}
+
+/**
+ * Expected-aware version for the router gate: an answer for a Persian panel must not carry a whole
+ * English sentence. Technical names and short phrases are allowed.
+ */
+export function hasForeignSentence(text: string, expected: Language): boolean {
+  for (const sentence of sentencesOf(text)) {
+    if (sentenceInScript(sentence, expected === "fa" ? "latin" : "arabic")) return true;
+  }
+  return false;
+}
+
 /** The language the answer must use: the panel choice, or the language of the user's last message. */
 export function expectedLanguage(policy: string | null | undefined, lastUserText: string): Language | null {
   if (policy === "fa" || policy === "en" || policy === "tr") return policy;

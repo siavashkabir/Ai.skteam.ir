@@ -30,6 +30,17 @@ describe("answer quality", () => {
     expect(isBrokenAnswer(answer)).toBe(true);
   });
 
+  it("rejects a Persian answer with a whole English sentence mixed in", () => {
+    const answer = "یکی از ميزات پنل SK Team، همگی از مسئله‌های مربی و حرفه‌ای را ارائه می‌دهیم و برای هر عضو یک مسیر روشن می‌سازیم. The panel language is fixed and every answer must stay in this language.";
+    expect(answerProblem(answer)).toBe("MIXED_LANGUAGE");
+    expect(isBrokenAnswer(answer)).toBe(true);
+  });
+
+  it("accepts a Persian answer that names a tool or a file in Latin letters", () => {
+    const answer = "این پاسخ را با SK Team و API بساز. سپس فایل index.ts را ذخیره کن و دوباره اجرا کن.";
+    expect(answerProblem(answer)).toBeNull();
+  });
+
   it("rejects letters with no sentence", () => {
     const answer = "می‌خواهم بدانی که این موضوع بسیار مهم است و باید آن را جدی بگیری چون بدون آن هیچ کاری درست پیش نمی‌رود و همیشه مشکل ایجاد می‌شود برای همه کسانی که این مسیر را انتخاب می‌کنند";
     expect(answerProblem(answer)).toBe("NO_SENTENCES");

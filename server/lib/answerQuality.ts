@@ -5,7 +5,9 @@
  * no sentence. Such an answer must not be stored and must not become history for the next turn,
  * because the next answer copies the same shape. A failure here is a real error, not an answer.
  */
-export type AnswerProblem = "NO_TEXT" | "GIBBERISH" | "FRAGMENTED" | "NO_SENTENCES" | null;
+import { hasMixedSentence } from "./language";
+
+export type AnswerProblem = "NO_TEXT" | "GIBBERISH" | "FRAGMENTED" | "MIXED_LANGUAGE" | "NO_SENTENCES" | null;
 
 /** Lines that belong to code, tables or lists are not judged as prose. */
 function isMarkup(line: string): boolean {
@@ -25,6 +27,9 @@ export function answerProblem(input: string): AnswerProblem {
   const letters = (visible.match(/\p{L}/gu) ?? []).length;
   // Half of a normal answer is letters. A far lower share means symbols or stray punctuation.
   if (visible.length >= 40 && letters / visible.length < 0.55) return "GIBBERISH";
+
+  // A Persian answer with a whole English sentence inside it is a broken mix, not an answer.
+  if (hasMixedSentence(trimmed)) return "MIXED_LANGUAGE";
 
   const lines = trimmed.split("\n").map(line => line.trim()).filter(line => line && !isMarkup(line));
   if (lines.length >= 4) {
@@ -54,7 +59,7 @@ export function answerProblem(input: string): AnswerProblem {
 /** True when the answer must not be stored and the member must get an error with a retry. */
 export function isBrokenAnswer(text: string): boolean {
   const problem = answerProblem(text);
-  return problem === "GIBBERISH" || problem === "FRAGMENTED";
+  return problem === "GIBBERISH" || problem === "FRAGMENTED" || problem === "MIXED_LANGUAGE";
 }
 
 /** A stable code for the client and the usage log. */

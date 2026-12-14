@@ -9,9 +9,10 @@ import { makeTitle } from "./lib/chatContext";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, type ChainRow, type ProviderRow } from "./lib/providers";
 import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, styleInstructions } from "./lib/prompts";
-import { detectLanguage, expectedLanguage, languageInstruction, matchesLanguage } from "./lib/language";
+import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./lib/language";
+import { answerProblem } from "./lib/answerQuality";
 import { modelFingerprint } from "./lib/fingerprint";
-import { ChatError, executeChatTurn, prepareChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
+import { ChatError, executeChatTurn, prepareChatTurn, streamChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
 import { createRouter, type KeyClaim, type RouterDeps } from "./router";
 import { callOnce } from "./provider";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
@@ -20,8 +21,6 @@ import { grantInviteReward } from "./lib/invite";
 import { attachmentContext } from "./lib/attachments";
 
 const MAX_MESSAGE_LENGTH = 50_000;
-
-const FLUSH_INTERVAL_MS = 50;
 
 const RUNTIME_TTL_SECONDS = 60;
 type Category = "chat" | "coding";
@@ -248,17 +247,19 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   }
   const isAdmin = isAdminRole(role);
   const runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
-  // A member never receives an answer in the wrong language, but the check costs streaming: it holds
-  // the whole answer back. Only a fixed panel language needs it; "user-language" streams normally.
-  const fixedLanguage = (runtime.languagePolicy ?? "user-language") !== "user-language";
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, fixedLanguage ? {
+  // Every answer is checked as a whole before the member sees it: the words, the panel language, and
+  // no second language mixed in. A rejected answer is not shown; the next model in the chain tries.
+  // This also means the answer is held back until it is complete, so a cut provider stream can be
+  // replaced by another model instead of leaving half an answer on the screen.
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
     acceptText: (text, messages) => {
       const lastUser = [...messages].reverse().find(item => item.role === "user")?.content ?? "";
       const expected = expectedLanguage(runtime.languagePolicy, lastUser);
-      if (!expected) return true;
-      return matchesLanguage(expected, detectLanguage(text));
+      if (expected && !matchesLanguage(expected, detectLanguage(text))) return false;
+      if (expected ? hasForeignSentence(text, expected) : hasMixedSentence(text)) return false;
+      return answerProblem(text) === null;
     },
-  } : {});
+  });
   if (!isAdmin) {
     const { data: quotaRows, error: quotaError } = await svc.rpc(
       "check_user_quota",
@@ -317,39 +318,22 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   writer.closed.catch(stop);
   const send = (event: string, data: unknown) => { if (!clientGone) writer.write(encoder.encode(sseMessage(event, data))).catch(stop); };
 
-  // Batch text so a long answer costs few writes (Worker CPU time is limited on the free plan).
-  let pending = "";
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let lastFlush = 0;
-  const flush = () => {
-    if (timer) { clearTimeout(timer); timer = null; }
-    if (!pending) return;
-    const text = pending;
-    pending = "";
-    lastFlush = Date.now();
-    send("delta", { text });
-  };
-  const onDelta = (text: string) => {
-    pending += text;
-    if (Date.now() - lastFlush >= FLUSH_INTERVAL_MS) flush();
-    else if (!timer) timer = setTimeout(flush, FLUSH_INTERVAL_MS);
-  };
-
   const work = (async () => {
-    send("start", { conversationId: prepared.conversationId });
+    // A stream that says nothing looks dead to the client, so a small event keeps it open while the
+    // model writes the answer that is still held back.
+    const heartbeat = setInterval(() => send("ping", { at: Date.now() }), 15_000);
     try {
-      const result = await executeChatTurn(prepared, { signal: abort.signal, onDelta });
-      flush();
-      send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens });
-      logOutcome(c, session.user.id, category, startedAt, result);
-      if (!isAdmin) void grantInviteReward(svc, session.user.id);
-    } catch (error) {
-      flush();
-      const code = error instanceof ChatError ? error.code : "AI_REQUEST_FAILED";
-      if (!(error instanceof ChatError) && !abort.signal.aborted) console.error("[Chat] stream failed:", error instanceof Error ? error.message : "unknown error");
-      send("error", { error: code });
-      logOutcome(c, session.user.id, category, startedAt, null, code);
+      await streamChatTurn(prepared, {
+        signal: abort.signal,
+        send,
+        onSettled: result => {
+          logOutcome(c, session.user.id, category, startedAt, result);
+          if (!isAdmin) void grantInviteReward(svc, session.user.id);
+        },
+        onFailed: code => logOutcome(c, session.user.id, category, startedAt, null, code),
+      });
     } finally {
+      clearInterval(heartbeat);
       try { await writer.close(); } catch { /* already closed */ }
     }
   })();

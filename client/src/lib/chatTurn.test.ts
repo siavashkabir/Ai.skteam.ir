@@ -22,10 +22,11 @@ describe("chat turn helpers", () => {
     expect(rows[0].read).toBe(true);
   });
 
-  it("keeps a partial text and adds a clear error with a retry when the stream breaks", () => {
+  it("drops a half answer and shows only a clear error with a retry when the stream breaks", () => {
     const rows = finishStream([row("u1", "user", "hi"), row("a-1", "assistant", "half")], "a-1", { failed: true, errorText: "cut" });
-    expect(rows[1]).toEqual({ id: "a-1", role: "assistant", text: "half", partial: true });
-    expect(rows[2]).toMatchObject({ role: "error", text: "cut", retry: true });
+    expect(rows.map(r => r.role)).toEqual(["user", "error"]);
+    expect(rows[1]).toMatchObject({ text: "cut", retry: true });
+    expect(rows[0].read).toBe(true);
   });
 
   it("drops an empty bubble and shows only the error", () => {

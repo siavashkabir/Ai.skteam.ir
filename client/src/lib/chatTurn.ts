@@ -29,7 +29,8 @@ export function repairEmptyAnswers(rows: ChatRow[]): ChatRow[] {
 /**
  * Builds the row list after one stream ends.
  * - `answered`: the temporary bubble keeps its text and its real id.
- * - failed: a partial text stays, marked as partial, and an error with a retry follows it.
+ * - failed: the bubble is dropped, even when some text arrived, and only a clear error with a retry
+ *   stays. A half answer next to a failure notice is what the member must never see.
  */
 export function finishStream(
   rows: ChatRow[],
@@ -41,10 +42,7 @@ export function finishStream(
     if (options.messageId) next = rows.map(row => (row.id === streamingId ? { ...row, id: options.messageId! } : row));
     return withReadState(next);
   }
-  next = rows.flatMap(row => {
-    if (row.id !== streamingId) return [row];
-    return row.text.trim() ? [{ ...row, partial: true }] : [];
-  });
+  next = rows.filter(row => row.id !== streamingId);
   next = [...next, { id: `e-${Date.now()}`, role: "error", text: options.errorText ?? "", retry: true }];
   return withReadState(next);
 }

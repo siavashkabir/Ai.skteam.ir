@@ -110,6 +110,31 @@ const strings: Record<Language, Record<string, string>> = {
   },
 };
 
+/**
+ * The notice under a failed answer is always Persian: the assistant answers in Persian, so its
+ * failure notice must be Persian too, whatever language the buttons use. Every code has a clear
+ * sentence; no English default and no raw code on the screen.
+ */
+const CHAT_ERROR_FA: Record<string, string> = {
+  EMPTY_ANSWER: "دستیار پاسخی نفرستاد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
+  AI_EMPTY_RESPONSE: "دستیار پاسخی نفرستاد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
+  BROKEN_ANSWER: "پاسخ خراب و ناخوانا آمد؛ ذخیره نشد و اعتبار کم نشد. دوباره تلاش کن.",
+  STREAM_INCOMPLETE: "پاسخ کامل نشد و ذخیره نشد. دوباره تلاش کن.",
+  STREAM_TIMEOUT: "پاسخ دیر شد و اتصال بسته شد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
+  AI_STREAM_FAILED: "پاسخ مدل وسط کار قطع شد و کامل نشد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
+  AI_ALL_PROVIDERS_FAILED: "هیچ مدلی پاسخ کامل نداد؛ چیزی ذخیره نشد و اعتبار کم نشد. کمی بعد دوباره تلاش کن.",
+  AI_NO_KEY_AVAILABLE: "هیچ مدلی الان در دسترس نیست. کمی بعد دوباره تلاش کن.",
+  AI_UNAVAILABLE: "مدل پاسخ‌دهنده الان در دسترس نیست. کمی بعد دوباره تلاش کن.",
+  AI_REQUEST_FAILED: "پاسخ کامل نشد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
+  AI_NOT_CONFIGURED: strings.fa.AI_NOT_CONFIGURED,
+  INSUFFICIENT_CREDITS: strings.fa.INSUFFICIENT_CREDITS,
+  RATE_LIMITED: strings.fa.RATE_LIMITED,
+  ACCOUNT_SUSPENDED: strings.fa.ACCOUNT_SUSPENDED,
+  UNAUTHORIZED: strings.fa.UNAUTHORIZED,
+  INVALID_MESSAGE: strings.fa.INVALID_MESSAGE,
+  GENERIC: "پاسخ کامل نشد و ذخیره نشد. دوباره تلاش کن.",
+};
+
 export default function ChatWorkspace({ language }: { language: Language }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -154,15 +179,7 @@ export default function ChatWorkspace({ language }: { language: Language }) {
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
 
-  const errorText = useCallback((code: string) => {
-    if (code === "EMPTY_ANSWER" || code === "AI_EMPTY_RESPONSE") return t("emptyAnswer");
-    if (code === "STREAM_INCOMPLETE") return t("incomplete");
-    if (code === "STREAM_TIMEOUT") return t("timeout");
-    if (code === "BROKEN_ANSWER") return t("brokenAnswer");
-    // Model and provider failures stay a general sentence: no code, no model name, no vendor.
-    if (code === "AI_ALL_PROVIDERS_FAILED" || code === "AI_NO_KEY_AVAILABLE" || code === "AI_UNAVAILABLE") return t("GENERIC");
-    return t(code) !== code ? t(code) : t("GENERIC");
-  }, [t]);
+  const errorText = useCallback((code: string) => CHAT_ERROR_FA[code] ?? CHAT_ERROR_FA.GENERIC, []);
 
   const loadConversations = useCallback(async () => {
     const params = new URLSearchParams();

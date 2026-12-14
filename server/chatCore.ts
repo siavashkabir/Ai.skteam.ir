@@ -3,7 +3,7 @@ import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing"
 import type { Target } from "./lib/providers";
 import { modelFingerprint } from "./lib/fingerprint";
 import { stripIdentityTail } from "./lib/prompts";
-import { answerProblem, BROKEN_ANSWER_CODE } from "./lib/answerQuality";
+import { isBrokenAnswer, BROKEN_ANSWER_CODE } from "./lib/answerQuality";
 
 /** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
 export class ChatError extends Error {
@@ -104,8 +104,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   if (!answer.trim() && !routed.aborted) throw new ChatError(502, "EMPTY_ANSWER");
   // Broken prose (word fragments, one word per line, no sentence) is a failure, not an answer:
   // nothing is stored, nothing is charged, and the member gets an error with a retry.
-  const problem = routed.aborted ? null : answerProblem(answer);
-  if (problem === "GIBBERISH" || problem === "FRAGMENTED") throw new ChatError(502, BROKEN_ANSWER_CODE);
+  if (!routed.aborted && isBrokenAnswer(answer)) throw new ChatError(502, BROKEN_ANSWER_CODE);
 
   let messageId: string | null = null;
   if (answer.trim()) {
@@ -125,4 +124,30 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
     conversationId, messageId, text: answer, tokens: routed.usage.totalTokens, partial: routed.aborted,
     usage: routed.usage, credits: messageId ? credits : 0, provider: routed.target.provider, model: routed.target.model, keyId: routed.keyId, attempts: routed.attempts,
   };
+}
+
+/**
+ * One chat turn on the wire: start, then ONE delta with the whole answer, then done.
+ *
+ * The text is held back until the turn is finished and every guard passed, so a provider that cuts
+ * the stream mid-answer can still be replaced by the next model, and the member never sees half an
+ * answer followed by a general error. A failed turn sends only a clear `error` code.
+ */
+export async function streamChatTurn(prepared: Prepared, options: {
+  signal: AbortSignal;
+  send: (event: string, data: unknown) => void;
+  onSettled?: (result: ChatResult) => void;
+  onFailed?: (code: string) => void;
+}): Promise<void> {
+  options.send("start", { conversationId: prepared.conversationId });
+  try {
+    const result = await executeChatTurn(prepared, { signal: options.signal });
+    if (result.text.trim()) options.send("delta", { text: result.text });
+    options.send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens });
+    options.onSettled?.(result);
+  } catch (error) {
+    const code = error instanceof ChatError ? error.code : "AI_REQUEST_FAILED";
+    options.send("error", { error: code });
+    options.onFailed?.(code);
+  }
 }

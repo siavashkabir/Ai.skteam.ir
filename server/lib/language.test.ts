@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectLanguage, expectedLanguage, languageInstruction, matchesLanguage } from "./language";
+import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./language";
 import { modelFingerprint } from "./fingerprint";
 
 describe("answer language detection", () => {
@@ -25,6 +25,16 @@ describe("answer language detection", () => {
     expect(expectedLanguage("en", "سلام حالت چطور است")).toBe("en");
     expect(expectedLanguage("user-language", "سلام، یک سؤال دارم")).toBe("fa");
     expect(expectedLanguage("user-language", "1234")).toBeNull();
+  });
+
+  it("rejects a whole sentence in the other language inside one answer", () => {
+    const mixed = "یکی از ميزات پنل SK Team، همگی از مسئله‌های مربی و حرفه‌ای را ارائه می‌دهیم و برای هر عضو یک مسیر روشن می‌سازیم. The panel language is fixed and every answer must stay in this language.";
+    expect(hasMixedSentence(mixed)).toBe(true);
+    expect(hasForeignSentence(mixed, "fa")).toBe(true);
+    // Technical names and short English phrases are normal in a Persian answer.
+    const clean = "این پاسخ را با SK Team و API بساز. سپس فایل index.ts را ذخیره کن و دوباره اجرا کن.";
+    expect(hasMixedSentence(clean)).toBe(false);
+    expect(hasForeignSentence(clean, "fa")).toBe(false);
   });
 
   it("puts the rule in words for every language", () => {
