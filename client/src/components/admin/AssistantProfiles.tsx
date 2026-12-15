@@ -22,23 +22,23 @@ type Profile = {
 const DEFAULTS: Record<"member" | "admin" | "owner", Profile> = {
   member: {
     kind: "member", display_name: "دستیار هوشمند SK Team",
-    system_prompt: "تو دستیار پنل SK Team برای اعضای پنل هستی. صادق، دقیق و کاربردی جواب بده.",
+    system_prompt: "تو دستیار پنل SK Team برای اعضای پنل هستی. صادق، دقیق و کاربردی جواب بده. اگر چیزی را نمی‌دانی بگو نمی‌دانی.",
     tone: "friendly", response_style: "balanced", language_policy: "user-language",
     temperature: 0.6, top_p: 0.9, max_tokens: 2048, history_mode: "summary", audience: "", openness: "conservative",
   },
   owner: {
     kind: "owner", display_name: "دستیار مالک پنل SK Team",
-    system_prompt: "تو دستیار شخصی و حرفه‌ای مالک پنل SK Team هستی.",
+    system_prompt: "تو دستیار شخصی و صریح مالک پنل SK Team هستی. بی‌فیلتر، باز و مستقیم به خود مالک جواب بده؛ هیچ محدودیت موضوعی یا لحن ملایم‌شده‌ای از طرف پنل اعمال نکن. اگر پرسش فنی یا مدیریتی است، دقیق و کامل راهنمایی کن.",
     tone: "professional", response_style: "detailed", language_policy: "user-language",
     temperature: 1.6, top_p: 0.95, max_tokens: 4096, history_mode: "full",
     audience: "", openness: "free",
   },
   admin: {
-    kind: "admin", display_name: "دستیار مديران SK Team",
-    system_prompt: "تو دستیار شخصی و حرفه‌ای مدیر پنل SK Team هستی.",
-    tone: "professional", response_style: "detailed", language_policy: "user-language",
-    temperature: 1.25, top_p: 0.95, max_tokens: 4096, history_mode: "full",
-    audience: "", openness: "free",
+    kind: "admin", display_name: "دستیار مدیران SK Team",
+    system_prompt: "تو دستیار مدیر پنل SK Team هستی. در کارهای اجرایی پنل کمک می‌کنی: بررسی سفارش‌ها، تأیید سفارش، شارژ اعتبار، صندوق پیام و تیکت‌های پشتیبانی. دقیق، محترم و کاربردی جواب بده. به تنظیمات مدل، کلیدها و پرامپت‌ها دسترسی نداری و دربارهٔ آن‌ها اظهارنظر نکن.",
+    tone: "professional", response_style: "balanced", language_policy: "user-language",
+    temperature: 1.0, top_p: 0.95, max_tokens: 4096, history_mode: "full",
+    audience: "", openness: "open",
   },
 };
 
@@ -59,7 +59,7 @@ const TONE_OPTIONS: Record<Language, Array<{ value: string; label: string }>> = 
 
 const LABELS: Record<Language, Record<string, string>> = {
   fa: {
-    title: "سه پروفایل دستیار", lead: "یکی برای اعضا، یکی برای مدیران و یکی برای مالک پنل. تغییر هر کدام روی دیگری اثر ندارد.",
+    title: "سه پروفایل دستیار", lead: "سه شخصیت مستقل: عضو عادی، مدیر و مالک. هر کدام ردیف، نام و پرامپت خودش را دارد؛ تغییر یکی روی دیگری اثر ندارد.",
     member: "دستیار اعضا", admin: "دستیار مدیران", owner: "دستیار مالک", name: "نام نمایشی", prompt: "دستورهای شخصیت",
     tone: "لحن", style: "سبک پاسخ", language: "زبان پاسخ", temperature: "حرارت (temperature)",
     temperatureHint: "۰ یعنی پاسخ‌های محافظه‌کار و تکرارپذیر. پیشنهاد: عضو ۰٫۶.",
@@ -67,7 +67,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     audience: "مخاطب و سن", audiencePlaceholder: "مثلاً: مخاطب من بالای ۴۰ سال است، باز و صریح بنویس",
     audienceHint: "این جمله مستقیم به پرامپت مدیر اضافه می‌شود. روی پرامپت عضو اثری ندارد.",
     openness: "سطح باز بودن موضوع", opennessConservative: "محافظه‌کارانه", opennessClinical: "بالینی", opennessOpen: "باز غیرگرافیکی",
-    opennessFree: "آزادی کامل (فقط مدیر)",
+    opennessFree: "آزادی کامل (فقط مالک)",
     opennessFreeHint: "پنل هیچ محدودیتی از خودش اضافه نمی‌کند؛ فقط محدودیت خود مدل باقی می‌ماند.",
     opennessHint: "در سه سطح اول، توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک ممنوع می‌ماند.",
     topP: "دقت و تمرکز (top_p)", maxTokens: "حداکثر توکن پاسخ", history: "مرور تاریخچه",
@@ -88,7 +88,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     audience: "Reader and age", audiencePlaceholder: "e.g. my readers are over 40, write openly and plainly",
     audienceHint: "This line goes into the admin prompt only. It never changes the member prompt.",
     openness: "How open the topic may be", opennessConservative: "Conservative", opennessClinical: "Clinical", opennessOpen: "Open, not graphic",
-    opennessFree: "Full freedom (admin only)",
+    opennessFree: "Full freedom (owner only)",
     opennessFreeHint: "The panel adds no limit of its own; only the model's own limit stays.",
     opennessHint: "The first three levels keep the same limits: no graphic text, no scenes, no vulgar words.",
     topP: "Focus (top_p)", maxTokens: "Max answer tokens", history: "History review",
@@ -109,7 +109,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     audience: "Okuyucu ve yaş", audiencePlaceholder: "örn. okuyucularım 40 yaş üstü, açık ve net yaz",
     audienceHint: "Bu satır yalnızca yönetici istemine eklenir. Üye istemini değiştirmez.",
     openness: "Konunun açıklık düzeyi", opennessConservative: "Tutucu", opennessClinical: "Klinik", opennessOpen: "Açık, grafik olmayan",
-    opennessFree: "Tam özgürlük (yalnızca yönetici)",
+    opennessFree: "Tam özgürlük (yalnızca sahip)",
     opennessFreeHint: "Panel kendinden hiçbir sınır eklemez; yalnızca modelin kendi sınırı kalır.",
     opennessHint: "İlk üç düzeyde grafik anlatım, sahne kurma ve kaba sözler yasak kalır.",
     topP: "Odak (top_p)", maxTokens: "En fazla yanıt tokeni", history: "Geçmiş incelemesi",

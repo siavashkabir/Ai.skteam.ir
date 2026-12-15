@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import type { AppEnv } from "./env";
 import { env } from "./env";
-import { isUuid, readBody, requireAdmin } from "./lib/api";
+import { isUuid, readBody, requireAdmin, requireOwner } from "./lib/api";
 import { validateEndpoint } from "./lib/providers";
 import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
 import { cacheInvalidate, cacheSet, usageBreakdown, usageBreakdownForUser } from "./turso";
@@ -9,6 +9,7 @@ import { routingPolicyForSave } from "./lib/routing";
 import { summarizeUsage } from "./lib/usageSummary";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { profileFields } from "./lib/profileFields";
+import { ASSISTANT_DEFAULTS } from "./lib/assistantDefaults";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { listProviderModels } from "./providers/modelList";
 import { ROUTING_CATEGORIES, normalizeCategory, type RoutingCategory } from "./lib/categories";
@@ -242,7 +243,8 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
   });
 
   app.get("/api/admin/ai-profile", async c => {
-    const auth = await requireAdmin(c);
+    // The old personality row is the owner's alone and no longer feeds the chat.
+    const auth = await requireOwner(c);
     const { data, error } = await auth.client.from("admin_ai_profiles").select("id,assistant_name,system_prompt,response_style,language_policy,enabled_tools,updated_at").eq("id", true).limit(1).maybeSingle();
     if (error) return c.json({ error: "AI_PROFILE_READ_FAILED" }, 502);
     return c.json({ profile: data });
@@ -250,7 +252,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   app.put("/api/admin/ai-profile", async c => {
     const reqBody = await readBody(c);
-    const auth = await requireAdmin(c);
+    const auth = await requireOwner(c);
     const body = reqBody ?? {};
     const tools = Array.isArray(body.enabledTools) ? body.enabledTools.filter((tool: unknown): tool is string => typeof tool === "string").slice(0, 50) : [];
     const { data, error } = await auth.client.from("admin_ai_profiles").upsert({ id: true, assistant_name: typeof body.assistantName === "string" ? body.assistantName.trim().slice(0, 120) : "دستیار هوشمند SK", system_prompt: typeof body.systemPrompt === "string" ? body.systemPrompt.slice(0, 20_000) : "", response_style: typeof body.responseStyle === "string" ? body.responseStyle : "balanced", language_policy: typeof body.languagePolicy === "string" ? body.languagePolicy : "user-language", enabled_tools: tools, updated_by: auth.user.id, updated_at: new Date().toISOString() }).select("id,assistant_name,system_prompt,response_style,language_policy,enabled_tools,updated_at").limit(1).single();
@@ -261,12 +263,12 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   // ---- Two assistant profiles (member and admin); only admins read or write them ---------------
   app.get("/api/admin/assistant-profiles", async c => {
-    await requireAdmin(c);
+    // Prompts, model settings and the three personas belong to the owner alone.
+    await requireOwner(c);
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
-    // One source of truth: the old personality row only fills an empty admin profile, once.
+    // Each role keeps its own row. The old single personality row is never copied into any role.
     const legacy = await svc.from("admin_ai_profiles").select("assistant_name,system_prompt,response_style,language_policy").eq("id", true).maybeSingle();
-    await svc.rpc("seed_assistant_admin_profile").then(() => undefined, () => undefined);
     const columns = "kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,audience,openness,updated_at";
     const baseColumns = "kind,display_name,system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,history_mode,updated_at";
     // An older database may not have the two admin columns yet: the page still loads, and says so.
@@ -291,9 +293,10 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   app.put("/api/admin/assistant-profiles/:kind", async c => {
     const reqBody = await readBody(c);
-    const auth = await requireAdmin(c);
+    const auth = await requireOwner(c);
     const kind = c.req.param("kind");
     if (kind !== "member" && kind !== "admin" && kind !== "owner") return c.json({ error: "INVALID_PROFILE_KIND" }, 400);
+    const defaults = ASSISTANT_DEFAULTS[kind];
     const body = reqBody ?? {};
     const number = (value: unknown, min: number, max: number) => {
       const parsed = Number(value);
@@ -309,14 +312,15 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const patch: Record<string, unknown> = {
       update_at_placeholder: undefined,
       kind,
-      display_name: typeof body.displayName === "string" && body.displayName.trim() ? body.displayName.trim().slice(0, 120) : "دستیار هوشمند SK Team",
-      system_prompt: typeof body.systemPrompt === "string" ? body.systemPrompt.slice(0, 20_000) : "",
-      tone,
-      response_style: typeof body.responseStyle === "string" ? body.responseStyle.trim().slice(0, 40) : "balanced",
-      language_policy: typeof body.languagePolicy === "string" ? body.languagePolicy.trim().slice(0, 40) : "user-language",
-      temperature: temperature ?? (kind === "member" ? 0.6 : 1.25),
-      top_p: topP ?? 0.9,
-      max_tokens: Math.round(maxTokens ?? 2048),
+      display_name: typeof body.displayName === "string" && body.displayName.trim() ? body.displayName.trim().slice(0, 120) : defaults.displayName,
+      // An empty prompt keeps the default of this role, never another role's text.
+      system_prompt: typeof body.systemPrompt === "string" && body.systemPrompt.trim() ? body.systemPrompt.slice(0, 20_000) : defaults.systemPrompt,
+      tone: tone || defaults.tone,
+      response_style: typeof body.responseStyle === "string" && body.responseStyle.trim() ? body.responseStyle.trim().slice(0, 40) : defaults.responseStyle,
+      language_policy: typeof body.languagePolicy === "string" && body.languagePolicy.trim() ? body.languagePolicy.trim().slice(0, 40) : defaults.languagePolicy,
+      temperature: temperature ?? defaults.temperature,
+      top_p: topP ?? defaults.topP,
+      max_tokens: Math.round(maxTokens ?? defaults.maxTokens),
       history_mode: historyMode,
       audience,
       openness,

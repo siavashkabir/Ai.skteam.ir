@@ -8,6 +8,7 @@ import {
   commitGithubFile, createGithubBranch, exchangeGithubCode, githubOAuthUrl, listGithubRepos,
   readGithubFile, readGithubTree, splitRepo, testGithubConnection, tokenEnd,
 } from "./github";
+import { searchGithubRepos } from "./githubSearch";
 
 /** The secret only decrypts for this row: owner, workspace and provider are part of the AAD. */
 const integrationAad = (id: string, ownerId: string, workspaceId: string, provider: string) =>
@@ -151,6 +152,26 @@ export function registerGithubRoutes(app: Hono<AppEnv>): void {
     if (!token) return c.json({ error: "GITHUB_NOT_CONNECTED" }, 404);
     const result = await listGithubRepos(fetch, token);
     return c.json({ repos: result.repos, message: result.message }, result.ok ? 200 : 502);
+  });
+
+  // Live repository search for the coding page: newest activity, write access marked, paged.
+  app.get("/api/v1/integrations/github/search", async c => {
+    const session = await requireMember(c);
+    const workspaceId = c.req.query("workspaceId") ?? "";
+    if (!isUuid(workspaceId)) return c.json({ error: "INVALID_WORKSPACE" }, 400);
+    const { token } = await tokenFor(session.client, session.user.id, workspaceId);
+    if (!token) return c.json({ error: "GITHUB_NOT_CONNECTED", detailFa: "اتصال گیت‌هاب پیدا نشد. دوباره وصل کن." }, 404);
+    const result = await searchGithubRepos(fetch, token, {
+      query: c.req.query("q") ?? "",
+      page: Number(c.req.query("page") ?? 1) || 1,
+    });
+    if (!result.ok) {
+      if (result.message === "GITHUB_TOKEN_INVALID") {
+        return c.json({ error: "GITHUB_TOKEN_INVALID", detailFa: "توکن گیت‌هاب پذیرفته نشد. اتصال را دوباره وصل کن." }, 401);
+      }
+      return c.json({ error: "GITHUB_SEARCH_FAILED", detail: result.message }, 502);
+    }
+    return c.json({ repos: result.repos, page: result.page, hasMore: result.hasMore, writable: result.writable });
   });
 
   app.post("/api/v1/integrations/github/repo", async c => {

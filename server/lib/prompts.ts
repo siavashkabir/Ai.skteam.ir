@@ -1,3 +1,5 @@
+import { ASSISTANT_DEFAULTS } from "./assistantDefaults";
+
 /**
  * Prompt parts that are always sent to the model, before the admin's editable profile.
  *
@@ -26,15 +28,12 @@ export const ASSISTANT_IDENTITY = [
 export function pickProfileText(
   kind: "member" | "admin" | "owner",
   profile: { system_prompt?: string | null } | null | undefined,
-  legacy?: { system_prompt?: string | null } | null,
+  _legacy?: { system_prompt?: string | null } | null,
 ): string {
   const own = typeof profile?.system_prompt === "string" ? profile.system_prompt.trim() : "";
   if (own) return own;
-  if (kind === "member") return "";
-  // The old single prompt belonged to the owner. An admin gets only its own row.
-  if (kind !== "owner") return "";
-  const old = typeof legacy?.system_prompt === "string" ? legacy.system_prompt.trim() : "";
-  return old;
+  // Empty or missing row: the default of THIS role. Never the row of another role.
+  return ASSISTANT_DEFAULTS[kind].systemPrompt;
 }
 
 /**

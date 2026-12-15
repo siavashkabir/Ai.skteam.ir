@@ -8,7 +8,7 @@ import { SHORTCUTS } from "@/lib/codingShortcuts";
 
 type Workspace = { id: string; name: string };
 type TreeEntry = { path: string; type: "blob" | "tree" };
-type Repo = { fullName: string; private: boolean; defaultBranch: string };
+type Repo = { fullName: string; private: boolean; defaultBranch: string; pushedAt: string | null; language: string | null; canPush: boolean; htmlUrl: string };
 type GithubStatus = { connected: boolean; login: string | null; tokenEnd: string | null; repo: string | null; method: string | null; oauthAvailable: boolean };
 type Run = { id: string; status: string; conclusion: string | null; lines: string[]; command: string; startedAt: string | null; durationMs: number | null; changedFiles: Array<{ path: string; status: string }> };
 type Language = "fa" | "en" | "tr";
@@ -74,6 +74,14 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
   const [github, setGithub] = useState<GithubStatus | null>(null);
   const [token, setToken] = useState("");
   const [repos, setRepos] = useState<Repo[]>([]);
+  // Live repository search: a short query, a page number and a "connect first" flag.
+  const [repoQuery, setRepoQuery] = useState("");
+  const [repoPage, setRepoPage] = useState(1);
+  const [repoHasMore, setRepoHasMore] = useState(false);
+  const [repoBusy, setRepoBusy] = useState(false);
+  const [repoError, setRepoError] = useState("");
+  const [needConnect, setNeedConnect] = useState(false);
+  const repoMoreRef = useRef<HTMLDivElement | null>(null);
   const [branch, setBranch] = useState("skteam/work");
   const [tree, setTree] = useState<TreeEntry[]>([]);
   const [path, setPath] = useState("");
@@ -173,14 +181,56 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
     setMessage("اتصال قطع شد.");
   };
 
-  const loadRepos = async () => {
-    setBusy("repos");
+  /** One page of the real repository list; a new query replaces the list, a scroll adds to it. */
+  const searchRepos = async (page = 1, replace = true) => {
+    if (!workspaceId) return;
+    setRepoBusy(true);
+    setRepoError("");
     try {
-      const response = await authenticatedFetch(`/api/v1/integrations/github/repos?workspaceId=${encodeURIComponent(workspaceId)}`);
-      if (!response.ok) { setError("فهرست مخزن‌ها نیامد."); return; }
-      setRepos((await response.json() as { repos: Repo[] }).repos);
-    } finally { setBusy(""); }
+      const params = new URLSearchParams({ workspaceId, page: String(page) });
+      if (repoQuery.trim()) params.set("q", repoQuery.trim());
+      const response = await authenticatedFetch(`/api/v1/integrations/github/search?${params.toString()}`);
+      const payload = await response.json().catch(() => ({})) as { repos?: Repo[]; hasMore?: boolean; error?: string; detailFa?: string };
+      if (response.status === 404 || response.status === 401) {
+        setNeedConnect(true);
+        setRepoError(payload.detailFa ?? "اتصال گیت‌هاب پیدا نشد. دوباره وصل کن.");
+        if (replace) setRepos([]);
+        return;
+      }
+      if (!response.ok || !payload.repos) {
+        setRepoError("جستجوی مخزن‌ها انجام نشد. کمی بعد دوباره امتحان کن.");
+        return;
+      }
+      setNeedConnect(false);
+      setRepoPage(page);
+      setRepoHasMore(payload.hasMore === true);
+      setRepos(current => (replace ? payload.repos! : [...current, ...payload.repos!.filter(row => !current.some(old => old.fullName === row.fullName))]));
+    } catch {
+      setRepoError("ارتباط با گیت‌هاب برقرار نشد.");
+    } finally {
+      setRepoBusy(false);
+    }
   };
+
+  // Typing waits 300 ms; the server also caches for 20 seconds.
+  useEffect(() => {
+    if (!connected || !workspaceId) return;
+    const timer = window.setTimeout(() => { void searchRepos(1, true); }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoQuery, connected, workspaceId]);
+
+  // Infinite scroll: the next page loads when the end of the list is on screen.
+  useEffect(() => {
+    const node = repoMoreRef.current;
+    if (!node || !repoHasMore || repoBusy) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void searchRepos(repoPage + 1, false);
+    }, { rootMargin: "120px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoHasMore, repoBusy, repoPage]);
 
   const chooseRepo = async (fullName: string) => {
     await authenticatedFetch("/api/v1/integrations/github/repo", { method: "POST", body: JSON.stringify({ workspaceId, fullName }) });
@@ -344,13 +394,43 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
               <Button variant="outline" size="sm" disabled={!connected} title={connected ? undefined : t("needConnection")} onClick={() => void loadTree(branch)}>{t("readTree")}</Button>
             </div>
             {!connected && <p className="pane-hint">{t("needConnection")}</p>}
-            {repos.length > 0 && (
-              <div className="repo-list">
-                {repos.map(repo => (
-                  <button key={repo.fullName} className={github?.repo === repo.fullName ? "selected" : ""} onClick={() => void chooseRepo(repo.fullName)}>
-                    <strong>{repo.fullName}</strong><span>{repo.private ? "خصوصی" : "عمومی"}</span>
-                  </button>
-                ))}
+            {connected && (
+              <div className="repo-search">
+                <input
+                  value={repoQuery}
+                  onChange={event => setRepoQuery(event.target.value)}
+                  placeholder="جستجوی مخزن…"
+                  aria-label="جستجوی مخزن گیت‌هاب"
+                  dir="ltr"
+                />
+                {repoBusy && <span className="repo-search-state">در حال خواندن…</span>}
+                {repoError && (
+                  <div className="repo-search-error" role="alert">
+                    <span>{repoError}</span>
+                    {needConnect && <Button size="sm" onClick={() => document.getElementById("github-connect")?.scrollIntoView({ block: "center" })}>اتصال گیت‌هاب</Button>}
+                  </div>
+                )}
+                <div className="repo-list">
+                  {repos.map(repo => (
+                    <button key={repo.fullName} className={github?.repo === repo.fullName ? "selected" : ""} onClick={() => void chooseRepo(repo.fullName)}>
+                      <div className="repo-row-main">
+                        <strong dir="ltr">{repo.fullName}</strong>
+                        <small>
+                          {repo.pushedAt ? new Date(repo.pushedAt).toLocaleDateString("fa-IR", { year: "numeric", month: "short", day: "numeric" }) : "بدون تاریخ"}
+                          {" · "}{repo.defaultBranch}{repo.language ? ` · ${repo.language}` : ""}
+                        </small>
+                      </div>
+                      <div className="repo-row-tags">
+                        <span>{repo.private ? "خصوصی" : "عمومی"}</span>
+                        <span className={repo.canPush ? "is-write" : "is-read"}>{repo.canPush ? "قابل ویرایش" : "فقط خواندن"}</span>
+                      </div>
+                    </button>
+                  ))}
+                  {!repoBusy && repos.length === 0 && !repoError && <p className="pane-hint">مخزنی با این نام پیدا نشد.</p>}
+                </div>
+                <div ref={repoMoreRef} className="repo-more">
+                  {repoHasMore && <Button variant="outline" size="sm" disabled={repoBusy} onClick={() => void searchRepos(repoPage + 1, false)}>بیشتر</Button>}
+                </div>
               </div>
             )}
             <div className="coding-tree">
@@ -361,14 +441,14 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
                 <span key={entry.path} className="tree-folder"><Folder size={13} /> {entry.path}</span>
               ))}
             </div>
-            <section className="glass-card coding-connect-card" aria-label={t("connect")}>
+            <section id="github-connect" className="glass-card coding-connect-card" aria-label={t("connect")}>
               <h2><GitBranch size={16} /> {t("connect")}</h2>
               {github?.connected ? (
                 <>
                   <p className="status-pill ok"><Check size={14} /> متصل به {github.login}</p>
                   <p className="muted">توکن: ••••{github.tokenEnd} · راه: {github.method === "oauth" ? "OAuth" : "توکن"}</p>
                   <div className="row-actions">
-                    <Button variant="outline" size="sm" onClick={() => void loadRepos()}>{busy === "repos" ? "…" : "فهرست مخزن‌ها"}</Button>
+                    <Button variant="outline" size="sm" onClick={() => void searchRepos(1, true)}>{repoBusy ? "…" : "جستجوی مخزن‌ها"}</Button>
                     <Button variant="ghost" size="sm" onClick={() => void disconnect()}><Trash2 size={14} /> قطع اتصال</Button>
                   </div>
                 </>

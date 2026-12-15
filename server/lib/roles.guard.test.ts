@@ -13,6 +13,10 @@ const OWNER_ONLY = [
   "/api/admin/catalog/order",
   "/api/admin/catalog/models",
   "/api/admin/assistant-profiles",
+  "/api/admin/assistant-profiles/owner",
+  "/api/admin/assistant-profiles/admin",
+  "/api/admin/ai-profile",
+  "/api/admin/media-settings",
   "/api/admin/personas",
   "/api/admin/model-tests",
   "/api/admin/backup",
@@ -68,7 +72,9 @@ describe("admin and owner are separate roles", () => {
   });
 
   it("gives the admin its own prompt and no owner text", () => {
-    expect(pickProfileText("admin", { system_prompt: "" }, { system_prompt: "متن مالک" })).toBe("");
+    const admin = pickProfileText("admin", { system_prompt: "" }, { system_prompt: "متن مالک" });
+    expect(admin).not.toBe("متن مالک");
+    expect(admin).not.toContain("متن مالک");
     expect(pickProfileText("owner", { system_prompt: "متن مالک" })).toBe("متن مالک");
   });
 

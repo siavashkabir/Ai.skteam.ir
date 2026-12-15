@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_IDENTITY, pickProfileText } from "./prompts";
+import { ASSISTANT_DEFAULTS } from "./assistantDefaults";
 
 describe("role prompts", () => {
   it("gives the member prompt to a member profile and the admin prompt to an admin", () => {
@@ -7,14 +8,17 @@ describe("role prompts", () => {
     expect(pickProfileText("admin", { system_prompt: "admin rules" })).toBe("admin rules");
   });
 
-  it("gives the old single prompt to the owner only, never to a member or an admin", () => {
-    expect(pickProfileText("member", null, { system_prompt: "old admin rules" })).toBe("");
-    expect(pickProfileText("admin", null, { system_prompt: "old admin rules" })).toBe("");
-    expect(pickProfileText("owner", null, { system_prompt: "old admin rules" })).toBe("old admin rules");
+  it("uses the default of the same role for an empty row and ignores the old single prompt", () => {
+    const owner = pickProfileText("owner", null, { system_prompt: "old admin rules" });
+    const admin = pickProfileText("admin", null, { system_prompt: "old admin rules" });
+    const member = pickProfileText("member", null, { system_prompt: "old admin rules" });
+    expect(owner).not.toBe("old admin rules");
+    expect(admin).not.toBe("old admin rules");
+    expect(new Set([owner, admin, member]).size).toBe(3);
   });
 
   it("ignores an empty profile and trims the text", () => {
-    expect(pickProfileText("member", { system_prompt: "   " })).toBe("");
+    expect(pickProfileText("member", { system_prompt: "   " })).toBe(ASSISTANT_DEFAULTS.member.systemPrompt);
     expect(pickProfileText("admin", { system_prompt: "  x  " })).toBe("x");
   });
 

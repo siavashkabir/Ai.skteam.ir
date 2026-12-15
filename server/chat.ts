@@ -30,6 +30,7 @@ const MAX_MESSAGE_LENGTH = 50_000;
 const RUNTIME_TTL_SECONDS = 60;
 type Category = "chat" | "coding";
 import { profileKindFor, type ProfileKind } from "./lib/roles";
+import { effectiveProfile } from "./lib/assistantDefaults";
 
 const clamp = (value: unknown, min: number, max: number, fallback: number) => {
   const number = Number(value);
@@ -45,33 +46,25 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   const cacheKey = `runtime:${category}:${kind}`;
   const cached = await cacheGet<Runtime>(cacheKey);
   if (cached) return cached;
-  const profileQuery = () => svc.from("assistant_profiles")
+  // Only the row of THIS role is read. No fallback to another role's row and no legacy row.
+  const profileRead = await svc.from("assistant_profiles")
     .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,audience,openness")
     .eq("kind", kind)
     .maybeSingle();
-  const [chainRows, profileRead, billing, legacy] = await Promise.all([
-    svc.rpc("get_route_chain", { p_category: category }),
-    // Until the owner row exists (an older database), the owner uses the admin row.
-    profileQuery().then(async result => {
-      const row = (result as { data?: unknown }).data;
-      if (kind !== "owner" || row || (result as { error?: unknown }).error) return result;
-      return svc.from("assistant_profiles")
-        .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,audience,openness")
-        .eq("kind", "admin")
-        .maybeSingle();
-    }),
-    svc.from("billing_settings").select("credits_per_1k_tokens,min_balance_to_chat").eq("id", true).maybeSingle(),
-    kind === "admin"
-      ? svc.from("admin_ai_profiles").select("system_prompt,response_style,language_policy").eq("id", true).maybeSingle()
-      : Promise.resolve({ data: null }),
-  ]);
   // An older database may lack the two admin-only columns; chat still works without them.
-  const profile = profileRead.error
-    ? await svc.from("assistant_profiles")
+  let row = (profileRead as { data?: Record<string, unknown> | null }).data ?? null;
+  if (profileRead.error) {
+    const fallback = await svc.from("assistant_profiles")
       .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens")
       .eq("kind", kind)
-      .maybeSingle()
-    : profileRead;
+      .maybeSingle();
+    row = (fallback as { data?: Record<string, unknown> | null }).data ?? null;
+  }
+  const profile = effectiveProfile(kind, row);
+  const [chainRows, billing] = await Promise.all([
+    svc.rpc("get_route_chain", { p_category: category }),
+    svc.from("billing_settings").select("credits_per_1k_tokens,min_balance_to_chat").eq("id", true).maybeSingle(),
+  ]);
   let chain = chainFromRows((chainRows.data ?? []) as ChainRow[]);
   if (chain.length === 0) {
     // Nothing configured in the fallback chain yet: use every enabled provider's default model.
@@ -82,28 +75,25 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   if (kind === "member" && chain.length > 0) {
     const allowed = await svc.from("provider_connections").select("id").eq("member_visible", true).limit(100);
     // An older database has no such column; then the owner's chain is used as before.
-    if (!allowed.error) chain = filterMemberChain(chain, new Set((allowed.data ?? []).map(row => String((row as { id: string }).id))));
+    if (!allowed.error) chain = filterMemberChain(chain, new Set((allowed.data ?? []).map(item => String((item as { id: string }).id))));
   }
-  const profileText = pickProfileText(kind, profile.data, kind === "admin" ? legacy.data : null);
+  const profileText = pickProfileText(kind, { system_prompt: profile.systemPrompt });
   const style = styleInstructions({
-    tone: profile.data?.tone as string | null | undefined,
-    response_style: (profile.data?.response_style as string | null | undefined) ?? (legacy.data?.response_style as string | null | undefined),
-    language_policy: (profile.data?.language_policy as string | null | undefined) ?? (legacy.data?.language_policy as string | null | undefined),
+    tone: profile.tone,
+    response_style: profile.responseStyle,
+    language_policy: profile.languagePolicy,
   });
   // The language rule sits at the start AND at the end, so a long profile or old history cannot push it out.
-  const languageRule = languageInstruction(profile.data?.language_policy as string | null | undefined ?? legacy.data?.language_policy as string | null | undefined);
-  // The role also sets what the assistant may write about: the admin scope is never used for a member.
+  const languageRule = languageInstruction(profile.languagePolicy);
+  // The role also sets what the assistant may write about: the admin scope is never used for a member,
+  // and the owner gets its own scope from its own row.
   const parts = [
     ASSISTANT_IDENTITY, languageRule, style,
-    pickContentScope(kind, kind === "admin" ? {
-      audience: (profile.data as { audience?: string | null } | null)?.audience ?? null,
-      openness: (profile.data as { openness?: string | null } | null)?.openness ?? null,
-    } : undefined),
+    pickContentScope(kind, kind === "member" ? undefined : { audience: profile.audience, openness: profile.openness }),
     profileText,
   ];
   if (category === "coding") parts.push(CODING_PROMPT);
-  parts.push(`---
-${languageRule}`);
+  parts.push(`---\n${languageRule}`);
   // A model may carry its own price per 1000 tokens; that price wins over the global rate.
   const modelCredits: Record<string, number> = {};
   if (chain.length > 0) {
@@ -113,9 +103,9 @@ ${languageRule}`);
       .in("catalog_key", chain.map(target => target.model))
       .gt("cost_per_1k_tokens", 0)
       .limit(100);
-    for (const row of priced ?? []) {
-      const key = String((row as { catalog_key: string }).catalog_key);
-      const rate = Number((row as { cost_per_1k_tokens: number }).cost_per_1k_tokens);
+    for (const item of priced ?? []) {
+      const key = String((item as { catalog_key: string }).catalog_key);
+      const rate = Number((item as { cost_per_1k_tokens: number }).cost_per_1k_tokens);
       if (key && Number.isFinite(rate) && rate > 0) modelCredits[key] = rate;
     }
   }
@@ -134,15 +124,15 @@ ${languageRule}`);
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
     modelCredits,
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
-    languagePolicy: (profile.data?.language_policy as string | null | undefined) ?? (legacy.data?.language_policy as string | null | undefined) ?? "user-language",
-    // Only the admin has a topic level; a member always gets the conservative member scope.
-    openness: kind === "admin" ? ((profile.data as { openness?: string | null } | null)?.openness ?? "conservative") : undefined,
+    languagePolicy: profile.languagePolicy,
+    // Only the owner and the admin have a topic level; a member always gets the conservative member scope.
+    openness: kind === "member" ? undefined : profile.openness,
     tuning: {
       // The owner may run hotter (more creative); members get a safer, more repeatable default.
-      temperature: kind === "admin" ? clamp(profile.data?.temperature, 0, 2, 0.9) : clamp(profile.data?.temperature, 0, 2, 0.6),
-      topP: clamp(profile.data?.top_p, 0.1, 1, 0.9),
+      temperature: profile.temperature,
+      topP: profile.topP,
       // 512 is the floor: an answer cut after one line is worse than a higher bill. 4096 is the default.
-      maxTokens: Math.round(clamp(profile.data?.max_tokens, 512, 16_384, 4096)),
+      maxTokens: Math.max(512, profile.maxTokens),
     },
   };
   if (chain.length > 0) await cacheSet(cacheKey, runtime, RUNTIME_TTL_SECONDS);
