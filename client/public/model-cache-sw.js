@@ -12,6 +12,10 @@ const CHUNK_PREFIX = "/__sk_model__/chunk/";
 
 const chunkKey = (modelId, path, index) => `${CHUNK_PREFIX}${encodeURIComponent(modelId)}/${encodeURIComponent(path)}/${index}`;
 
+// Take control of the open page at once, so the first model load already reads from the cache.
+self.addEventListener("install", () => { self.skipWaiting(); });
+self.addEventListener("activate", event => { event.waitUntil(self.clients.claim()); });
+
 async function readManifest(cache, modelId) {
   const response = await cache.match(`${MANIFEST_PREFIX}${encodeURIComponent(modelId)}`);
   if (!response) return null;

@@ -102,7 +102,8 @@ export function effectiveProfile(kind: AssistantKind, row: StoredAssistantRow | 
     openness = kind === "owner" ? storedOpenness : storedOpenness === "free" ? "open" : storedOpenness;
   }
   if (kind === "member") openness = "conservative";
-  if (kind === "owner" && openness !== "free" && !storedOpenness) openness = "free";
+  // The owner path is always unfiltered, even if an old row says otherwise.
+  if (kind === "owner") openness = "free";
   return {
     kind,
     displayName: text(row.display_name) || base.displayName,

@@ -4,7 +4,7 @@ import {
   createLocalEngine, detectLocalSupport, LOCAL_ERROR_FA, LOCAL_MODELS, LOCAL_MODEL_SOURCE_STORAGE,
   LOCAL_SELECTED_MODEL_KEY, safeSourceBase, selectedModelId, type LocalEngine, type LocalMessage,
 } from "@/lib/localModel";
-import { classifyLoadError, type LocalErrorCode } from "@/lib/localModels";
+import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
 import { deleteModel, modelStatus } from "@/lib/modelStore";
 
 type Language = "fa" | "en" | "tr";
@@ -17,7 +17,8 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "یک پرسش کوتاه بنویسید…", send: "پرسش از مدل محلی", loading: "در حال آماده‌سازی",
     hidden: "این دستگاه پشتیبانی نمی‌شود:", size: "حجم دانلود", memory: "حافظهٔ لازم",
     failed: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن.", installed: "نصب‌شده", incomplete: "ناقص",
-    source: "منبع دانلود", sourceHint: "آدرس https که از داخل ایران در دسترس است.",
+    source: "منبع دانلود", sourceHint: "پیش‌فرض hf-mirror.com است که از داخل ایران در دسترس است. آدرس https دلخواه هم می‌پذیرد.",
+    useServer: "ادامه با مدل سرور", fallbackNote: "اگر مدل محلی بارگذاری نشد، پرسش‌ها را با مدل سرور ادامه بده؛ نیازی به تلاش دوباره نیست.",
   },
   en: {
     title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
@@ -25,7 +26,8 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Ask a short question…", send: "Ask the local model", loading: "Preparing",
     hidden: "This device is not supported:", size: "Download", memory: "Memory",
     failed: "The local model did not load. Try again.", installed: "Installed", incomplete: "Incomplete",
-    source: "Download source", sourceHint: "An https address reachable in your country.",
+    source: "Download source", sourceHint: "The default is hf-mirror.com; any https address also works.",
+    useServer: "Continue with the server model", fallbackNote: "If the local model does not load, keep chatting with the server model.",
   },
   tr: {
     title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
@@ -33,7 +35,8 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Kısa bir soru yazın…", send: "Yerel modele sor", loading: "Hazırlanıyor",
     hidden: "Bu cihaz desteklenmiyor:", size: "İndirme", memory: "Bellek",
     failed: "Yerel model yüklenemedi. Yeniden deneyin.", installed: "Kurulu", incomplete: "Eksik",
-    source: "İndirme kaynağı", sourceHint: "Erişilebilir bir https adresi.",
+    source: "İndirme kaynağı", sourceHint: "Varsayılan hf-mirror.com'dur; herhangi bir https adresi de olur.",
+    useServer: "Sunucu modeliyle devam et", fallbackNote: "Yerel model yüklenmezse sunucu modeliyle sohbete devam edin.",
   },
 };
 
@@ -45,7 +48,7 @@ const reasonText = (language: Language, reason: string): string => {
 };
 
 /** The local model card: model choice with size and memory, resumable download, clear errors. */
-export default function LocalModelPanel({ language }: { language: Language }) {
+export default function LocalModelPanel({ language, onUseServer }: { language: Language; onUseServer?: (message: string) => void }) {
   const t = strings[language];
   const support = detectLocalSupport();
   const [open, setOpen] = useState(false);
@@ -54,7 +57,12 @@ export default function LocalModelPanel({ language }: { language: Language }) {
   const [engine, setEngine] = useState<LocalEngine | null>(null);
   const [progress, setProgress] = useState<{ percent: number; text: string } | null>(null);
   const [error, setError] = useState<LocalErrorCode | null>(null);
-  const [source, setSource] = useState(() => (typeof localStorage === "undefined" ? "" : localStorage.getItem(LOCAL_MODEL_SOURCE_STORAGE) ?? ""));
+  const [needsFallback, setNeedsFallback] = useState(false);
+  // The box is never empty: without a saved choice it shows the reachable default source.
+  const [source, setSource] = useState(() => {
+    const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_MODEL_SOURCE_STORAGE);
+    return safeSourceBase(saved);
+  });
   const [input, setInput] = useState("");
   const [turns, setTurns] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const [busy, setBusy] = useState(false);
@@ -66,10 +74,16 @@ export default function LocalModelPanel({ language }: { language: Language }) {
   };
   useEffect(() => { void refresh(); }, [modelId]);
 
-  if (!support.supported) return null;
+  const fallbackToServer = (code: LocalErrorCode | null) => {
+    const reason = code ? LOCAL_ERROR_FA[code] : LOCAL_ERROR_FA.unsupported;
+    setOpen(false);
+    setEngine(null);
+    onUseServer?.(`${reason} از مدل سرور استفاده کن.`);
+  };
 
   const start = async () => {
     setError(null);
+    setNeedsFallback(false);
     setBusy(true);
     setProgress({ percent: 0, text: t.loading });
     try {
@@ -78,7 +92,10 @@ export default function LocalModelPanel({ language }: { language: Language }) {
       await refresh();
     } catch (caught) {
       setProgress(null);
-      setError(classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine));
+      const code = classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine);
+      setError(code);
+      setNeedsFallback(true);
+      onUseServer?.(`${LOCAL_ERROR_FA[code]} پرسش را با مدل سرور ادامه بده.`);
     } finally {
       setBusy(false);
     }
@@ -106,9 +123,23 @@ export default function LocalModelPanel({ language }: { language: Language }) {
   };
 
   const saveSource = (value: string) => {
+    const clean = safeSourceBase(value);
     setSource(value);
-    localStorage.setItem(LOCAL_MODEL_SOURCE_STORAGE, safeSourceBase(value));
+    localStorage.setItem(LOCAL_MODEL_SOURCE_STORAGE, clean);
   };
+
+  // Unsupported device: say why in plain Persian and offer the server model, never hide the card.
+  if (!support.supported) {
+    return (
+      <div className="local-model-card">
+        <div className="local-model-head">
+          <strong><Cpu size={15} /> {t.title}</strong>
+          <button type="button" className="local-model-toggle" onClick={() => fallbackToServer(null)}>{t.useServer}</button>
+        </div>
+        <p className="local-model-error">{reasonText(language, support.reason)}</p>
+      </div>
+    );
+  }
 
   const ask = async () => {
     const question = input.trim();
@@ -132,7 +163,10 @@ export default function LocalModelPanel({ language }: { language: Language }) {
         });
       });
     } catch (caught) {
-      setError(classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine));
+      const code = classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine);
+      setError(code);
+      setNeedsFallback(true);
+      onUseServer?.(`${LOCAL_ERROR_FA[code]} پرسش را با مدل سرور ادامه بده.`);
     } finally {
       setBusy(false);
     }
@@ -166,7 +200,7 @@ export default function LocalModelPanel({ language }: { language: Language }) {
           </p>
           <label className="local-model-field">
             <span>{t.source}</span>
-            <input value={source} dir="ltr" placeholder="https://huggingface.co" onChange={event => saveSource(event.target.value)} />
+            <input value={source} dir="ltr" placeholder={DEFAULT_MODEL_SOURCE} onChange={event => saveSource(event.target.value)} onBlur={() => setSource(safeSourceBase(source))} />
           </label>
           <p className="local-model-size">{t.sourceHint}</p>
           {!engine && !progress && (
@@ -188,7 +222,13 @@ export default function LocalModelPanel({ language }: { language: Language }) {
               <div className="local-model-bar"><span style={{ width: `${Math.min(progress.percent, 100)}%` }} /></div>
             </div>
           )}
-          {error && <p className="local-model-error">{LOCAL_ERROR_FA[error]}</p>}
+          {error && (
+            <div className="local-model-error" role="alert">
+              <p>{LOCAL_ERROR_TEXT[error]}</p>
+              <button type="button" className="local-model-start" onClick={() => fallbackToServer(error)}>{t.useServer}</button>
+            </div>
+          )}
+          {needsFallback && onUseServer && <p className="local-model-size">{t.fallbackNote}</p>}
           {engine && (
             <div className="local-model-chat">
               {turns.map((turn, index) => <div key={index} className={`local-turn ${turn.role}`} dir="auto">{turn.text}</div>)}

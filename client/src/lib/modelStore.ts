@@ -5,6 +5,9 @@
  * that stops (network, tab close, shader crash) keeps every finished chunk, so the next run asks
  * only for the missing ranges. The bytes never touch the panel server: Cloudflare caps a body at
  * 5 MB, so a model file can never travel through an API route.
+ *
+ * Every chunk is checked by its exact byte length before it is stored, and the whole model is
+ * verified again before the engine starts. A file that still lacks a byte is never reported done.
  */
 import { bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, missingChunks, modelBaseUrl, sourceCandidates } from "./localModels";
 
@@ -52,6 +55,32 @@ export async function modelStatus(modelId: string): Promise<ModelStatus> {
   return { modelId, bytes, total, files: manifest.files.length, complete: total > 0 && bytes >= total, chunksDone, chunksTotal };
 }
 
+/**
+ * Reads every stored chunk back and checks its exact byte length against the manifest.
+ * This is the byte-level check before the model starts: an evicted or short chunk fails here.
+ */
+export async function verifyStoredModel(modelId: string): Promise<boolean> {
+  if (typeof caches === "undefined") return false;
+  const manifest = await readManifest(modelId);
+  if (!manifest || manifest.files.length === 0) return false;
+  const cache = await caches.open(MODEL_CACHE);
+  for (const file of manifest.files) {
+    if (!Number.isFinite(file.total) || file.total <= 0) return false;
+    if (!bytesComplete(file.total, file.chunksDone, CHUNK_BYTES)) return false;
+    const expectedChunks = chunkCount(file.total, CHUNK_BYTES);
+    if (file.chunksDone.length !== expectedChunks) return false;
+    for (let index = 0; index < expectedChunks; index += 1) {
+      const range = chunkRange(index, file.total, CHUNK_BYTES);
+      if (!range) return false;
+      const response = await cache.match(chunkKey(modelId, file.path, index));
+      if (!response) return false;
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength !== range.length) return false;
+    }
+  }
+  return true;
+}
+
 export async function deleteModel(modelId: string): Promise<void> {
   if (typeof caches === "undefined") return;
   const cache = await caches.open(MODEL_CACHE);
@@ -91,13 +120,15 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
         });
         const type = String(response.headers.get("content-type") ?? "");
         // A mirror that answers with an HTML error page is not a model file.
-        if (type.includes("text/html")) { lastError = "MODEL_SOURCE_HTML"; continue; }
+        if (type.includes("text/html")) { lastError = "MODEL_SOURCE_HTML"; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
         if (range) {
-          if (response.status !== 206) { lastError = `MODEL_NO_RANGE`; continue; }
-          const expected = range.end - range.start + 1;
-          const length = Number(response.headers.get("content-length") ?? expected);
-          if (Number.isFinite(length) && length > 0 && length !== expected) { lastError = "MODEL_RANGE_MISMATCH"; continue; }
-        } else if (!response.ok) { lastError = `HTTP_${response.status}`; continue; }
+          if (response.status !== 206 && response.status !== 200) { lastError = `HTTP_${response.status}`; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
+          if (response.status === 206) {
+            const expected = range.end - range.start + 1;
+            const length = Number(response.headers.get("content-length") ?? expected);
+            if (Number.isFinite(length) && length > 0 && length !== expected) { lastError = "MODEL_RANGE_MISMATCH"; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
+          }
+        } else if (!response.ok) { lastError = `HTTP_${response.status}`; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
         active = source;
         return { response, source };
       } catch {
@@ -114,8 +145,10 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
 
   if (manifest.files.length === 0) {
     const { response } = await fetchFromSources("ndarray-cache.json", null);
-    const ndarray = JSON.parse(await response.text()) as { records?: Array<{ dataPath?: string }> };
+    let ndarray: { records?: Array<{ dataPath?: string }> };
+    try { ndarray = JSON.parse(await response.text()) as typeof ndarray; } catch { throw new Error("MODEL_SOURCE_INVALID"); }
     const paths = Array.from(new Set((ndarray.records ?? []).map(record => String(record.dataPath ?? "")).filter(Boolean)));
+    if (paths.length === 0) throw new Error("MODEL_SOURCE_INVALID");
     const files = ["mlc-chat-config.json", "ndarray-cache.json", "tokenizer.json", ...paths];
     manifest.files = files.map(path => ({ path, total: 0, chunksDone: [] }));
     manifest.base = active;
@@ -133,24 +166,29 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
     const size = range ? Number(range.split("/")[1]) : Number(probe.response.headers.get("content-length") ?? 0);
     if (!Number.isFinite(size) || size <= 0) throw new Error("MODEL_SIZE_UNKNOWN");
     file.total = size;
+    // Drop indices that no longer fit the probed size (a bad earlier manifest must not fake completeness).
+    const maxChunk = chunkCount(size, CHUNK_BYTES);
+    file.chunksDone = file.chunksDone.filter(index => index >= 0 && index < maxChunk);
     total += size;
     done += file.chunksDone.reduce((sum, index) => sum + (chunkRange(index, size, CHUNK_BYTES)?.length ?? 0), 0);
     emit(file.path);
     try { await probe.response.body?.cancel(); } catch { /* already consumed */ }
 
-    // Every missing chunk is verified by length before it is stored.
+    // Every missing chunk is verified by exact byte length before it is stored.
     const ranges = missingChunks(size, file.chunksDone, CHUNK_BYTES);
     for (const index of ranges) {
       const chunk = chunkRange(index, size, CHUNK_BYTES);
       if (!chunk) continue;
       const { response } = await fetchFromSources(file.path, { start: chunk.start, end: chunk.end });
       const bytes = await response.arrayBuffer();
-      if (bytes.byteLength !== chunk.length) throw new Error("MODEL_INCOMPLETE");
-      await cache.put(chunkKey(modelId, file.path, index), new Response(bytes));
+      // A mirror that ignores Range answers 200 with the whole file: cut the wanted slice out of it.
+      const piece = response.status === 200 ? bytes.slice(chunk.start, chunk.end + 1) : bytes;
+      if (piece.byteLength !== chunk.length) throw new Error("MODEL_INCOMPLETE");
+      await cache.put(chunkKey(modelId, file.path, index), new Response(piece));
       file.chunksDone = [...file.chunksDone.filter(value => value !== index), index].sort((a, b) => a - b);
       manifest.updatedAt = new Date().toISOString();
       await writeManifest(manifest);
-      done += bytes.byteLength;
+      done += piece.byteLength;
       emit(file.path);
     }
     // A file that still lacks a byte is not done: say so, never report a finished model.
@@ -159,6 +197,8 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   manifest.base = active;
   manifest.updatedAt = new Date().toISOString();
   await writeManifest(manifest);
+  // Final byte-level check of every stored chunk before the model is reported complete.
+  if (!(await verifyStoredModel(modelId))) throw new Error("MODEL_INCOMPLETE");
   emit("done");
   return manifest;
 }

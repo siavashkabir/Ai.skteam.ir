@@ -45,8 +45,8 @@ describe("content scope per role", () => {
     expect(free).not.toContain("ممنوع");
     expect(free).not.toContain("بالینی");
     expect(free).not.toContain("غیرتحریک‌گرا");
-    // The owner's own words about the reader still pass through; they are not a filter.
-    expect(pickContentScope("owner", { openness: "free", audience: "مخاطب من بالای ۴۰ سال است" })).toBe("مخاطب و سن: مخاطب من بالای ۴۰ سال است");
+    // The owner path gets no audience/age line at all: only its own prompt reaches the model.
+    expect(pickContentScope("owner", { openness: "free", audience: "مخاطب من بالای ۴۰ سال است" })).toBe("");
   });
 
   it("never gives a member the free level", () => {

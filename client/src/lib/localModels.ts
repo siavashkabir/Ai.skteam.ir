@@ -25,9 +25,9 @@ export const LOCAL_MODELS: LocalModelInfo[] = [
 
 export const DEFAULT_LOCAL_MODEL_ID = LOCAL_MODELS[0].id;
 export const LOCAL_MODEL_SOURCE_KEY = "sk.local-model.source";
-export const DEFAULT_MODEL_SOURCE = "https://huggingface.co";
-/** Tried in order: the world source first, then the Iran-friendly mirror, then the mirror again. */
-export const MODEL_SOURCES = ["https://huggingface.co", "https://hf-mirror.com", "https://hf-mirror.com"] as const;
+export const DEFAULT_MODEL_SOURCE = "https://hf-mirror.com";
+/** Tried in order: the Iran-friendly mirror first, then the world source. */
+export const MODEL_SOURCES = ["https://hf-mirror.com", "https://huggingface.co"] as const;
 export const MODEL_ORG = "mlc-ai";
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -104,18 +104,19 @@ export function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(0)} مگابایت`;
 }
 
-export type LocalErrorCode = "low-memory" | "no-webgpu" | "unsupported" | "offline" | "incomplete" | "shader" | "quota" | "unknown";
+export type LocalErrorCode = "low-memory" | "no-webgpu" | "unsupported" | "offline" | "incomplete" | "source" | "shader" | "quota" | "unknown";
 
 /** A Persian sentence for every failure the member can hit. */
 export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
   "low-memory": "حافظهٔ دستگاه کم است. یک مدل سبک‌تر را انتخاب کن یا چند زبانهٔ مرورگر را ببند.",
-  "no-webgpu": "این مرورگر WebGPU ندارد. کروم جدید را باز کن.",
-  unsupported: "این دستگاه مدل محلی را پشتیبانی نمی‌کند.",
+  "no-webgpu": "این مرورگر WebGPU ندارد. کروم جدید را باز کن یا از مدل سرور استفاده کن.",
+  unsupported: "این دستگاه مدل محلی را پشتیبانی نمی‌کند؛ از مدل سرور استفاده کن.",
   offline: "اینترنت قطع شد. فایل‌های دانلودشده ذخیره شده‌اند؛ با «ادامهٔ دانلود» از همان جا ادامه بده.",
-  incomplete: "فایل مدل ناقص است. «ادامهٔ دانلود» را بزن تا بقیه بیاید.",
+  incomplete: "فایل مدل ناقص است. «ادامهٔ دانلود» را بزن تا بقیه بیاید؛ اگر باز نشد، «از نو» را بزن.",
+  source: "منبع دانلود در دسترس نیست یا فایل مدل را نمی‌دهد. منبع دیگری در کادر «منبع دانلود» بنویس (مثل https://hf-mirror.com) یا بعداً دوباره امتحان کن.",
   shader: "کامپایل شیدر GPU شکست خورد. مدل دانلودشده پاک نشد؛ یک بار دیگر امتحان کن یا مرورگر را به‌روز کن.",
   quota: "فضای ذخیره‌سازی مرورگر پر است. یک مدل را حذف کن و دوباره امتحان کن.",
-  unknown: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن.",
+  unknown: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن یا از مدل سرور استفاده کن.",
 };
 
 /** Maps a thrown error to a code, so the panel shows a clear Persian sentence. */
@@ -126,6 +127,7 @@ export function classifyLoadError(message: string, online = true): LocalErrorCod
   if (text.includes("out of memory") || text.includes("oom") || text.includes("memory")) return "low-memory";
   if (text.includes("quota") || text.includes("storage")) return "quota";
   if (text.includes("webgpu") || text.includes("adapter")) return "no-webgpu";
-  if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("failed to fetch")) return "incomplete";
+  if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("size_unknown") || text.includes("invalid chunk")) return "incomplete";
+  if (text.includes("model_source") || text.includes("model_no_range") || text.includes("model_range") || text.includes("http_") || text.includes("failed to fetch") || text.includes("dynamically imported") || text.includes("network")) return "source";
   return "unknown";
 }

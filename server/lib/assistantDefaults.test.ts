@@ -47,7 +47,7 @@ describe("three independent assistant personas", () => {
 
   it("gives the owner an open answer with no panel topic filter", () => {
     const owner = effectiveProfile("owner", { system_prompt: OWNER_PROMPT, audience: "بزرگسال", openness: "free" });
-    expect(pickContentScope("owner", owner)).toBe("مخاطب و سن: بزرگسال");
+    expect(pickContentScope("owner", owner)).toBe("");
     expect(pickContentScope("owner", owner)).not.toContain("ممنوع");
     expect(pickContentScope("admin", { openness: "free" })).not.toBe("");
     expect(pickContentScope("member", { openness: "free", audience: "بزرگسال" })).not.toContain("بزرگسال");

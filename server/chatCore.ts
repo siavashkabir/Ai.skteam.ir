@@ -111,7 +111,8 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   if (!answer.trim() && !routed.aborted) throw new ChatError(502, "EMPTY_ANSWER");
   // Broken prose (word fragments, one word per line, no sentence) is a failure, not an answer:
   // nothing is stored, nothing is charged, and the member gets an error with a retry.
-  if (!routed.aborted && isBrokenAnswer(answer)) throw new ChatError(502, BROKEN_ANSWER_CODE);
+  // The owner's free path has no answer guard at all.
+  if (runtime.openness !== "free" && !routed.aborted && isBrokenAnswer(answer)) throw new ChatError(502, BROKEN_ANSWER_CODE);
 
   let messageId: string | null = null;
   if (answer.trim()) {

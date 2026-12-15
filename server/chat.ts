@@ -78,6 +78,7 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     if (!allowed.error) chain = filterMemberChain(chain, new Set((allowed.data ?? []).map(item => String((item as { id: string }).id))));
   }
   const profileText = pickProfileText(kind, { system_prompt: profile.systemPrompt });
+  const isOwnerKind = kind === "owner";
   const style = styleInstructions({
     tone: profile.tone,
     response_style: profile.responseStyle,
@@ -85,15 +86,17 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   });
   // The language rule sits at the start AND at the end, so a long profile or old history cannot push it out.
   const languageRule = languageInstruction(profile.languagePolicy);
-  // The role also sets what the assistant may write about: the admin scope is never used for a member,
-  // and the owner gets its own scope from its own row.
-  const parts = [
-    ASSISTANT_IDENTITY, languageRule, style,
-    pickContentScope(kind, kind === "member" ? undefined : { audience: profile.audience, openness: profile.openness }),
-    profileText,
-  ];
+  // The role also sets what the assistant may write about. The owner gets ONLY its own prompt and
+  // the fixed identity rule: no content scope, no audience/age line, no tone or language filter.
+  const parts = isOwnerKind
+    ? [ASSISTANT_IDENTITY, profileText]
+    : [
+      ASSISTANT_IDENTITY, languageRule, style,
+      pickContentScope(kind, kind === "member" ? undefined : { audience: profile.audience, openness: profile.openness }),
+      profileText,
+    ];
   if (category === "coding") parts.push(CODING_PROMPT);
-  parts.push(`---\n${languageRule}`);
+  if (!isOwnerKind) parts.push(`---\n${languageRule}`);
   // A model may carry its own price per 1000 tokens; that price wins over the global rate.
   const modelCredits: Record<string, number> = {};
   if (chain.length > 0) {
@@ -124,7 +127,8 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
     modelCredits,
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
-    languagePolicy: profile.languagePolicy,
+    // No language-policy guard on the owner path; admin and member keep their policy.
+    languagePolicy: isOwnerKind ? undefined : profile.languagePolicy,
     // Only the owner and the admin have a topic level; a member always gets the conservative member scope.
     openness: kind === "member" ? undefined : profile.openness,
     tuning: {
@@ -343,7 +347,9 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     if (expected && !matchesLanguage(expected, detectLanguage(text))) return true;
     return expected ? hasForeignSentence(text, expected) : hasMixedSentence(text);
   };
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
+  // The owner path has no language, content or tone guard: the model's answer goes through as it is.
+  const isOwnerPath = roleKind === "owner";
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, isOwnerPath ? {} : {
     acceptText: (text, messages, partial) => {
       if (wrongLanguage(text, messages)) return false;
       // The broken-text rule needs the whole answer; a first sentence cannot be judged by it.
@@ -464,14 +470,15 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
   if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
   const { data: profile } = await svc.from("profiles").select("role").eq("id", input.ownerId).maybeSingle();
   const isAdmin = isAdminRole(profile?.role);
-  const runtime = await loadRuntime(svc, input.category, profileKindFor(profile?.role));
+  const jobKind = profileKindFor(profile?.role);
+  const runtime = await loadRuntime(svc, input.category, jobKind);
   if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
   const messages: ModelMessage[] = [
     { role: "system", content: runtime.systemPrompt },
     { role: "user", content: input.prompt },
   ];
   const freeMode = runtime.openness === "free";
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, {
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, jobKind === "owner" ? {} : {
     acceptText: (text, rows, partial) => {
       const expected = expectedLanguage(runtime.languagePolicy, input.prompt);
       if (expected && !matchesLanguage(expected, detectLanguage(text))) return false;

@@ -776,7 +776,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         </div>
 
         <div className="skc-composer-wrap">
-          <LocalModelPanel language={language} />
+          <LocalModelPanel language={language} onUseServer={message => { setNotice(message); textareaRef.current?.focus(); }} />
           {notice && (
             <div className="skc-notice is-error" role="alert">
               <span dir="auto">{notice}</span>

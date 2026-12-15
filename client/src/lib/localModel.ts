@@ -1,6 +1,6 @@
 /** Browser-local model: runs in the tab with WebGPU, needs no key and no credits. */
 import { DEFAULT_LOCAL_MODEL_ID, findModel, safeSourceBase, type LocalErrorCode } from "./localModels";
-import { downloadModel, modelStatus } from "./modelStore";
+import { downloadModel, modelStatus, verifyStoredModel } from "./modelStore";
 
 export { LOCAL_ERROR_FA, LOCAL_MODELS, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase } from "./localModels";
 
@@ -30,10 +30,17 @@ export type LocalMessage = { role: "system" | "user" | "assistant"; content: str
 export type LocalEngine = { ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
 type ProgressCallback = (percent: number, text: string) => void;
 
-/** Registers the worker that serves the saved chunks to WebLLM. Safe to call many times. */
+/** Registers the worker that serves the saved chunks to WebLLM and waits until it controls the page. */
 export async function registerModelCacheWorker(): Promise<void> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-  try { await navigator.serviceWorker.register("/model-cache-sw.js"); } catch { /* the panel still works without it */ }
+  try {
+    await navigator.serviceWorker.register("/model-cache-sw.js");
+    await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(resolve, 3000))]);
+    // The worker claims the page on activate; wait briefly so WebLLM's first fetch is served locally.
+    for (let i = 0; i < 20 && !navigator.serviceWorker.controller; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } catch { /* the panel still works without it */ }
 }
 
 export function selectedModelId(): string {
@@ -57,17 +64,19 @@ export async function createLocalEngine(modelId: string, onProgress: ProgressCal
   await registerModelCacheWorker();
 
   const status = await modelStatus(model.id).catch(() => null);
-  if (!status?.complete) {
+  const stored = status?.complete ? await verifyStoredModel(model.id).catch(() => false) : false;
+  if (!stored) {
     onProgress(0, `در حال دانلود ${model.label}…`);
     await downloadModel(model.id, base, info => {
       onProgress(info.percent, info.resumed
         ? `ادامهٔ دانلود از ${Math.round(info.downloaded / (1024 * 1024))} مگابایت…`
         : `دانلود ${Math.round(info.downloaded / (1024 * 1024))} از ${Math.round(info.total / (1024 * 1024))} مگابایت…`);
     });
+    if (!(await verifyStoredModel(model.id).catch(() => false))) throw new Error("MODEL_INCOMPLETE");
   }
 
   const url = "https://esm.run/@mlc-ai/web-llm@0.2.79";
-  const module = await import(/* @vite-ignore */ url) as {
+  let module: {
     CreateMLCEngine: (model: string, options?: {
       initProgressCallback?: (report: { progress?: number; text?: string }) => void;
       appConfig?: { useIndexedDBCache?: boolean };
@@ -76,7 +85,11 @@ export async function createLocalEngine(modelId: string, onProgress: ProgressCal
       unload?: () => Promise<void>;
     }>;
   };
-
+  try {
+    module = await import(/* @vite-ignore */ url) as typeof module;
+  } catch {
+    throw new Error("MODEL_SOURCE_UNREACHABLE");
+  }
   const load = async (useIndexedDBCache: boolean) => module.CreateMLCEngine(model.id, {
     appConfig: { useIndexedDBCache },
     initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال آماده‌سازی مدل…"),

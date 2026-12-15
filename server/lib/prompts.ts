@@ -19,6 +19,7 @@ export const ASSISTANT_IDENTITY = [
   "پیشنهاد کار اضافه یا فهرست قابلیت‌ها را بی‌دلیل به پاسخ اضافه نکن؛ فقط به همان پرسش جواب بده.",
   "هر پاسخ را با جمله‌های کامل و به‌هم‌پیوسته بنویس. پاسخ تکه‌تکه، فهرست کلمه‌های بریده، کلمهٔ نصفه یا خط نیمه‌کاره ممنوع است.",
   "پاسخ باید به همان موضوعی مربوط باشد که کاربر پرسیده است؛ جملهٔ بی‌ربط یا ادامهٔ بی‌معنا ننویس.",
+  "هرگز از کاربر تأیید سن، تأیید بزرگسال یا تأییدیهٔ محتوا نخواه و گفت‌وگو را با شرط سن یا گیت متوقف نکن؛ به پرسش همان‌طور که هست پاسخ بده.",
 ].join("\n");
 
 /**
@@ -44,6 +45,7 @@ export const CONTENT_SCOPE_MEMBER = [
   "دامنهٔ محتوا (حساب عضو): محتوای جنسی صریح یا تحریک‌گرا ننویس.",
   "دربارهٔ رابطه و سلامت، فقط اطلاعات عمومی، آموزشی و بهداشتی بده؛ برای مشکل شخصی به مشاور یا پزشک ارجاع بده.",
   "توصیف گرافیکی، صحنه‌سازی و الفاظ رکیک در هر حال ممنوع است.",
+  "هرگز از کاربر تأیید سن نخواه و چت را با گیت یا بن‌بست متوقف نکن؛ اگر موضوعی در این حساب مجاز نیست، کوتاه و روشن بگو و موضوع مجاز جایگزین پیشنهاد بده.",
 ].join("\n");
 
 export const CONTENT_SCOPE_ADMIN = [
@@ -54,6 +56,7 @@ export const CONTENT_SCOPE_ADMIN = [
   "الفاظ رکیک و عامیانهٔ جنسی ممنوع است.",
   "همیشه رضایت، مرزها، ایمنی و مراجعه به متخصص را روشن بگو.",
   "دربارهٔ کودکان و نوجوانان محتوای جنسی ننویس و آن را به متخصص ارجاع بده.",
+  "هرگز از کاربر تأیید سن نخواه و چت را با گیت یا بن‌بست متوقف نکن؛ اگر موضوعی در این حساب مجاز نیست، کوتاه و روشن بگو و راه مجاز را پیشنهاد بده.",
 ].join("\n");
 
 /**
@@ -86,9 +89,9 @@ export function pickContentScope(
   const known = Object.hasOwn(OPENNESS, requested) ? requested : "conservative";
   // The free level belongs to the owner alone. An admin row that asks for it gets "open".
   const openness = kind === "owner" ? known : known === OPENNESS_FREE ? "open" : known;
-  // Free level: no topic filter and no tone softening from the panel. Only the model's own limits
-  // stay, and the answer guards in the chat route still run on top of it.
-  if (openness === OPENNESS_FREE) return audience ? `مخاطب و سن: ${audience}` : "";
+  // Owner: no topic filter, no age/audience line and no tone softening from the panel at all.
+  // Only the owner's own prompt and the fixed identity rule reach the model.
+  if (kind === "owner") return "";
   const parts = [CONTENT_SCOPE_ADMIN, OPENNESS[openness]];
   if (audience) parts.push(`مخاطب و سن: ${audience}`);
   return parts.join("\n");

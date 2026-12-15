@@ -41,8 +41,8 @@ describe("chunk plan", () => {
 
 describe("download source", () => {
   it("uses the mirror by default and accepts a custom https base", () => {
-    expect(safeSourceBase("")).toBe("https://huggingface.co");
-    expect(safeSourceBase("http://insecure.example.com")).toBe("https://huggingface.co");
+    expect(safeSourceBase("")).toBe("https://hf-mirror.com");
+    expect(safeSourceBase("http://insecure.example.com")).toBe("https://hf-mirror.com");
     expect(safeSourceBase("https://models.example.com/")).toBe("https://models.example.com");
   });
 });
@@ -52,13 +52,16 @@ describe("local errors", () => {
     expect(classifyLoadError("out of memory")).toBe("low-memory");
     expect(classifyLoadError("Loading GPU shader modules failed")).toBe("shader");
     expect(classifyLoadError("x", false)).toBe("offline");
+    expect(classifyLoadError("MODEL_INCOMPLETE")).toBe("incomplete");
+    expect(classifyLoadError("MODEL_SOURCE_UNREACHABLE")).toBe("source");
+    expect(classifyLoadError("no adapter found for WebGPU")).toBe("no-webgpu");
     for (const sentence of Object.values(LOCAL_ERROR_FA)) expect(sentence).toMatch(/[\u0600-\u06FF]/);
   });
 
-  it("tries the custom source first, then huggingface, then the mirror", () => {
-    expect(sourceCandidates("https://my-mirror.test")).toEqual(["https://my-mirror.test", "https://huggingface.co", "https://hf-mirror.com"]);
-    expect(sourceCandidates("http://bad.test")).toEqual(["https://huggingface.co", "https://hf-mirror.com"]);
-    expect(sourceCandidates(null)[0]).toBe("https://huggingface.co");
+  it("tries the custom source first, then the mirror, then huggingface", () => {
+    expect(sourceCandidates("https://my-mirror.test")).toEqual(["https://my-mirror.test", "https://hf-mirror.com", "https://huggingface.co"]);
+    expect(sourceCandidates("http://bad.test")).toEqual(["https://hf-mirror.com", "https://huggingface.co"]);
+    expect(sourceCandidates(null)[0]).toBe("https://hf-mirror.com");
   });
 
   it("calls a file complete only when every byte is stored", () => {
