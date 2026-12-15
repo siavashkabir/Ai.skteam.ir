@@ -6,6 +6,7 @@ import { createServiceRoleClient } from "./supabase";
 import { grantFreeCredits } from "./lib/freeGrant";
 import { usageBreakdownForUser } from "./turso";
 import { summarizeUsage } from "./lib/usageSummary";
+import { panelRole } from "./lib/panelRole";
 
 /** Profile pictures stay small so a phone picture still loads fast. */
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
@@ -52,6 +53,16 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
       ? data.avatar_url.slice(5)
       : null;
     return c.json({ profile: { ...data, avatar_file_id: avatar }, credits });
+  });
+
+  // The role the panel may act on. Read from the token's own profile row on every call, never cached.
+  app.get("/api/auth/role", async c => {
+    const session = await requireMember(c);
+    const { data, error } = await session.client.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    if (error) return c.json({ error: "ROLE_READ_FAILED" }, 502);
+    const role = panelRole((data as { role?: string | null } | null)?.role);
+    c.header("Cache-Control", "no-store");
+    return c.json({ role: role === "owner" ? "super_admin" : role, panelRole: role });
   });
 
   app.patch("/api/profile", async c => {

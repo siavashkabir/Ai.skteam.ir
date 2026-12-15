@@ -6,7 +6,6 @@ export type MediaModelRow = {
   provider_connection_id: string | null;
   catalog_key: string;
   category?: string | null;
-  categories?: unknown;
   enabled?: boolean | null;
   availability_status?: string | null;
 };
@@ -17,10 +16,6 @@ export function categoryForMedia(kind: MediaKind): RoutingCategory {
 }
 
 function groupsOf(row: MediaModelRow): RoutingCategory[] {
-  const listed = Array.isArray(row.categories)
-    ? row.categories.map(normalizeCategory).filter((value): value is RoutingCategory => value !== null)
-    : [];
-  if (listed.length > 0) return listed;
   const one = normalizeCategory(row.category);
   return one ? [one] : [];
 }

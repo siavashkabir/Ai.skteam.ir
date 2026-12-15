@@ -48,7 +48,7 @@ export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: {
   const ids = rows.map(row => row.id);
   const { data: models } = await svc
     .from("ai_models")
-    .select("provider_connection_id,catalog_key,category,categories,enabled,availability_status")
+    .select("provider_connection_id,catalog_key,category,enabled,availability_status")
     .in("provider_connection_id", ids)
     .eq("enabled", true)
     .limit(2_000);

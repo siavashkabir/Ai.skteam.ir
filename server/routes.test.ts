@@ -62,6 +62,11 @@ describe("every important route is registered", () => {
     expect(["ok", "no_key", "no_model", "no_provider", "error", "unknown"]).toContain(body.media);
   });
 
+  it("refuses the role endpoint without a session, so the client falls back to member", async () => {
+    const response = await app.request("https://ai.skteam.ir/api/auth/role");
+    expect(response.status).toBe(401);
+  });
+
   it("refuses a protected route without a session", async () => {
     const response = await app.request("https://ai.skteam.ir/api/profile");
     expect(response.status).toBe(401);

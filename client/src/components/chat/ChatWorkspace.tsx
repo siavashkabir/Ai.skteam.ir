@@ -17,11 +17,11 @@ import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
 import { nextStep, prefersReducedMotion, splitStep } from "@/lib/typewriter";
 import { isNearBottom } from "@/lib/scroll";
-import { useAccountProfile } from "@/components/account/ProfileAvatar";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
-type ChatMessage = ChatRow & { files?: string[]; modelTag?: string | null };
+type ChatMedia = { url: string; name: string; mimeType: string; jobId?: string };
+type ChatMessage = ChatRow & { files?: string[]; modelTag?: string | null; media?: ChatMedia };
 type PendingFile = { key: string; file: File; preview: string | null; percent: number; stage: string };
 
 const strings: Record<Language, Record<string, string>> = {
@@ -31,7 +31,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "پیام خود را بنویسید…", send: "ارسال", stop: "توقف", regenerate: "تولید دوباره", copy: "کپی", copied: "کپی شد",
     rename: "تغییر نام", archive: "بایگانی", unarchive: "خارج‌کردن از بایگانی", remove: "حذف", removeConfirm: "این گفت‌وگو برای همیشه حذف شود؟",
     credits: "اعتبار", thinking: "دستیار در حال نوشتن است…", partial: "پاسخ ناتمام (متوقف شد)", menu: "فهرست گفت‌وگوها", close: "بستن", loading: "در حال بارگذاری…",
-    more: "گزینه‌های بیشتر", attach: "پیوست فایل", image: "عکس یا دوربین", mic: "میکروفون", read: "خوانده شد", sent: "ارسال شد",
+    more: "گزینه‌های بیشتر", download: "دانلود", attach: "پیوست فایل", image: "عکس یا دوربین", mic: "میکروفون", read: "خوانده شد", sent: "ارسال شد",
     micUnavailable: "ارسال صدا هنوز فعال نیست؛ می‌توانید فایل صوتی را پیوست کنید.",
     micDenied: "دسترسی به میکروفون داده نشد. از تنظیمات مرورگر اجازه بده و دوباره امتحان کن.",
     micUnsupported: "این مرورگر ضبط صدا را پشتیبانی نمی‌کند. فایل صوتی را پیوست کن.",
@@ -60,7 +60,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Write your message…", send: "Send", stop: "Stop", regenerate: "Regenerate", copy: "Copy", copied: "Copied",
     rename: "Rename", archive: "Archive", unarchive: "Unarchive", remove: "Delete", removeConfirm: "Delete this conversation permanently?",
     credits: "Credits", thinking: "The assistant is writing…", partial: "Incomplete answer (stopped)", menu: "Conversations", close: "Close", loading: "Loading…",
-    more: "More options", attach: "Attach a file", image: "Photo or camera", mic: "Microphone", read: "Read", sent: "Sent",
+    more: "More options", download: "Download", attach: "Attach a file", image: "Photo or camera", mic: "Microphone", read: "Read", sent: "Sent",
     micUnavailable: "Voice capture is not active yet; you can attach an audio file instead.",
     micDenied: "Microphone access was refused. Allow it in the browser settings and try again.",
     micUnsupported: "This browser cannot record audio. Attach an audio file instead.",
@@ -146,10 +146,7 @@ const CHAT_ERROR_FA: Record<string, string> = {
   GENERIC: "پاسخ کامل نشد و ذخیره نشد. دوباره تلاش کن.",
 };
 
-export default function ChatWorkspace({ language, isAdmin = false }: { language: Language; isAdmin?: boolean }) {
-  const { profile: viewerProfile } = useAccountProfile();
-  // The model tag is the owner's; a plain admin never sees which model answered.
-  const isOwner = viewerProfile?.role === "super_admin";
+export default function ChatWorkspace({ language, isAdmin = false, isOwner = false }: { language: Language; isAdmin?: boolean; isOwner?: boolean }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
@@ -372,6 +369,37 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
     const client = supabase;
     const { data } = client ? await client.auth.getSession() : { data: { session: null } };
     if (!data.session) { setMessages(current => [...current, { id: `e-${Date.now()}`, role: "error", text: t("UNAUTHORIZED") }]); return; }
+    // Media and tool requests run on the server first: the chat stays the one place to work.
+    if (body.message && !body.regenerate) {
+      setSending(true);
+      try {
+        const toolResponse = await authenticatedFetch("/api/v1/chat/tool", {
+          method: "POST",
+          body: JSON.stringify({ conversationId: activeIdRef.current, message: body.message, attachmentIds: body.attachmentIds }),
+        });
+        if (toolResponse.ok) {
+          const payload = (await toolResponse.json()) as {
+            handled?: boolean;
+            conversationId?: string;
+            message?: { id: string; text: string; media?: ChatMedia | null };
+          };
+          if (payload.handled && payload.message) {
+            if (payload.conversationId) { setActiveId(payload.conversationId); activeIdRef.current = payload.conversationId; }
+            const userText = body.message;
+            setMessages(current => [...current,
+              { id: `u-${Date.now()}`, role: "user", text: userText },
+              { id: payload.message!.id, role: "assistant", text: payload.message!.text, media: payload.message!.media ?? undefined },
+            ]);
+            void loadConversations();
+            setSending(false);
+            return;
+          }
+        }
+      } catch {
+        // A failed tool call must not stop normal chat: fall through to the model.
+      }
+      setSending(false);
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     let answered = false;
@@ -685,6 +713,17 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
                 )}
                 {message.role === "assistant" && (
                   <div className="skc-answer" dir="auto">
+                    {message.media && (
+                      <div className="skc-media">
+                        {message.media.mimeType.startsWith("image/") && message.media.url && <img src={message.media.url} alt={message.media.name} loading="lazy" />}
+                        {message.media.mimeType.startsWith("video/") && message.media.url && <video src={message.media.url} controls playsInline preload="metadata" />}
+                        {message.media.mimeType.startsWith("audio/") && message.media.url && <audio src={message.media.url} controls preload="metadata" />}
+                        <div className="skc-media-meta">
+                          <span dir="ltr">{message.media.name}</span>
+                          {message.media.url && <a href={message.media.url} download target="_blank" rel="noreferrer">{t("download")}</a>}
+                        </div>
+                      </div>
+                    )}
                     {message.text ? <Streamdown>{message.text}</Streamdown> : <span className="skc-muted">{t("thinking")}</span>}
                     {sending && index === messages.length - 1 && <span className="skc-caret" aria-hidden="true" />}
                     {message.partial && <small className="skc-muted">{t("partial")}</small>}

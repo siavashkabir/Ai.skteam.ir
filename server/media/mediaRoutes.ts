@@ -43,7 +43,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER", hint: "هیچ ارائه‌دهنده‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن." });
     const { data: models } = await svc
       .from("ai_models")
-      .select("provider_connection_id,catalog_key,category,categories,enabled,availability_status")
+      .select("provider_connection_id,catalog_key,category,enabled,availability_status")
       .in("provider_connection_id", chain.map(item => item.id))
       .eq("enabled", true)
       .limit(2_000);
