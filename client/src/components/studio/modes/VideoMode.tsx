@@ -14,7 +14,6 @@ export default function VideoMode({ language }: StudioModeProps) {
         "Sahneyi, süreyi ve çıktı ayarlarını tanımlayın."
       )}
       submitLabel={t("تولید ویدئو", "Generate video", "Video üret")}
-      endpoint="/api/v1/media/video"
       disabledNote={t("provider ویدئو هنوز متصل نیست.", "Video provider not connected yet.", "Video sağlayıcısı henüz bağlı değil.")}
       fields={[
         { name: "prompt", type: "textarea", label: t("توضیح صحنه", "Scene prompt", "Sahne istemi"), placeholder: t("مثلاً غروب آفتاب در کنار دریا...", "e.g. sunset on a beach...", "örn. plajda gün batımı...") },

@@ -1,0 +1,50 @@
+import { normalizeCategory, type RoutingCategory } from "../lib/categories";
+import type { MediaKind } from "./mediaProviders";
+
+/** One row of the model catalog, as the media runner needs it. */
+export type MediaModelRow = {
+  provider_connection_id: string | null;
+  catalog_key: string;
+  category?: string | null;
+  categories?: unknown;
+  enabled?: boolean | null;
+  availability_status?: string | null;
+};
+
+/** The routing group a media kind belongs to: image, video, music or voice. */
+export function categoryForMedia(kind: MediaKind): RoutingCategory {
+  return kind;
+}
+
+function groupsOf(row: MediaModelRow): RoutingCategory[] {
+  const listed = Array.isArray(row.categories)
+    ? row.categories.map(normalizeCategory).filter((value): value is RoutingCategory => value !== null)
+    : [];
+  if (listed.length > 0) return listed;
+  const one = normalizeCategory(row.category);
+  return one ? [one] : [];
+}
+
+/**
+ * The chosen model for each provider connection: an enabled catalog model of the same group
+ * (image with image, video with video). The first ready one wins; otherwise the provider default.
+ */
+export function pickMediaModels(kind: MediaKind, rows: MediaModelRow[]): Record<string, string> {
+  const group = categoryForMedia(kind);
+  const chosen: Record<string, string> = {};
+  const usable = rows
+    .filter(row => row.enabled !== false)
+    .filter(row => groupsOf(row).includes(group))
+    .sort((a, b) => Number(String(b.availability_status ?? "") === "ready") - Number(String(a.availability_status ?? "") === "ready"));
+  for (const row of usable) {
+    if (!row.provider_connection_id || chosen[row.provider_connection_id]) continue;
+    chosen[row.provider_connection_id] = row.catalog_key;
+  }
+  return chosen;
+}
+
+/** True when any catalog model of this group is switched on; false means "no model selected". */
+export function hasReadyMediaModel(kind: MediaKind, rows: MediaModelRow[]): boolean {
+  const group = categoryForMedia(kind);
+  return rows.some(row => row.enabled !== false && groupsOf(row).includes(group));
+}

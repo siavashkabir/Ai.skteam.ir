@@ -5,6 +5,10 @@ import { env } from "../env";
 import { isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
 import { mediaChain, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { pickMediaModels, hasReadyMediaModel, type MediaModelRow } from "./mediaModels";
+import { runMediaJob } from "./mediaRunner";
+import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
+import { requireAdmin } from "../lib/api";
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -36,16 +40,44 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     // The cost module names kinds "image.generate"; the adapter chain uses the short name.
     const shortKind = kind.split(".")[0] as MediaKind;
     const chain = mediaChain((connections ?? []) as MediaConnection[], shortKind);
-    if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER" });
+    if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER", hint: "هیچ ارائه‌دهنده‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن." });
+    const { data: models } = await svc
+      .from("ai_models")
+      .select("provider_connection_id,catalog_key,category,categories,enabled,availability_status")
+      .in("provider_connection_id", chain.map(item => item.id))
+      .eq("enabled", true)
+      .limit(2_000);
+    const chosen = pickMediaModels(shortKind, (models ?? []) as MediaModelRow[]);
+    if (!hasReadyMediaModel(shortKind, (models ?? []) as MediaModelRow[])) {
+      return c.json({ ready: false, reason: "NO_MEDIA_MODEL", hint: `مدل ${kind === "image.generate" ? "تصویر" : "رسانه"} آماده‌ای روشن نیست. در فهرست مدل‌ها یکی را روشن کن.` });
+    }
     const { data: keys } = await svc
       .from("ai_provider_keys")
       .select("provider_connection_id,status")
       .in("provider_connection_id", chain.map(item => item.id))
       .eq("status", "active")
       .limit(500);
-    if ((keys ?? []).length === 0) return c.json({ ready: false, reason: "NO_MEDIA_KEY" });
-    return c.json({ ready: true, reason: null });
+    if ((keys ?? []).length === 0) return c.json({ ready: false, reason: "NO_MEDIA_KEY", hint: "کلید فعالی برای ارائه‌دهنده‌های رسانه ذخیره نشده است." });
+    const provider = chain.find(item => chosen[item.id]) ?? chain[0];
+    return c.json({ ready: true, reason: null, provider: provider?.display_name ?? provider?.provider_name ?? null, model: chosen[provider?.id ?? ""] ?? provider?.default_model ?? null });
   });
+  // Real media health: one small image and one small video request. Green only when a file returns.
+  app.get("/api/health/media", async (c) => {
+    const force = c.req.query("force") === "1";
+    if (!force) {
+      const cached = await readMediaHealthCache();
+      if (cached) return c.json(cached);
+    }
+    await requireAdmin(c);
+    const svc = serviceClient();
+    if (!svc) return c.json({ state: "error", detailFa: "سرور رسانه تنظیم نشده است.", kinds: [] }, 503);
+    const kinds = await checkMediaHealth(svc);
+    const summary = summarizeMediaHealth(kinds);
+    const body = { ...summary, checkedAt: new Date().toISOString(), kinds };
+    await writeMediaHealthCache(body);
+    return c.json(body);
+  });
+
   app.get("/api/media/jobs", async (c) => {
     const auth = await requireUser(c);
     const { data, error } = await auth.client
@@ -200,11 +232,35 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .update({ status: "reserved", reservation_id: reservation?.id ?? null })
       .eq("id", job.id);
 
+    // Run the job now: the panel has no separate worker. A failure releases the reservation.
+    const { data: actor } = await service.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
+    const allowAllProviders = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role));
+    const outcome = await runMediaJob(service, {
+      id: job.id,
+      owner_id: auth.user.id,
+      kind: job.kind,
+      status: "reserved",
+      prompt: job.prompt,
+      params: (job.params ?? {}) as Record<string, unknown>,
+      reservation_id: reservation?.id ?? null,
+    }, { allowAllProviders });
+    if (outcome.status === "failed") {
+      return c.json(
+        {
+          job: { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservation?.id ?? null },
+          error: outcome.reason,
+          detail: outcome.detail,
+          attempts: outcome.attempts,
+          reservation: { configured: true, id: reservation?.id ?? null },
+        },
+        502,
+      );
+    }
     return c.json(
       {
-        job: { ...job, status: "reserved", reservation_id: reservation?.id ?? null },
+        job: { ...job, status: "succeeded", progress: 100, reservation_id: reservation?.id ?? null },
+        output: { id: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter, mimeType: outcome.mimeType },
         reservation: { configured: true, id: reservation?.id ?? null },
-        worker: { connected: false, message: "MEDIA_WORKER_NOT_CONNECTED" },
       },
       201,
     );

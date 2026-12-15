@@ -6,6 +6,7 @@ import { registerAccountRoutes } from "./account";
 import { registerAdminRoutes, runScheduledCatalogRefresh } from "./admin";
 import { requireOwner } from "./lib/api";
 import { adminAllowedPath } from "./lib/roles";
+import { readMediaHealthCache } from "./media/mediaHealth";
 import { registerChatRoutes } from "./chat";
 import { registerDataRoutes } from "./data";
 import { registerJobRoutes } from "./jobs";
@@ -108,9 +109,11 @@ app.use("/api/admin/*", async (c, next) => {
 });
 
 // Public liveness summary: status and version only. Every other fact needs a token.
-app.get("/api/health", c => {
+app.get("/api/health", async c => {
   c.header("Cache-Control", "public, max-age=60");
-  return c.json({ status: "ok", version: APP_VERSION });
+  // The media line is the last REAL media check; "unknown" is honest before one runs.
+  const media = await readMediaHealthCache();
+  return c.json({ status: "ok", version: APP_VERSION, media: media?.state ?? "unknown" });
 });
 registerAccountRoutes(app);
 registerSmokeRoutes(app);

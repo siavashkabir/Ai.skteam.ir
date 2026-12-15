@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useState } from "react";
+import { authenticatedFetch } from "@/lib/api";
 import { Clock3 } from "lucide-react";
 import { studioModes, labelFor } from "./studioRegistry";
 import type { StudioModeKey } from "@/types/studio";
@@ -6,6 +7,19 @@ import { type Language } from "@/lib/i18n";
 
 export default function UnifiedStudio({ language, initialMode }: { language: Language; initialMode?: StudioModeKey }) {
   const [active, setActive] = useState<StudioModeKey>(initialMode ?? "chat");
+  // Media modes ask the server what is really connected; no static "needs a provider" line.
+  const [media, setMedia] = useState<{ ready: boolean; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
+  const mediaKind = active === "image" ? "image" : active === "video" ? "video" : active === "music" ? "music" : null;
+  useEffect(() => {
+    if (!mediaKind) { setMedia(null); return; }
+    let alive = true;
+    void authenticatedFetch(`/api/media/ready?kind=${mediaKind}`).then(async response => {
+      if (!response.ok) return;
+      const payload = (await response.json()) as { ready: boolean; hint?: string | null; provider?: string | null; model?: string | null };
+      if (alive) setMedia(payload);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [mediaKind]);
   // A section link (coding, media) opens that mode, not the chat from last time.
   useEffect(() => { if (initialMode) setActive(initialMode); }, [initialMode]);
   const current = studioModes.find((m) => m.key === active) ?? studioModes[0];
@@ -65,7 +79,13 @@ export default function UnifiedStudio({ language, initialMode }: { language: Lan
       <aside className="sk-studio-inspector">
         <h3>{labelFor(current, language)}</h3>
         <p style={{ color: "var(--sk-text-dim)", fontSize: 13, lineHeight: 1.8, margin: 0 }}>
-          {current.requiresBackend ? needsSetup : chatReady}
+          {mediaKind
+            ? media === null
+              ? "در حال خواندن وضعیت provider…"
+              : media.ready
+                ? `${language === "en" ? "Connected" : language === "tr" ? "Bağlı" : "متصل"}: ${media.provider ?? "provider"}${media.model ? ` · ${media.model}` : ""}`
+                : (media.hint ?? needsSetup)
+            : chatReady}
         </p>
       </aside>
     </div>

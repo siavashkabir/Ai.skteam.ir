@@ -7,6 +7,7 @@ import { validateEndpoint } from "../lib/providers";
 import { addProviderKey } from "../providerKeys";
 import { adapterFor, generateMedia, MEDIA_ADAPTERS, MEDIA_KINDS, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { testMediaConnection } from "./mediaTest";
+import { runMediaJob } from "./mediaRunner";
 import { isAdminRole } from "../lib/roles";
 
 const isKind = (value: unknown): value is MediaKind => typeof value === "string" && (MEDIA_KINDS as string[]).includes(value);
@@ -149,50 +150,16 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
       .maybeSingle();
     if (!job) return c.json({ error: "JOB_NOT_FOUND" }, 404);
     if (["succeeded", "failed", "cancelled"].includes(String(job.status))) return c.json({ job });
-    const kind = String(job.kind).split(".")[0];
-    if (!isKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
-
-    const { data: connections } = await svc
-      .from("provider_connections")
-      .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
-      .eq("enabled", true)
-      .limit(100);
-    // A member may only use a gateway the owner switched to "برای عضوها".
-    const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    const isAdmin = isAdminRole((profile as { role?: string | null } | null)?.role);
-    const usable = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean }>)
-      .filter(connection => isAdmin || connection.member_visible === true);
-    const result = await generateMedia(svc, {
-      kind,
-      prompt: String(job.prompt ?? ""),
-      spec: (job.params ?? {}) as Record<string, unknown>,
-      connections: usable,
+    const outcome = await runMediaJob(svc, {
+      id: job.id,
+      owner_id: job.owner_id,
+      kind: job.kind,
+      status: job.status,
+      prompt: job.prompt,
+      params: (job.params ?? {}) as Record<string, unknown>,
+      reservation_id: job.reservation_id,
     });
-
-    if (!result.ok) {
-      const summary = result.attempts.map(attempt => `${attempt.provider}: ${attempt.error}`).join(" · ").slice(0, 400);
-      await svc.from("media_jobs").update({ status: "failed", error: summary || "MEDIA_PROVIDER_NOT_READY", completed_at: new Date().toISOString() }).eq("id", id);
-      if (job.reservation_id) await svc.rpc("release_credit_reservation", { p_reservation_id: job.reservation_id, p_reason: "media provider failed" });
-      return c.json({ error: "MEDIA_PROVIDER_NOT_READY", detail: summary }, 502);
-    }
-
-    const path = `${session.user.id}/media/${id}.${result.output.extension}`;
-    const upload = await svc.storage.from("sk-private-files").upload(path, result.output.bytes, { contentType: result.output.mimeType, upsert: true });
-    if (upload.error) {
-      await svc.from("media_jobs").update({ status: "failed", error: "MEDIA_UPLOAD_FAILED", completed_at: new Date().toISOString() }).eq("id", id);
-      return c.json({ error: "MEDIA_UPLOAD_FAILED" }, 502);
-    }
-    const { data: output } = await svc.from("media_job_outputs").insert({
-      job_id: id,
-      owner_id: session.user.id,
-      kind: result.output.kind,
-      storage_path: path,
-      mime_type: result.output.mimeType,
-      size_bytes: result.output.bytes.byteLength,
-      metadata: { provider: result.provider, adapter: result.adapter },
-    }).select("id,kind,storage_path,mime_type,size_bytes,metadata").maybeSingle();
-    await svc.from("media_jobs").update({ status: "succeeded", completed_at: new Date().toISOString(), error: null }).eq("id", id);
-    if (job.reservation_id) await svc.rpc("commit_credit_reservation", { p_reservation_id: job.reservation_id });
-    return c.json({ job: { id, status: "succeeded" }, output: output ?? null, provider: result.provider });
+    if (outcome.status === "failed") return c.json({ error: outcome.reason, detail: outcome.detail, job: { id, status: "failed" } }, 502);
+    return c.json({ job: { id, status: "succeeded" }, outputId: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter });
   });
 }

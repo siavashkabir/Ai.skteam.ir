@@ -17,7 +17,6 @@ interface Props extends StudioModeProps {
   intro: string;
   fields: MediaField[];
   submitLabel: string;
-  endpoint: string;
   disabledNote: string;
   kind: "image.generate" | "video.generate" | "music.generate";
   specFields?: MediaField[];
@@ -58,7 +57,7 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${value} B`;
 }
 
-export function MediaModeBase({ language, title, intro, fields, specFields = [], submitLabel, endpoint, disabledNote, kind }: Props) {
+export function MediaModeBase({ language, title, intro, fields, specFields = [], submitLabel, disabledNote, kind }: Props) {
   const t = (key: keyof (typeof strings)["fa"]) => strings[language][key] ?? strings.fa[key];
   const [values, setValues] = useState<Record<string, string>>({});
   const [spec, setSpec] = useState<Record<string, string>>({});
@@ -69,6 +68,8 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   const [notice, setNotice] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  // Live readiness from the server: which provider and model will run, or what is missing.
+  const [readiness, setReadiness] = useState<{ ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
   const [source, setSource] = useState<{ id: string; name: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -101,6 +102,25 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   useEffect(() => { void loadQueue(); }, [loadQueue]);
 
   useEffect(() => {
+    let alive = true;
+    void authenticatedFetch(`/api/media/ready?kind=${kind}`).then(async response => {
+      if (!response.ok) return;
+      const payload = (await response.json()) as { ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null };
+      if (alive) setReadiness(payload);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [kind]);
+
+  // The prompt the server needs: the explicit one, or the music fields joined.
+  const promptForRequest = () => {
+    if (values.prompt?.trim()) return values.prompt.trim();
+    return [values.style, values.mood, values.bpm ? `${values.bpm} BPM` : "", values.lyrics]
+      .map(part => (part ?? "").trim())
+      .filter(Boolean)
+      .join(" · ");
+  };
+
+  useEffect(() => {
     void (async () => {
       const response = await authenticatedFetch(`/api/media/estimate?kind=${kind}&variants=1`);
       if (!response.ok) return;
@@ -127,20 +147,42 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   };
 
   const submit = async () => {
+    const prompt = promptForRequest();
+    if (!prompt) { setNotice(t("empty")); return; }
     setState("queued");
     setNotice(null);
     setOutputs([]);
     setBusy(true);
     try {
-      const response = await authenticatedFetch(endpoint, {
+      // One path for image, video and music: create the job (credits reserved), then run it now.
+      const response = await authenticatedFetch("/api/media/jobs", {
         method: "POST",
-        body: JSON.stringify({ ...values, ...spec, spec, attachmentIds: source ? [source.id] : undefined, idempotencyKey: crypto.randomUUID() }),
+        body: JSON.stringify({
+          kind,
+          prompt,
+          ...values,
+          ...spec,
+          spec: { ...spec, ...(values.seconds ? { seconds: values.seconds } : {}) },
+          attachmentIds: source ? [source.id] : undefined,
+          idempotencyKey: crypto.randomUUID(),
+        }),
       });
-      const payload = (await response.json().catch(() => ({}))) as { job?: MediaJob; error?: string };
-      if (response.status === 501 || response.status === 503) { setState("idle"); setNotice(disabledNote); return; }
-      if (!response.ok || !payload.job) { setState("failed"); setNotice(t("formError")); return; }
+      const payload = (await response.json().catch(() => ({}))) as { job?: MediaJob; error?: string; detail?: string; output?: { id: string } };
+      if (!response.ok || !payload.job) {
+        setState("failed");
+        setNotice(payload.detail ? `${t("statusFailed")}: ${payload.detail}` : t("formError"));
+        return;
+      }
       setJob(payload.job);
-      setState("queued");
+      if (payload.job.status === "succeeded") {
+        setState("succeeded");
+        await loadOutputs(payload.job.id);
+      } else if (payload.job.status === "failed") {
+        setState("failed");
+        setNotice(payload.job.error ?? t("statusFailed"));
+      } else {
+        setState("queued");
+      }
       void loadQueue();
     } catch {
       setState("failed");
@@ -204,8 +246,16 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
           <button className="sk-ghost" onClick={() => fileRef.current?.click()}>{t("attach")}</button>
         )}
 
+        {readiness && (
+          <div className={`sk-media-ready ${readiness.ready ? "is-ok" : "is-missing"}`} role="status">
+            {readiness.ready
+              ? `${language === "en" ? "Ready" : language === "tr" ? "Hazır" : "آماده"}: ${readiness.provider ?? "provider"}${readiness.model ? ` · ${readiness.model}` : ""}`
+              : (readiness.hint ?? disabledNote)}
+          </div>
+        )}
+
         <div className="sk-media-actions">
-          <button className="sk-primary" disabled={busy || state === "queued" || state === "running"} onClick={() => void submit()}>
+          <button className="sk-primary" disabled={busy || state === "queued" || state === "running" || (readiness !== null && !readiness.ready)} onClick={() => void submit()}>
             <Sparkles size={15} />{submitLabel}
           </button>
           {estimate !== null && <span className="sk-media-cost">{t("estimate")}: <strong>{estimate.toLocaleString(language === "fa" ? "fa-IR" : language)}</strong> {t("credits")}</span>}

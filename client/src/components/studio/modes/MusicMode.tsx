@@ -14,7 +14,6 @@ export default function MusicMode({ language }: StudioModeProps) {
         "Stil, mod, BPM ve şarkı sözü girin. Referans ses için açık onay gereklidir."
       )}
       submitLabel={t("ساخت آهنگ", "Create music", "Müzik oluştur")}
-      endpoint="/api/v1/media/music"
       disabledNote={t("provider موسیقی هنوز متصل نیست.", "Music provider not connected yet.", "Müzik sağlayıcısı henüz bağlı değil.")}
       fields={[
         { name: "style", type: "text", label: t("سبک", "Style", "Stil"), placeholder: t("مثلاً پاپ ایرانی، Jazz...", "e.g. Iranian pop, Jazz...", "örn. İran pop, Jazz...") },

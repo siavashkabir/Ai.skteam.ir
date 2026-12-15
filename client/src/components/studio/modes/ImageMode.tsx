@@ -14,7 +14,6 @@ export default function ImageMode({ language }: StudioModeProps) {
         "Sahneyi tanımlayın ve çıktı biçimini ve boyutunu seçin."
       )}
       submitLabel={t("ساخت عکس", "Create image", "Görüntü oluştur")}
-      endpoint="/api/v1/media/image"
       disabledNote={t(
         "ارائه‌دهندهٔ عکس هنوز متصل نیست.",
         "The image provider is not connected yet.",

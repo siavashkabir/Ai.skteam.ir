@@ -1657,3 +1657,14 @@ html, body { max-width: 100%; overflow-x: clip; }
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+
+/* Live media readiness line: green only when a provider and model are really connected. */
+.sk-media-ready {
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  border: 1px solid var(--sk-border, rgba(255, 255, 255, 0.12));
+}
+.sk-media-ready.is-ok { color: var(--sk-ok, #34d399); }
+.sk-media-ready.is-missing { color: var(--sk-warn, #fbbf24); }

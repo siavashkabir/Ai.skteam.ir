@@ -55,10 +55,11 @@ describe("every important route is registered", () => {
     const response = await app.request("https://ai.skteam.ir/api/health");
     expect(response.status).toBe(200);
     const body = await response.json() as Record<string, unknown>;
-    // Only a summary is public: status and version. Every other fact needs a token.
-    expect(Object.keys(body).sort()).toEqual(["status", "version"]);
+    // Only a summary is public: status, version and the last REAL media check (unknown until one runs).
+    expect(Object.keys(body).sort()).toEqual(["media", "status", "version"]);
     expect(body.status).toBe("ok");
     expect(typeof body.version).toBe("string");
+    expect(["ok", "no_key", "no_model", "no_provider", "error", "unknown"]).toContain(body.media);
   });
 
   it("refuses a protected route without a session", async () => {

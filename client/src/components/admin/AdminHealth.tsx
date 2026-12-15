@@ -17,6 +17,8 @@ type Report = {
 
 const STATUS_TEXT: Record<Status, string> = { ok: "سالم", warn: "هشدار", fail: "خراب" };
 type Tab = "issues" | "fail" | "all";
+type MediaCheck = { kind: "image" | "video"; state: "ok" | "no_key" | "no_provider" | "no_model" | "error"; detailFa: string; provider?: string | null; latencyMs: number };
+type MediaReport = { state: string; detailFa: string; checkedAt: string; kinds: MediaCheck[] };
 
 /** One page that tests the panel for the owner: routes, tables, reads, keys and numbers. */
 export default function AdminHealth() {
@@ -26,6 +28,8 @@ export default function AdminHealth() {
   const [tab, setTab] = useState<Tab>("issues");
   const [copied, setCopied] = useState(false);
   const [smoke, setSmoke] = useState<SmokeRun | null>(null);
+  const [media, setMedia] = useState<MediaReport | null>(null);
+  const [mediaBusy, setMediaBusy] = useState(false);
 
   const run = useCallback(async () => {
     setBusy(true);
@@ -51,6 +55,20 @@ export default function AdminHealth() {
   }, []);
 
   useEffect(() => { void run(); }, [run]);
+
+  // A real image and a real video request. Green only when a file came back; no key is its own state.
+  const checkMedia = useCallback(async (force: boolean) => {
+    setMediaBusy(true);
+    try {
+      const response = await authenticatedFetch(`/api/health/media${force ? "?force=1" : ""}`);
+      if (response.ok) setMedia((await response.json()) as MediaReport);
+    } catch {
+      setMedia({ state: "error", detailFa: "تست رسانه اجرا نشد: ارتباط برقرار نشد.", checkedAt: new Date().toISOString(), kinds: [] });
+    } finally {
+      setMediaBusy(false);
+    }
+  }, []);
+  useEffect(() => { void checkMedia(false); }, [checkMedia]);
 
   const tone = report === null ? "warn" : report.percent >= 90 ? "ok" : report.percent >= 60 ? "warn" : "fail";
 
@@ -121,6 +139,34 @@ export default function AdminHealth() {
         </div>
         {error && <div className="provider-wizard-alert" role="alert" dir="auto">تست انجام نشد: {error}</div>}
         {report && <p className="health-stamp">آخرین تست: {new Date(report.checkedAt).toLocaleString("fa-IR")}</p>}
+      </div>
+
+      <div className="admin-panel media-health-panel">
+        <div className="card-title-row">
+          <div><span className="eyebrow">تست واقعی رسانه</span><h2>ساخت عکس و ویدیو</h2></div>
+          <button className="sk-primary" onClick={() => void checkMedia(true)} disabled={mediaBusy}>
+            <RefreshCw size={15} className={mediaBusy ? "spin" : ""} />{mediaBusy ? "در حال ساخت یک فایل واقعی…" : "تست واقعی دوباره"}
+          </button>
+        </div>
+        <p className="panel-lead">این تست یک عکس کوچک و یک ویدیوی کوتاه واقعی می‌خواهد. فقط وقتی فایل برگردد سبز می‌شود؛ نبودن کلید، «بدون کلید» است نه سبز.</p>
+        {!media && <div className="sk-empty">هنوز تستی اجرا نشده است.</div>}
+        {media && (
+          <div className="health-list">
+            {media.kinds.map(item => (
+              <div className={`health-item is-${item.state === "ok" ? "ok" : "fail"}`} key={item.kind}>
+                <span className="health-dot" aria-hidden="true" />
+                <div>
+                  <strong>{item.kind === "image" ? "عکس" : "ویدیو"}{item.provider ? ` · ${item.provider}` : ""}</strong>
+                  <small dir="auto">{item.detailFa}</small>
+                </div>
+                <span className={`status-pill status-${item.state === "ok" ? "ready" : "disabled"}`}>
+                  {item.state === "ok" ? "سالم" : item.state === "no_key" ? "بدون کلید" : item.state === "no_model" ? "بدون مدل" : item.state === "no_provider" ? "بدون اتصال" : "خطا"}
+                </span>
+              </div>
+            ))}
+            <small className="health-stamp">آخرین تست: {new Date(media.checkedAt).toLocaleString("fa-IR")}</small>
+          </div>
+        )}
       </div>
 
       <div className="admin-panel health-tabs-panel">
