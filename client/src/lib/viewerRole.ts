@@ -16,7 +16,7 @@ export function isAdminRole(role: string | null | undefined): boolean {
 
 /** Owner-only menu words: the owner control room and model management. */
 export function isOwnerMenuItem(key: string): boolean {
-  return ["admin", "ownerPreview", "modelsProviders", "providers", "models", "routing", "catalog", "modelTest", "media", "assistant"].includes(key);
+  return ["admin", "ownerPreview", "localModels", "modelsProviders", "providers", "models", "routing", "catalog", "modelTest", "assistant"].includes(key);
 }
 
 /** The owner control room is closed to an admin; the member menu is closed to everyone but a member. */
@@ -28,5 +28,6 @@ export function menuVisible(role: PanelRole, key: string): boolean {
 /** A plain admin may open only these panel tabs; anything else falls back to members. */
 export function safeAdminTab(role: PanelRole, tab: string): string {
   if (role === "owner") return tab;
-  return tab === "members" || tab === "inbox" ? tab : "members";
+  // A plain admin keeps orders, credit and the inbox; every other tab is the owner's.
+  return ["orders", "members", "inbox"].includes(tab) ? tab : "members";
 }

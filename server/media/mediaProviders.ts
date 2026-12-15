@@ -428,6 +428,11 @@ export type MediaConnection = {
 };
 
 /** Connections that can serve this kind, in the owner's order (metadata.media_order, then creation). */
+/** A real generator comes before a generic or analysis provider for the same kind. */
+const ADAPTER_PRIORITY: Record<string, number> = {
+  "workers-ai": 0, "openai-images": 1, "gemini-images": 2, "cogvideo": 3, "musicapi": 4, "everypixel": 50, "generic": 90,
+};
+
 export function mediaChain(connections: MediaConnection[], kind: MediaKind): MediaConnection[] {
   return connections
     .filter(connection => connection.enabled === true && connection.endpoint)
@@ -436,7 +441,10 @@ export function mediaChain(connections: MediaConnection[], kind: MediaKind): Med
       const declared = Array.isArray(connection.metadata?.media_kinds) ? (connection.metadata!.media_kinds as string[]) : adapter.kinds;
       return declared.includes(kind);
     })
-    .sort((a, b) => Number(a.metadata?.media_order ?? 100) - Number(b.metadata?.media_order ?? 100));
+    .sort((a, b) => {
+      const priority = (item: MediaConnection) => ADAPTER_PRIORITY[adapterFor(item).id] ?? 50;
+      return priority(a) - priority(b) || Number(a.metadata?.media_order ?? 100) - Number(b.metadata?.media_order ?? 100);
+    });
 }
 
 export type MediaRunResult =

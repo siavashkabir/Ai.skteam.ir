@@ -168,9 +168,18 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as { job?: MediaJob; error?: string; detail?: string; output?: { id: string } };
-      if (!response.ok || !payload.job) {
+      if (!response.ok || !payload.job || payload.job.status === "failed" && payload.error) {
         setState("failed");
-        setNotice(payload.detail ? `${t("statusFailed")}: ${payload.detail}` : t("formError"));
+        // A clear reason instead of a bare "request failed": credit, provider and server answers.
+        const reason = payload.detail
+          ?? (payload.error === "INSUFFICIENT_CREDITS"
+            ? (language === "en" ? "Not enough credits. Charge your account and try again." : language === "tr" ? "Yeterli kredi yok. Hesabınıza kredi yükleyip tekrar deneyin." : "اعتبار حساب کافی نیست. اعتبار شارژ کن و دوباره تلاش کن.")
+            : payload.error === "SERVER_NOT_CONFIGURED"
+              ? (language === "en" ? "The media server is not configured yet." : language === "tr" ? "Medya sunucusu henüz yapılandırılmadı." : "سرور رسانه هنوز تنظیم نشده است.")
+              : payload.error
+                ? `${t("statusFailed")} (${payload.error})`
+                : null);
+        setNotice(reason ?? t("formError"));
         return;
       }
       setJob(payload.job);

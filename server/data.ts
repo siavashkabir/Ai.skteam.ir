@@ -7,6 +7,8 @@ import { grantFreeCredits } from "./lib/freeGrant";
 import { usageBreakdownForUser } from "./turso";
 import { summarizeUsage } from "./lib/usageSummary";
 import { panelRole } from "./lib/panelRole";
+import { shouldPromoteOwner } from "./lib/roles";
+import { env } from "./env";
 
 /** Profile pictures stay small so a phone picture still loads fast. */
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
@@ -60,7 +62,16 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
     const session = await requireMember(c);
     const { data, error } = await session.client.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
     if (error) return c.json({ error: "ROLE_READ_FAILED" }, 502);
-    const role = panelRole((data as { role?: string | null } | null)?.role);
+    let storedRole = (data as { role?: string | null } | null)?.role ?? null;
+    // The owner email can never be locked out of the owner panel by a wrong row.
+    if (shouldPromoteOwner({ role: storedRole, email: session.user.email, ownerEmail: env.OWNER_EMAIL })) {
+      const svc = createServiceRoleClient();
+      if (svc) {
+        await svc.from("profiles").update({ role: "super_admin" }).eq("id", session.user.id);
+        storedRole = "super_admin";
+      }
+    }
+    const role = panelRole(storedRole);
     c.header("Cache-Control", "no-store");
     return c.json({ role: role === "owner" ? "super_admin" : role, panelRole: role });
   });

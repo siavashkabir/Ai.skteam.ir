@@ -326,17 +326,48 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     element.style.height = `${Math.min(element.scrollHeight, 220)}px`;
   }, [draft]);
 
-  const newChat = useCallback(() => {
+  const [creatingChat, setCreatingChat] = useState(false);
+  const newChat = useCallback(async () => {
     abortRef.current?.abort();
     typeQueueRef.current = "";
     stopTyping();
-    setActiveId(undefined);
     setModelWarning(false);
-    setMessages([]);
     setSidebarOpen(false);
     setMenuOpen(false);
     setNotice(null);
-  }, [stopTyping]);
+    if (creatingChat) return;
+    setCreatingChat(true);
+    try {
+      // A real new conversation row on the server, so the sidebar shows it and a reload keeps it.
+      const response = await authenticatedFetch("/api/v1/conversations", { method: "POST", body: JSON.stringify({}) });
+      if (response.ok) {
+        const payload = (await response.json()) as { conversation?: { id: string; title?: string; updated_at?: string } };
+        if (payload.conversation?.id) {
+          const created = payload.conversation;
+          setConversations(current => [
+            { id: created.id, title: created.title ?? t("newChat"), updated_at: created.updated_at ?? new Date().toISOString() },
+            ...current.filter(row => row.id !== created.id),
+          ]);
+          setActiveId(created.id);
+          activeIdRef.current = created.id;
+          setMessages([]);
+          window.setTimeout(() => textareaRef.current?.focus(), 30);
+          return;
+        }
+      }
+      setActiveId(undefined);
+      activeIdRef.current = undefined;
+      setMessages([]);
+      setNotice("ساخت گفت‌وگوی تازه انجام نشد. دوباره تلاش کن.");
+    } catch {
+      setActiveId(undefined);
+      activeIdRef.current = undefined;
+      setMessages([]);
+      setNotice(t("GENERIC"));
+    } finally {
+      setCreatingChat(false);
+    }
+  }, [creatingChat, stopTyping, t]);
 
   // A global search result can open one conversation, also when the chat page mounts afterwards.
   useEffect(() => {
@@ -599,7 +630,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     if (!window.confirm(t("removeConfirm"))) return;
     const response = await authenticatedFetch(`/api/v1/conversations/${id}`, { method: "DELETE" });
     if (!response.ok) return;
-    if (activeIdRef.current === id) newChat();
+    if (activeIdRef.current === id) void newChat();
     await loadConversations();
   };
 
@@ -633,7 +664,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       {sidebarOpen && <button className="skc-backdrop" aria-label={t("close")} onClick={() => setSidebarOpen(false)} />}
       <aside className="skc-side" aria-label={t("menu")}>
         <div className="skc-side-top">
-          <button className="skc-new" onClick={newChat}><Plus size={16} /> {t("newChat")}</button>
+          <button className="skc-new" onClick={() => void newChat()} disabled={creatingChat}><Plus size={16} /> {t("newChat")}</button>
           <button className="skc-icon skc-only-mobile" aria-label={t("close")} onClick={() => setSidebarOpen(false)}><X size={16} /></button>
         </div>
         <label className="skc-search"><Search size={14} /><input ref={searchRef} value={search} onChange={event => setSearch(event.target.value)} placeholder={t("search")} /></label>
@@ -763,7 +794,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
             <div className="skc-model-change" role="status">
               {/* The bar is always Persian: the panel is Persian-first and no English default may show. */}
               <span>{STRINGS_FA_MODEL_CHANGED}</span>
-              <button onClick={() => { setModelWarning(false); newChat(); }}>{t("startNewChat")}</button>
+              <button onClick={() => { setModelWarning(false); void newChat(); }}>{t("startNewChat")}</button>
               <button aria-label={t("close")} onClick={() => setModelWarning(false)}><X size={13} /></button>
             </div>
           )}
@@ -790,7 +821,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
                   <button role="menuitem" onClick={() => imageInputRef.current?.click()}><ImageIcon size={15} />{t("image")}</button>
                   <button role="menuitem" onClick={() => cameraInputRef.current?.click()}><ImageIcon size={15} />دوربین</button>
                   <button role="menuitem" disabled={!voiceReady} title={voiceReady ? t("mic") : "رونویسی صدا هنوز وصل نشده"} onClick={() => void startRecording()}><Mic size={15} />{voiceReady ? t("mic") : "رونویسی صدا هنوز وصل نشده"}</button>
-                  <button role="menuitem" onClick={newChat}><Smartphone size={15} />{t("newChat")}</button>
+                  <button role="menuitem" onClick={() => void newChat()}><Smartphone size={15} />{t("newChat")}</button>
                 </div>
               )}
             </div>

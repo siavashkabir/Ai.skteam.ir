@@ -48,7 +48,16 @@ export default function MemberImageStudio() {
         method: "POST",
         body: JSON.stringify({ kind: "image", idempotencyKey: crypto.randomUUID(), prompt: prompt.trim() }),
       });
-      if (!created.ok) { setNotice("ساخت عکس شروع نشد؛ کمی بعد دوباره تلاش کن."); return; }
+      if (!created.ok) {
+        const payload = await created.json().catch(() => ({})) as { error?: string; detail?: string };
+        setNotice(payload.detail
+          ?? (payload.error === "INSUFFICIENT_CREDITS"
+            ? "اعتبار حساب برای ساخت عکس کافی نیست. اعتبار شارژ کن و دوباره تلاش کن."
+            : payload.error === "INVALID_MEDIA_KIND"
+              ? "نوع درخواست عکس معتبر نیست. صفحه را تازه کن و دوباره تلاش کن."
+              : "ساخت عکس شروع نشد؛ کمی بعد دوباره تلاش کن."));
+        return;
+      }
       const { job } = (await created.json()) as { job: { id: string } };
       const run = await authenticatedFetch(`/api/media/jobs/${job.id}/run`, { method: "POST" });
       if (!run.ok) {

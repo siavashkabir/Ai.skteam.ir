@@ -75,6 +75,13 @@
 .neon-dashboard .skc-send { color: #031522; background: linear-gradient(135deg, #60efff, #398cff); box-shadow: 0 6px 22px rgba(42, 146, 255, .24); }
 .neon-dashboard .skc-send:hover:not(:disabled) { background: linear-gradient(135deg, #8af5ff, #63a4ff); }
 .neon-dashboard .skc-send.is-stop { color: #dff7ff; background: rgba(25, 86, 123, .85); border: 1px solid rgba(78, 210, 255, .3); }
+/* The new-chat button keeps a dark fill and white text in the light theme, and the neon fill in
+   the dark theme. The shared glass rule in index.css must never wash it out. */
+.app-shell .skc-new { background: var(--ink); color: #fff; border-color: transparent; }
+.app-shell .skc-new:hover:not(:disabled) { background: var(--ink-2); }
+.app-shell .skc-new:disabled { opacity: .6; cursor: wait; }
+.app-shell.neon-dashboard .skc-new { background: linear-gradient(135deg, #60efff, #398cff); color: #031522; border-color: transparent; }
+.app-shell.neon-dashboard .skc-new:hover:not(:disabled) { background: linear-gradient(135deg, #8af5ff, #63a4ff); }
 
 /* Composer v2: a "+" menu, attachment previews and a multi-line box that grows with the text. */
 .skc-composer-wrap { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }

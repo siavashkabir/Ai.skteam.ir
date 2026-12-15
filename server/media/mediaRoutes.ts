@@ -4,8 +4,8 @@ import type { AppEnv } from "../env";
 import { env } from "../env";
 import { isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
-import { mediaChain, type MediaConnection, type MediaKind } from "./mediaProviders";
-import { pickMediaModels, hasReadyMediaModel, type MediaModelRow } from "./mediaModels";
+import { adapterFor, mediaChain, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { effectiveMediaModel, pickMediaModels, hasReadyMediaModel, type MediaModelRow } from "./mediaModels";
 import { runMediaJob } from "./mediaRunner";
 import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
 import { requireAdmin } from "../lib/api";
@@ -27,20 +27,26 @@ function serviceClient() {
 export function registerMediaRoutes(app: Hono<AppEnv>): void {
   // "Can this panel make an image right now?" A member gets a clear Persian sentence, not a blank page.
   app.get("/api/media/ready", async (c) => {
-    await requireUser(c);
-    const kind = c.req.query("kind") ?? "image";
+    const session = await requireUser(c);
+    const rawKind = c.req.query("kind") ?? "image";
+    // The panel asks with "image"/"video"/"music"; older forms use the full "image.generate".
+    const kind = rawKind === "image" ? "image.generate" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
     if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
     const svc = serviceClient();
     if (!svc) return c.json({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
     const { data: connections } = await svc
       .from("provider_connections")
-      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
       .eq("enabled", true)
       .limit(100);
     // The cost module names kinds "image.generate"; the adapter chain uses the short name.
     const shortKind = kind.split(".")[0] as MediaKind;
-    const chain = mediaChain((connections ?? []) as MediaConnection[], shortKind);
-    if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER", hint: "هیچ ارائه‌دهنده‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن." });
+    const { data: actor } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    const privileged = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
+    // A member may only see a provider the owner marked as visible for members.
+    const visible = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean | null }>).filter(row => privileged || row.member_visible === true);
+    const chain = mediaChain(visible, shortKind);
+    if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER", hint: privileged ? "هیچ ارائه‌دهنده‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن." : "هیچ ارائه‌دهنده‌ای برای اعضا فعال نیست. به مدیر بگو ارائه‌دهنده را برای اعضا روشن کند." });
     const { data: models } = await svc
       .from("ai_models")
       .select("provider_connection_id,catalog_key,category,enabled,availability_status")
@@ -59,7 +65,9 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .limit(500);
     if ((keys ?? []).length === 0) return c.json({ ready: false, reason: "NO_MEDIA_KEY", hint: "کلید فعالی برای ارائه‌دهنده‌های رسانه ذخیره نشده است." });
     const provider = chain.find(item => chosen[item.id]) ?? chain[0];
-    return c.json({ ready: true, reason: null, provider: provider?.display_name ?? provider?.provider_name ?? null, model: chosen[provider?.id ?? ""] ?? provider?.default_model ?? null });
+    const adapter = provider ? adapterFor(provider) : null;
+    const model = provider ? effectiveMediaModel(shortKind, chosen[provider.id], provider.default_model, adapter?.id) : null;
+    return c.json({ ready: true, reason: null, provider: provider?.display_name ?? provider?.provider_name ?? null, model });
   });
   // Real media health: one small image and one small video request. Green only when a file returns.
   app.get("/api/health/media", async (c) => {
@@ -154,7 +162,9 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
   app.post("/api/media/jobs", async (c) => {
     const auth = await requireUser(c);
     const body = await readBody(c);
-    const kind = body.kind;
+    // The member studio sends the short kind ("image"); the API also accepts "image.generate".
+    const rawKind = body.kind;
+    const kind = rawKind === "image" ? "image.generate" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
     const idempotencyKey = text(body.idempotencyKey, 200);
     const prompt = text(body.prompt, 8_000);
     const variants = Number(body.variants ?? 1);
@@ -198,7 +208,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       if (existing) return c.json({ job: existing, deduplicated: true }, 200);
     }
 
-    if (error || !job) return c.json({ error: "JOB_CREATE_FAILED" }, 502);
+    if (error || !job) return c.json({ error: "JOB_CREATE_FAILED", detail: "ثبت درخواست در دیتابیس انجام نشد. دوباره تلاش کن." }, 502);
 
     // Reserve credits with the service role; without it the job stays queued.
     const service = serviceClient();
@@ -209,32 +219,40 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       );
     }
 
-    const { data: reservation, error: reserveError } = await service.rpc("reserve_credits", {
-      p_owner_id: auth.user.id,
-      p_run_id: null,
-      p_idempotency_key: `media:${job.id}`,
-      p_amount: estimate,
-      p_reason: `media:${kind}`,
-      p_ttl_seconds: 1800,
-      p_metadata: { jobId: job.id, kind },
-    });
-
-    if (reserveError) {
+    const { data: actor } = await service.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
+    // The owner and admin do not pay media credits, same as their chat bypass.
+    const allowAllProviders = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
+    let reservationId: string | null = null;
+    if (!allowAllProviders) {
+      const { data: reservation, error: reserveError } = await service.rpc("reserve_credits", {
+        p_owner_id: auth.user.id,
+        p_run_id: null,
+        p_idempotency_key: `media:${job.id}`,
+        p_amount: estimate,
+        p_reason: `media:${kind}`,
+        p_ttl_seconds: 1800,
+        p_metadata: { jobId: job.id, kind },
+      });
+      if (reserveError) {
+        const notEnough = String(reserveError.message ?? "").includes("INSUFFICIENT_CREDITS");
+        await service
+          .from("media_jobs")
+          .update({ status: "failed", error: notEnough ? "INSUFFICIENT_CREDITS" : "CREDIT_RESERVATION_FAILED", completed_at: new Date().toISOString() })
+          .eq("id", job.id);
+        return c.json({
+          error: notEnough ? "INSUFFICIENT_CREDITS" : "CREDIT_RESERVATION_FAILED",
+          jobId: job.id,
+          detail: notEnough ? "اعتبار حساب برای این کار کافی نیست. اعتبار شارژ کن و دوباره تلاش کن." : "رزرو اعتبار انجام نشد. دوباره تلاش کن.",
+        }, notEnough ? 402 : 502);
+      }
+      reservationId = (reservation as { id?: string } | null)?.id ?? null;
       await service
         .from("media_jobs")
-        .update({ status: "failed", error: reserveError.message, completed_at: new Date().toISOString() })
+        .update({ status: "reserved", reservation_id: reservationId })
         .eq("id", job.id);
-      return c.json({ error: "INSUFFICIENT_CREDITS", jobId: job.id }, 402);
     }
 
-    await service
-      .from("media_jobs")
-      .update({ status: "reserved", reservation_id: reservation?.id ?? null })
-      .eq("id", job.id);
-
     // Run the job now: the panel has no separate worker. A failure releases the reservation.
-    const { data: actor } = await service.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
-    const allowAllProviders = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role));
     const outcome = await runMediaJob(service, {
       id: job.id,
       owner_id: auth.user.id,
@@ -242,25 +260,25 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       status: "reserved",
       prompt: job.prompt,
       params: (job.params ?? {}) as Record<string, unknown>,
-      reservation_id: reservation?.id ?? null,
+      reservation_id: reservationId,
     }, { allowAllProviders });
     if (outcome.status === "failed") {
       return c.json(
         {
-          job: { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservation?.id ?? null },
+          job: { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservationId },
           error: outcome.reason,
           detail: outcome.detail,
           attempts: outcome.attempts,
-          reservation: { configured: true, id: reservation?.id ?? null },
+          reservation: { configured: true, id: reservationId },
         },
         502,
       );
     }
     return c.json(
       {
-        job: { ...job, status: "succeeded", progress: 100, reservation_id: reservation?.id ?? null },
+        job: { ...job, status: "succeeded", progress: 100, reservation_id: reservationId },
         output: { id: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter, mimeType: outcome.mimeType },
-        reservation: { configured: true, id: reservation?.id ?? null },
+        reservation: { configured: true, id: reservationId },
       },
       201,
     );
@@ -269,7 +287,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
   // The member sees what a job will cost before starting it.
   app.get("/api/media/estimate", async (c) => {
     await requireUser(c);
-    const kind = c.req.query("kind");
+    const rawKind = c.req.query("kind");
+    const kind = rawKind === "image" ? "image.generate" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
     if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
     const variants = Math.max(1, Math.min(4, Number(c.req.query("variants") ?? 1) || 1));
     return c.json({ kind, variants, credits: estimateMediaCredits(kind, variants) });

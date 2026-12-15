@@ -150,6 +150,8 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
       .maybeSingle();
     if (!job) return c.json({ error: "JOB_NOT_FOUND" }, 404);
     if (["succeeded", "failed", "cancelled"].includes(String(job.status))) return c.json({ job });
+    const { data: actor } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    const allowAllProviders = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
     const outcome = await runMediaJob(svc, {
       id: job.id,
       owner_id: job.owner_id,
@@ -158,7 +160,7 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
       prompt: job.prompt,
       params: (job.params ?? {}) as Record<string, unknown>,
       reservation_id: job.reservation_id,
-    });
+    }, { allowAllProviders });
     if (outcome.status === "failed") return c.json({ error: outcome.reason, detail: outcome.detail, job: { id, status: "failed" } }, 502);
     return c.json({ job: { id, status: "succeeded" }, outputId: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter });
   });
