@@ -1634,3 +1634,26 @@ html.theme-light, html.theme-light body, html.theme-light #root { background: va
 /* ---- Routing warning on the admin routing card ---- */
 .routing-warning { margin: 6px 0 0; font-size: 11.5px; color: #ffb454; line-height: 1.7; }
 .skc-menu button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ---- Cards always fit the phone; one column on a narrow screen ---- */
+.admin-panel, .settings-panel, .routing-card, .provider-card, .workspace-card, .card,
+.admin-grid, .settings-grid, .routing-grid, .provider-grid, .workspace-grid,
+.local-models-table, .member-quota-panel {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+html, body { max-width: 100%; overflow-x: clip; }
+@media (max-width: 720px) {
+  .admin-grid, .settings-grid, .routing-grid, .provider-grid, .workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- The member quota card is short and scrolls inside itself ---- */
+.member-quota-panel {
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

@@ -24,13 +24,15 @@ export const ASSISTANT_IDENTITY = [
  * become the member prompt. Kept pure so a test can prove the separation.
  */
 export function pickProfileText(
-  kind: "member" | "admin",
+  kind: "member" | "admin" | "owner",
   profile: { system_prompt?: string | null } | null | undefined,
   legacy?: { system_prompt?: string | null } | null,
 ): string {
   const own = typeof profile?.system_prompt === "string" ? profile.system_prompt.trim() : "";
   if (own) return own;
-  if (kind !== "admin") return "";
+  if (kind === "member") return "";
+  // The old single prompt belonged to the owner. An admin gets only its own row.
+  if (kind !== "owner") return "";
   const old = typeof legacy?.system_prompt === "string" ? legacy.system_prompt.trim() : "";
   return old;
 }
@@ -76,13 +78,15 @@ export const OPENNESS_FREE = "free";
  * fields (audience, openness) never affect the member prompt.
  */
 export function pickContentScope(
-  kind: "member" | "admin",
+  kind: "member" | "admin" | "owner",
   admin?: { audience?: string | null; openness?: string | null },
 ): string {
-  if (kind !== "admin") return CONTENT_SCOPE_MEMBER;
+  if (kind === "member") return CONTENT_SCOPE_MEMBER;
   const audience = typeof admin?.audience === "string" ? admin.audience.trim().slice(0, 300) : "";
   const requested = typeof admin?.openness === "string" ? admin.openness : "";
-  const openness = Object.hasOwn(OPENNESS, requested) ? requested : "conservative";
+  const known = Object.hasOwn(OPENNESS, requested) ? requested : "conservative";
+  // The free level belongs to the owner alone. An admin row that asks for it gets "open".
+  const openness = kind === "owner" ? known : known === OPENNESS_FREE ? "open" : known;
   // Free level: no topic filter and no tone softening from the panel. Only the model's own limits
   // stay, and the answer guards in the chat route still run on top of it.
   if (openness === OPENNESS_FREE) return audience ? `مخاطب و سن: ${audience}` : "";

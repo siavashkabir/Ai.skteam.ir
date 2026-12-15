@@ -7,9 +7,10 @@ describe("role prompts", () => {
     expect(pickProfileText("admin", { system_prompt: "admin rules" })).toBe("admin rules");
   });
 
-  it("never falls back to the old admin prompt for a member", () => {
+  it("gives the old single prompt to the owner only, never to a member or an admin", () => {
     expect(pickProfileText("member", null, { system_prompt: "old admin rules" })).toBe("");
-    expect(pickProfileText("admin", null, { system_prompt: "old admin rules" })).toBe("old admin rules");
+    expect(pickProfileText("admin", null, { system_prompt: "old admin rules" })).toBe("");
+    expect(pickProfileText("owner", null, { system_prompt: "old admin rules" })).toBe("old admin rules");
   });
 
   it("ignores an empty profile and trims the text", () => {

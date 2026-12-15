@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { needsScrollIntoView } from "@/lib/scroll";
 import { X } from "lucide-react";
 import UserQuotaForm from "./UserQuotaForm";
 
@@ -26,7 +27,14 @@ export default function MemberQuotaPanel({ memberId, language = "fa", onClose, o
   const panelRef = useRef<HTMLDivElement>(null);
   const labels = LABELS[language];
   useEffect(() => {
-    panelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const panel = panelRef.current;
+    if (!panel) return;
+    // Pull the short card into view only when it hangs outside the window; never move the page
+    // while the admin is typing in the quota fields.
+    const rect = panel.getBoundingClientRect();
+    if (needsScrollIntoView(rect, window.innerHeight)) {
+      panel.scrollIntoView({ block: "nearest", behavior: "auto" });
+    }
   }, [memberId]);
 
   return (

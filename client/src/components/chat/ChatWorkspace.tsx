@@ -15,7 +15,9 @@ import LocalModelPanel from "./LocalModelPanel";
 import ShareDialog from "./ShareDialog";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
-import { nextStep, prefersReducedMotion, takeChars } from "@/lib/typewriter";
+import { nextStep, prefersReducedMotion, splitStep } from "@/lib/typewriter";
+import { isNearBottom } from "@/lib/scroll";
+import { useAccountProfile } from "@/components/account/ProfileAvatar";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
@@ -145,6 +147,9 @@ const CHAT_ERROR_FA: Record<string, string> = {
 };
 
 export default function ChatWorkspace({ language, isAdmin = false }: { language: Language; isAdmin?: boolean }) {
+  const { profile: viewerProfile } = useAccountProfile();
+  // The model tag is the owner's; a plain admin never sees which model answered.
+  const isOwner = viewerProfile?.role === "super_admin";
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
@@ -183,6 +188,9 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
   const chunksRef = useRef<Blob[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Follow new text only while the reader is at the end of the conversation.
+  const stickRef = useRef(true);
   const activeIdRef = useRef<string | undefined>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -208,10 +216,12 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
     typeTimerRef.current = window.setInterval(() => {
       const queue = typeQueueRef.current;
       if (!queue) { stopTyping(); return; }
-      const step = takeChars(queue, nextStep(Array.from(queue).length, reduced));
-      typeQueueRef.current = queue.slice(step.length);
+      // Whole characters only, so a letter or an emoji is never split and never repeats.
+      const { step, rest } = splitStep(queue, nextStep(Array.from(queue).length, reduced));
+      if (!step) { stopTyping(); return; }
+      typeQueueRef.current = rest;
       reveal(id, step);
-      if (!typeQueueRef.current) stopTyping();
+      if (!rest) stopTyping();
     }, reduced ? 16 : 22);
   }, [reveal, stopTyping]);
   const flushTyping = useCallback((id: string) => {
@@ -300,7 +310,15 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
       setVoiceReady(payload.ready === true);
     }).catch(() => undefined);
   }, []);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [messages]);
+  // Opening or loading a conversation jumps to the last message. Later text follows only when the
+  // reader has not scrolled up.
+  useEffect(() => {
+    if (!stickRef.current) return;
+    const box = scrollRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+    else bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages]);
+  useEffect(() => { stickRef.current = true; }, [activeId]);
 
   // The composer grows with the text, up to a limit, then scrolls.
   useEffect(() => {
@@ -604,7 +622,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
                 <button className="skc-item-main" onClick={() => void openConversation(item.id)} title={item.title}>
                   <MessageSquare size={14} /><span dir="auto">{item.title}</span>
                   {/* The model tag in the list is for an admin only. */}
-                  {isAdmin && item.lastModel && <small className="skc-item-model" dir="ltr">{item.lastModel}</small>}
+                  {isOwner && item.lastModel && <small className="skc-item-model" dir="ltr">{item.lastModel}</small>}
                 </button>
               )}
               <div className="skc-item-actions">
@@ -630,7 +648,14 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
           {sending && <span className="skc-typing" role="status" aria-live="polite"><i /><i /><i /><span>{t("thinking")}</span></span>}
           <ChatMascot mood={mood} language={language} greetKey={`${activeId ?? "new"}-${mountedAt}`} />
         </div>
-        <div className="skc-scroll">
+        <div
+          className="skc-scroll"
+          ref={scrollRef}
+          onScroll={() => {
+            const box = scrollRef.current;
+            if (box) stickRef.current = isNearBottom(box);
+          }}
+        >
           {messages.length === 0 && !loadingMessages && (
             <div className="skc-hero"><h2>{t("heroTitle")}</h2><p>{t("heroText")}</p></div>
           )}
@@ -664,7 +689,7 @@ export default function ChatWorkspace({ language, isAdmin = false }: { language:
                     {sending && index === messages.length - 1 && <span className="skc-caret" aria-hidden="true" />}
                     {message.partial && <small className="skc-muted">{t("partial")}</small>}
                     {/* The model tag under an answer: admin and super_admin only. */}
-                    {isAdmin && message.modelTag && <small className="skc-model-tag" dir="ltr">{message.modelTag}</small>}
+                    {isOwner && message.modelTag && <small className="skc-model-tag" dir="ltr">{message.modelTag}</small>}
                     {message.text && !(sending && index === messages.length - 1) && (
                       <div className="skc-actions">
                         <button onClick={() => void copyText(message.id, message.text)}>{copiedId === message.id ? <Check size={13} /> : <Copy size={13} />} {copiedId === message.id ? t("copied") : t("copy")}</button>

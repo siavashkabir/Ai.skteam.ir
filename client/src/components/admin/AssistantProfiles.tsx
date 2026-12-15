@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, RotateCcw, Save, UserRound, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Crown, RotateCcw, Save, UserRound, ShieldCheck } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
 import type { Language } from "@/lib/i18n";
 
 type Profile = {
-  kind: "member" | "admin";
+  kind: "member" | "admin" | "owner";
   display_name: string;
   system_prompt: string;
   tone: string;
@@ -19,15 +19,22 @@ type Profile = {
   openness: string;
 };
 
-const DEFAULTS: Record<"member" | "admin", Profile> = {
+const DEFAULTS: Record<"member" | "admin" | "owner", Profile> = {
   member: {
     kind: "member", display_name: "دستیار هوشمند SK Team",
     system_prompt: "تو دستیار پنل SK Team برای اعضای پنل هستی. صادق، دقیق و کاربردی جواب بده.",
     tone: "friendly", response_style: "balanced", language_policy: "user-language",
     temperature: 0.6, top_p: 0.9, max_tokens: 2048, history_mode: "summary", audience: "", openness: "conservative",
   },
+  owner: {
+    kind: "owner", display_name: "دستیار مالک پنل SK Team",
+    system_prompt: "تو دستیار شخصی و حرفه‌ای مالک پنل SK Team هستی.",
+    tone: "professional", response_style: "detailed", language_policy: "user-language",
+    temperature: 1.6, top_p: 0.95, max_tokens: 4096, history_mode: "full",
+    audience: "", openness: "free",
+  },
   admin: {
-    kind: "admin", display_name: "دستیار شخصی مدیر SK Team",
+    kind: "admin", display_name: "دستیار مديران SK Team",
     system_prompt: "تو دستیار شخصی و حرفه‌ای مدیر پنل SK Team هستی.",
     tone: "professional", response_style: "detailed", language_policy: "user-language",
     temperature: 1.25, top_p: 0.95, max_tokens: 4096, history_mode: "full",
@@ -52,8 +59,8 @@ const TONE_OPTIONS: Record<Language, Array<{ value: string; label: string }>> = 
 
 const LABELS: Record<Language, Record<string, string>> = {
   fa: {
-    title: "دو پروفایل دستیار", lead: "یکی برای همهٔ اعضا، یکی فقط برای مدیر. تغییر هر کدام روی دیگری اثر ندارد.",
-    member: "دستیار اعضا", admin: "دستیار شخصی مدیر", name: "نام نمایشی", prompt: "دستورهای شخصیت",
+    title: "سه پروفایل دستیار", lead: "یکی برای اعضا، یکی برای مدیران و یکی برای مالک پنل. تغییر هر کدام روی دیگری اثر ندارد.",
+    member: "دستیار اعضا", admin: "دستیار مدیران", owner: "دستیار مالک", name: "نام نمایشی", prompt: "دستورهای شخصیت",
     tone: "لحن", style: "سبک پاسخ", language: "زبان پاسخ", temperature: "حرارت (temperature)",
     temperatureHint: "۰ یعنی پاسخ‌های محافظه‌کار و تکرارپذیر. پیشنهاد: عضو ۰٫۶.",
     temperatureAdmin: "فقط برای مدیر: تا ۲، بیشترین مقدار ممکن. پاسخ بازتر و آزادتر می‌شود.",
@@ -73,8 +80,8 @@ const LABELS: Record<Language, Record<string, string>> = {
     needsMigration: "دو فیلد «مخاطب و سن» و «سطح باز بودن» به یک migration کوچک نیاز دارند: فایل supabase/migrations/20261214_1300_admin_openness_free.sql را اجرا کن. بقیهٔ پروفایل ذخیره شد.",
   },
   en: {
-    title: "Two assistant profiles", lead: "One for every member, one only for the admin. Changing one never changes the other.",
-    member: "Member assistant", admin: "Admin personal assistant", name: "Display name", prompt: "Personality instructions",
+    title: "Three assistant profiles", lead: "One for members, one for admins, one for the panel owner. Changing one never changes the other.",
+    member: "Member assistant", admin: "Admin assistant", owner: "Owner assistant", name: "Display name", prompt: "Personality instructions",
     tone: "Tone", style: "Response style", language: "Answer language", temperature: "Temperature",
     temperatureHint: "0 gives careful, repeatable answers. Suggested: member 0.6.",
     temperatureAdmin: "Admin only: up to 2, the highest value. Answers become freer.",
@@ -94,8 +101,8 @@ const LABELS: Record<Language, Record<string, string>> = {
     needsMigration: "The audience and openness fields need one small migration: run supabase/migrations/20261214_1300_admin_openness_free.sql. The rest of the profile was saved.",
   },
   tr: {
-    title: "İki asistan profili", lead: "Biri tüm üyeler, biri yalnızca yönetici için. Birini değiştirmek diğerini etkilemez.",
-    member: "Üye asistanı", admin: "Yönetici kişisel asistanı", name: "Görünen ad", prompt: "Kişilik talimatları",
+    title: "Üç asistan profili", lead: "Biri üyeler, biri yöneticiler, biri panel sahibi için. Birini değiştirmek diğerini etkilemez.",
+    member: "Üye asistanı", admin: "Yönetici asistanı", owner: "Sahip asistanı", name: "Görünen ad", prompt: "Kişilik talimatları",
     tone: "Ton", style: "Yanıt stili", language: "Yanıt dili", temperature: "Sıcaklık",
     temperatureHint: "0 dikkatli ve tekrarlanabilir yanıtlar. Öneri: üye 0.6.",
     temperatureAdmin: "Yalnızca yönetici: 2'ye kadar, en yüksek değer. Yanıtlar daha serbest olur.",
@@ -118,8 +125,8 @@ const LABELS: Record<Language, Record<string, string>> = {
 
 export default function AssistantProfiles({ language }: { language: Language }) {
   const t = (key: string) => LABELS[language][key] ?? LABELS.fa[key] ?? key;
-  const [profiles, setProfiles] = useState<Record<"member" | "admin", Profile>>(DEFAULTS);
-  const [active, setActive] = useState<"member" | "admin">("member");
+  const [profiles, setProfiles] = useState<Record<"member" | "admin" | "owner", Profile>>(DEFAULTS);
+  const [active, setActive] = useState<"member" | "admin" | "owner">("owner");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The two admin fields need one database migration; the page says so instead of failing silently.
@@ -133,7 +140,7 @@ export default function AssistantProfiles({ language }: { language: Language }) 
     setProfiles(current => {
       const next = { ...current };
       for (const row of payload.profiles) {
-        if (row.kind === "member" || row.kind === "admin") next[row.kind] = { ...DEFAULTS[row.kind], ...row };
+        if (row.kind === "member" || row.kind === "admin" || row.kind === "owner") next[row.kind] = { ...DEFAULTS[row.kind], ...row };
       }
       return next;
     });
@@ -160,7 +167,7 @@ export default function AssistantProfiles({ language }: { language: Language }) 
         maxTokens: Number(profile.max_tokens),
         historyMode: profile.history_mode,
         // These two fields are sent only for the admin tab; the server clears them for a member.
-        ...(active === "admin" ? { audience: profile.audience, openness: profile.openness } : {}),
+        ...(active !== "member" ? { audience: profile.audience, openness: profile.openness } : {}),
       }),
     });
     if (response.ok) {
@@ -187,6 +194,9 @@ export default function AssistantProfiles({ language }: { language: Language }) 
         <div className="admin-tabs" role="tablist">
           <button role="tab" aria-selected={active === "member"} className={active === "member" ? "active" : ""} onClick={() => { setActive("member"); setNotice(null); }}>
             <UserRound size={15} />{t("member")}
+          </button>
+          <button role="tab" aria-selected={active === "owner"} className={active === "owner" ? "active" : ""} onClick={() => { setActive("owner"); setNotice(null); }}>
+            <Crown size={15} />{t("owner")}
           </button>
           <button role="tab" aria-selected={active === "admin"} className={active === "admin" ? "active" : ""} onClick={() => { setActive("admin"); setNotice(null); }}>
             <ShieldCheck size={15} />{t("admin")}
@@ -222,13 +232,13 @@ export default function AssistantProfiles({ language }: { language: Language }) 
           <label>
             <span>{t("temperature")} ({Number(profile.temperature).toFixed(2)})</span>
             <input
-              type="range" min={0} max={active === "admin" ? 2 : 1.2} step={0.05}
+              type="range" min={0} max={active === "member" ? 1.2 : 2} step={0.05}
               value={profile.temperature}
               onChange={event => update({ temperature: Number(event.target.value) })}
             />
-            <small>{active === "admin" ? t("temperatureAdmin") : t("temperatureHint")}</small>
+            <small>{active === "member" ? t("temperatureHint") : t("temperatureAdmin")}</small>
           </label>
-          {active === "admin" && (
+          {active !== "member" && (
             <>
               <label>
                 <span>{t("openness")}</span>
@@ -236,7 +246,7 @@ export default function AssistantProfiles({ language }: { language: Language }) 
                   <option value="conservative">{t("opennessConservative")}</option>
                   <option value="clinical">{t("opennessClinical")}</option>
                   <option value="open">{t("opennessOpen")}</option>
-                  <option value="free">{t("opennessFree")}</option>
+                  {active === "owner" && <option value="free">{t("opennessFree")}</option>}
                 </select>
                 <small>{profile.openness === "free" ? t("opennessFreeHint") : t("opennessHint")}</small>
               </label>

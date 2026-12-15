@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { env } from "../env";
 import { authenticateSupabaseRequest } from "../supabase";
 import { sharedLimiter, type RateRule } from "./rateLimit";
+import { shouldPromoteOwner } from "./roles";
 
 /** Thrown anywhere in a handler; `app.onError` turns it into `{ error: CODE }` with the status. */
 export class ApiError extends Error {
@@ -82,5 +83,17 @@ export async function requireAdmin(c: Context, allowWithoutMfa = false): Promise
   const { data: profile } = await auth.client.from("profiles").select("role,suspended_at").eq("id", auth.user.id).maybeSingle();
   if (!["admin", "super_admin"].includes(String(profile?.role)) || profile?.suspended_at) throw new ApiError(403, "FORBIDDEN");
   if (!allowWithoutMfa && env.SK_REQUIRE_ADMIN_MFA === "true" && tokenAssuranceLevel(c.req.header("authorization")) !== "aal2") throw new ApiError(403, "MFA_REQUIRED");
+  return auth;
+}
+
+/**
+ * Signed-in OWNER only (super_admin, or the owner email before the role is repaired). Model
+ * providers, keys, routing, prompts and model tests are the owner's, never an admin's.
+ */
+export async function requireOwner(c: Context, allowWithoutMfa = false): Promise<Session> {
+  const auth = await requireAdmin(c, allowWithoutMfa);
+  const { data: profile } = await auth.client.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
+  const owner = profile?.role === "super_admin" || shouldPromoteOwner({ role: profile?.role, email: auth.user.email, ownerEmail: env.OWNER_EMAIL });
+  if (!owner) throw new ApiError(403, "OWNER_ONLY");
   return auth;
 }

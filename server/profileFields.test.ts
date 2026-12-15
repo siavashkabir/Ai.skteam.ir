@@ -20,8 +20,9 @@ describe("admin profile fields", () => {
     expect(readProfileFields({ audience: "x", openness: "free" }, "member")).toEqual({ audience: "", openness: "conservative" });
   });
 
-  it("saves the free level for the admin only", () => {
-    expect(profileFields("admin", { openness: "free" })).toEqual({ audience: "", openness: "free" });
+  it("saves the free level for the owner only; an admin row gets the open level", () => {
+    expect(profileFields("owner", { openness: "free" })).toEqual({ audience: "", openness: "free" });
+    expect(profileFields("admin", { openness: "free" })).toEqual({ audience: "", openness: "open" });
   });
 
   it("allows the full temperature only for the admin", () => {

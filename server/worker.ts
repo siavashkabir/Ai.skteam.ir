@@ -4,6 +4,8 @@ import { bindEnv, type AppEnv, type Env } from "./env";
 import { allow, clientIp } from "./lib/api";
 import { registerAccountRoutes } from "./account";
 import { registerAdminRoutes, runScheduledCatalogRefresh } from "./admin";
+import { requireOwner } from "./lib/api";
+import { adminAllowedPath } from "./lib/roles";
 import { registerChatRoutes } from "./chat";
 import { registerDataRoutes } from "./data";
 import { registerJobRoutes } from "./jobs";
@@ -89,6 +91,14 @@ app.use("/api/*", async (c, next) => {
   await next();
   c.header("X-Content-Type-Options", "nosniff");
   if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
+});
+
+// The admin API is split: orders, credit and the inbox belong to an admin; model providers, keys,
+// routing, prompts, model tests and backup belong to the owner (super_admin) alone.
+app.use("/api/admin/*", async (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  if (!adminAllowedPath(path)) await requireOwner(c);
+  await next();
 });
 
 // Any change made by an admin (providers, keys, prompts, routing, billing) drops the cached runtime config.

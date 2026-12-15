@@ -29,7 +29,7 @@ const MAX_MESSAGE_LENGTH = 50_000;
 
 const RUNTIME_TTL_SECONDS = 60;
 type Category = "chat" | "coding";
-type ProfileKind = "member" | "admin";
+import { profileKindFor, type ProfileKind } from "./lib/roles";
 
 const clamp = (value: unknown, min: number, max: number, fallback: number) => {
   const number = Number(value);
@@ -51,7 +51,15 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     .maybeSingle();
   const [chainRows, profileRead, billing, legacy] = await Promise.all([
     svc.rpc("get_route_chain", { p_category: category }),
-    profileQuery(),
+    // Until the owner row exists (an older database), the owner uses the admin row.
+    profileQuery().then(async result => {
+      const row = (result as { data?: unknown }).data;
+      if (kind !== "owner" || row || (result as { error?: unknown }).error) return result;
+      return svc.from("assistant_profiles")
+        .select("system_prompt,tone,response_style,language_policy,temperature,top_p,max_tokens,audience,openness")
+        .eq("kind", "admin")
+        .maybeSingle();
+    }),
     svc.from("billing_settings").select("credits_per_1k_tokens,min_balance_to_chat").eq("id", true).maybeSingle(),
     kind === "admin"
       ? svc.from("admin_ai_profiles").select("system_prompt,response_style,language_policy").eq("id", true).maybeSingle()
@@ -313,12 +321,14 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     role = "super_admin";
   }
   const isAdmin = isAdminRole(role);
+  // Owner, admin and member get three separate prompt rows. An admin never reads the owner row.
+  const roleKind = profileKindFor(role);
   if (!isAdmin) {
     // The owner may set a daily message cap. It is checked before anything is charged or sent.
     const cap = await dailyMessagesUsed(svc, session.user.id);
     if (cap.limit !== null && cap.used >= cap.limit) throw new ChatError(429, "DAILY_MESSAGE_LIMIT");
   }
-  let runtime = await loadRuntime(svc, category, isAdmin ? "admin" : "member");
+  let runtime = await loadRuntime(svc, category, roleKind);
   // An image needs a model that reads images. The vision model goes first; with none, the member
   // gets one clear sentence instead of a vague "the model rejected the photo".
   if ((await imageAttachmentIds(svc, session.user.id, body.attachmentIds)).length > 0) {
@@ -464,7 +474,7 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
   if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
   const { data: profile } = await svc.from("profiles").select("role").eq("id", input.ownerId).maybeSingle();
   const isAdmin = isAdminRole(profile?.role);
-  const runtime = await loadRuntime(svc, input.category, isAdmin ? "admin" : "member");
+  const runtime = await loadRuntime(svc, input.category, profileKindFor(profile?.role));
   if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
   const messages: ModelMessage[] = [
     { role: "system", content: runtime.systemPrompt },
@@ -578,7 +588,7 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
     const isAdmin = isAdminRole(profile?.role) || shouldPromoteOwner({ role: profile?.role, email: session.user.email, ownerEmail: env.OWNER_EMAIL });
-    const runtime = await loadRuntime(svc, "chat", isAdmin ? "admin" : "member").catch(() => null);
+    const runtime = await loadRuntime(svc, "chat", profileKindFor(isAdmin ? profile?.role ?? "admin" : "member")).catch(() => null);
     const head = runtime?.chain[0]?.model ?? null;
     return c.json({ fingerprint: head ? modelFingerprint(head) : null });
   });

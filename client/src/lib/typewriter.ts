@@ -17,6 +17,13 @@ export function nextStep(queueLength: number, reducedMotion: boolean): number {
   return Math.min(MAX_STEP, Math.max(1, Math.ceil(queueLength / 12)));
 }
 
+/** Splits the queue into the next piece and the rest, by whole characters (no broken emoji). */
+export function splitStep(queue: string, count: number): { step: string; rest: string } {
+  if (count <= 0) return { step: "", rest: queue };
+  const chars = Array.from(queue);
+  return { step: chars.slice(0, count).join(""), rest: chars.slice(count).join("") };
+}
+
 /** First `count` characters of the queue, never splitting a surrogate pair. */
 export function takeChars(queue: string, count: number): string {
   if (count <= 0) return "";

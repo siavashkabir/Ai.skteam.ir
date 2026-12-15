@@ -2,16 +2,18 @@
  * The two admin-only fields of one assistant profile, and the temperature limit per role.
  * Pure, so a test can prove that a save keeps the admin text and clears it for a member.
  */
-export type ProfileKind = "admin" | "member";
+export type ProfileKind = "owner" | "admin" | "member";
 
 // "free" is the owner-only level: the panel adds no topic filter of its own.
 export const OPENNESS_VALUES = ["conservative", "clinical", "open", "free"] as const;
 export type Openness = (typeof OPENNESS_VALUES)[number];
 
 export function profileFields(kind: ProfileKind, body: { audience?: unknown; openness?: unknown }): { audience: string; openness: Openness } {
-  if (kind !== "admin") return { audience: "", openness: "conservative" };
+  if (kind === "member") return { audience: "", openness: "conservative" };
   const audience = typeof body.audience === "string" ? body.audience.trim().slice(0, 300) : "";
-  const openness = OPENNESS_VALUES.includes(body.openness as Openness) ? (body.openness as Openness) : "conservative";
+  const stored = OPENNESS_VALUES.includes(body.openness as Openness) ? (body.openness as Openness) : "conservative";
+  // "free" is the owner's level. An admin save never keeps it.
+  const openness = kind === "admin" && stored === "free" ? "open" : stored;
   return { audience, openness };
 }
 

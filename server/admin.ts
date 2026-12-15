@@ -293,7 +293,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const reqBody = await readBody(c);
     const auth = await requireAdmin(c);
     const kind = c.req.param("kind");
-    if (kind !== "member" && kind !== "admin") return c.json({ error: "INVALID_PROFILE_KIND" }, 400);
+    if (kind !== "member" && kind !== "admin" && kind !== "owner") return c.json({ error: "INVALID_PROFILE_KIND" }, 400);
     const body = reqBody ?? {};
     const number = (value: unknown, min: number, max: number) => {
       const parsed = Number(value);
@@ -314,7 +314,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       tone,
       response_style: typeof body.responseStyle === "string" ? body.responseStyle.trim().slice(0, 40) : "balanced",
       language_policy: typeof body.languagePolicy === "string" ? body.languagePolicy.trim().slice(0, 40) : "user-language",
-      temperature: temperature ?? (kind === "admin" ? 1.25 : 0.6),
+      temperature: temperature ?? (kind === "member" ? 0.6 : 1.25),
       top_p: topP ?? 0.9,
       max_tokens: Math.round(maxTokens ?? 2048),
       history_mode: historyMode,

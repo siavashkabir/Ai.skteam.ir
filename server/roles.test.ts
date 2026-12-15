@@ -21,7 +21,7 @@ describe("role from the database", () => {
     expect(isAdminRole("super_admin")).toBe(true);
     expect(isAdminRole("member")).toBe(false);
     expect(isAdminRole(null)).toBe(false);
-    expect(profileKindFor("super_admin")).toBe("admin");
+    expect(profileKindFor("super_admin")).toBe("owner");
     expect(profileKindFor("member")).toBe("member");
   });
 
