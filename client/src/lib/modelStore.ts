@@ -6,7 +6,7 @@
  * only for the missing ranges. The bytes never touch the panel server: Cloudflare caps a body at
  * 5 MB, so a model file can never travel through an API route.
  */
-import { CHUNK_BYTES, chunkCount, chunkRange, missingChunks, modelBaseUrl } from "./localModels";
+import { bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, missingChunks, modelBaseUrl, sourceCandidates } from "./localModels";
 
 export const MODEL_CACHE = "sk-local-model-files-v1";
 export const MANIFEST_PREFIX = "/__sk_model__/meta/";
@@ -75,22 +75,50 @@ type Progress = (info: { downloaded: number; total: number; percent: number; fil
 export async function downloadModel(modelId: string, base: string, onProgress: Progress, signal?: AbortSignal): Promise<ModelManifest> {
   if (typeof caches === "undefined") throw new Error("CACHE_STORAGE_UNAVAILABLE");
   const cache = await caches.open(MODEL_CACHE);
-  const root = modelBaseUrl(modelId, base);
-  const textFile = async (name: string): Promise<string> => {
-    const response = await fetch(`${root}${name}`, { signal });
-    if (!response.ok) throw new Error(`HTTP_${response.status}`);
-    return response.text();
+  const sources = sourceCandidates(base);
+  // The source that answered last; every later request tries it first.
+  let active = sources[0];
+
+  /** Fetches one path, trying each source in turn. A wrong answer (HTML, bad length) moves on. */
+  const fetchFromSources = async (path: string, range: { start: number; end: number } | null): Promise<{ response: Response; source: string }> => {
+    const order = [active, ...sources.filter(item => item !== active)];
+    let lastError = "MODEL_SOURCE_UNREACHABLE";
+    for (const source of order) {
+      try {
+        const response = await fetch(`${modelBaseUrl(modelId, source)}${path}`, {
+          headers: range ? { Range: `bytes=${range.start}-${range.end}` } : undefined,
+          signal,
+        });
+        const type = String(response.headers.get("content-type") ?? "");
+        // A mirror that answers with an HTML error page is not a model file.
+        if (type.includes("text/html")) { lastError = "MODEL_SOURCE_HTML"; continue; }
+        if (range) {
+          if (response.status !== 206) { lastError = `MODEL_NO_RANGE`; continue; }
+          const expected = range.end - range.start + 1;
+          const length = Number(response.headers.get("content-length") ?? expected);
+          if (Number.isFinite(length) && length > 0 && length !== expected) { lastError = "MODEL_RANGE_MISMATCH"; continue; }
+        } else if (!response.ok) { lastError = `HTTP_${response.status}`; continue; }
+        active = source;
+        return { response, source };
+      } catch {
+        lastError = "MODEL_SOURCE_UNREACHABLE";
+      }
+    }
+    throw new Error(lastError);
   };
 
   const previous = await readManifest(modelId);
-  const manifest: ModelManifest = previous && previous.base === base ? previous : { modelId, base, files: [], updatedAt: new Date().toISOString() };
-  const resumed = Boolean(previous && previous.base === base && previous.files.some(file => file.chunksDone.length > 0));
+  // Finished chunks are source-independent, so the same manifest is kept for every source.
+  const manifest: ModelManifest = previous ?? { modelId, base: active, files: [], updatedAt: new Date().toISOString() };
+  const resumed = Boolean(previous && previous.files.some(file => file.chunksDone.length > 0));
 
   if (manifest.files.length === 0) {
-    const ndarray = JSON.parse(await textFile("ndarray-cache.json")) as { records?: Array<{ dataPath?: string }> };
+    const { response } = await fetchFromSources("ndarray-cache.json", null);
+    const ndarray = JSON.parse(await response.text()) as { records?: Array<{ dataPath?: string }> };
     const paths = Array.from(new Set((ndarray.records ?? []).map(record => String(record.dataPath ?? "")).filter(Boolean)));
     const files = ["mlc-chat-config.json", "ndarray-cache.json", "tokenizer.json", ...paths];
     manifest.files = files.map(path => ({ path, total: 0, chunksDone: [] }));
+    manifest.base = active;
     await writeManifest(manifest);
   }
 
@@ -99,34 +127,36 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   const emit = (file: string) => onProgress({ downloaded: done, total, percent: total > 0 ? Math.round((done / total) * 100) : 0, file, resumed });
 
   for (const file of manifest.files) {
-    // A Range probe gives the exact size; the old bytes stay untouched when the size is known.
-    const probe = await fetch(`${root}${file.path}`, { headers: { Range: "bytes=0-0" }, signal });
-    const range = probe.headers.get("content-range");
-    const size = range ? Number(range.split("/")[1]) : Number(probe.headers.get("content-length") ?? 0);
+    // A Range probe gives the exact size; the stored bytes stay untouched.
+    const probe = await fetchFromSources(file.path, { start: 0, end: 0 });
+    const range = probe.response.headers.get("content-range");
+    const size = range ? Number(range.split("/")[1]) : Number(probe.response.headers.get("content-length") ?? 0);
     if (!Number.isFinite(size) || size <= 0) throw new Error("MODEL_SIZE_UNKNOWN");
     file.total = size;
     total += size;
     done += file.chunksDone.reduce((sum, index) => sum + (chunkRange(index, size, CHUNK_BYTES)?.length ?? 0), 0);
     emit(file.path);
-    // A server without Range support cannot resume: one plain response is stored as chunk 0.
-    const ranges = probe.status === 206 ? missingChunks(size, file.chunksDone, CHUNK_BYTES) : (file.chunksDone.length === 0 ? [0] : []);
+    try { await probe.response.body?.cancel(); } catch { /* already consumed */ }
+
+    // Every missing chunk is verified by length before it is stored.
+    const ranges = missingChunks(size, file.chunksDone, CHUNK_BYTES);
     for (const index of ranges) {
       const chunk = chunkRange(index, size, CHUNK_BYTES);
       if (!chunk) continue;
-      const response = probe.status === 206
-        ? await fetch(`${root}${file.path}`, { headers: { Range: `bytes=${chunk.start}-${chunk.end}` }, signal })
-        : await fetch(`${root}${file.path}`, { signal });
-      if (!response.ok) throw new Error(`HTTP_${response.status}`);
-      await cache.put(chunkKey(modelId, file.path, index), new Response(await response.arrayBuffer()));
+      const { response } = await fetchFromSources(file.path, { start: chunk.start, end: chunk.end });
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength !== chunk.length) throw new Error("MODEL_INCOMPLETE");
+      await cache.put(chunkKey(modelId, file.path, index), new Response(bytes));
       file.chunksDone = [...file.chunksDone.filter(value => value !== index), index].sort((a, b) => a - b);
       manifest.updatedAt = new Date().toISOString();
       await writeManifest(manifest);
-      done += chunk.length;
+      done += bytes.byteLength;
       emit(file.path);
     }
-    // The probe response is not stored, so free its body.
-    try { await probe.body?.cancel(); } catch { /* already consumed */ }
+    // A file that still lacks a byte is not done: say so, never report a finished model.
+    if (!bytesComplete(size, file.chunksDone)) throw new Error("MODEL_INCOMPLETE");
   }
+  manifest.base = active;
   manifest.updatedAt = new Date().toISOString();
   await writeManifest(manifest);
   emit("done");

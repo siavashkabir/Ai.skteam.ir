@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  CHUNK_BYTES, chunkCount, chunkRange, classifyLoadError, DEFAULT_LOCAL_MODEL_ID, findModel,
-  LOCAL_ERROR_FA, LOCAL_MODELS, missingChunks, modelBaseUrl, safeSourceBase,
+  bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, classifyLoadError, DEFAULT_LOCAL_MODEL_ID, findModel,
+  LOCAL_ERROR_FA, LOCAL_MODELS, missingChunks, modelBaseUrl, safeSourceBase, sourceCandidates,
 } from "./localModels";
 
 describe("local model catalog", () => {
@@ -41,8 +41,8 @@ describe("chunk plan", () => {
 
 describe("download source", () => {
   it("uses the mirror by default and accepts a custom https base", () => {
-    expect(safeSourceBase("")).toBe("https://hf-mirror.com");
-    expect(safeSourceBase("http://insecure.example.com")).toBe("https://hf-mirror.com");
+    expect(safeSourceBase("")).toBe("https://huggingface.co");
+    expect(safeSourceBase("http://insecure.example.com")).toBe("https://huggingface.co");
     expect(safeSourceBase("https://models.example.com/")).toBe("https://models.example.com");
   });
 });
@@ -53,5 +53,18 @@ describe("local errors", () => {
     expect(classifyLoadError("Loading GPU shader modules failed")).toBe("shader");
     expect(classifyLoadError("x", false)).toBe("offline");
     for (const sentence of Object.values(LOCAL_ERROR_FA)) expect(sentence).toMatch(/[\u0600-\u06FF]/);
+  });
+
+  it("tries the custom source first, then huggingface, then the mirror", () => {
+    expect(sourceCandidates("https://my-mirror.test")).toEqual(["https://my-mirror.test", "https://huggingface.co", "https://hf-mirror.com"]);
+    expect(sourceCandidates("http://bad.test")).toEqual(["https://huggingface.co", "https://hf-mirror.com"]);
+    expect(sourceCandidates(null)[0]).toBe("https://huggingface.co");
+  });
+
+  it("calls a file complete only when every byte is stored", () => {
+    expect(bytesComplete(10, [0])).toBe(true);
+    expect(bytesComplete(CHUNK_BYTES + 10, [0])).toBe(false);
+    expect(bytesComplete(CHUNK_BYTES + 10, [0, 1])).toBe(true);
+    expect(bytesComplete(0, [0])).toBe(false);
   });
 });

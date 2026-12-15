@@ -1675,3 +1675,22 @@ html, body { max-width: 100%; overflow-x: clip; }
 .skc-media audio { display: block; width: 100%; padding: 8px; box-sizing: border-box; }
 .skc-media-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 12px; }
 .skc-media-meta a { color: var(--sk-accent, #38bdf8); text-decoration: none; }
+
+/* Text drawn with keyboard signs: fixed width, exact spaces, no line break, its own scroll. */
+.skc-ascii {
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Mono", "Courier New", monospace;
+  white-space: pre;
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+  margin: 6px 0;
+  padding: 10px 12px;
+  line-height: 1.25;
+  font-size: 12.5px;
+  direction: ltr;
+  text-align: left;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  overscroll-behavior-x: contain;
+}
+.skc-bubble .skc-ascii { background: transparent; padding: 0; margin: 0; font-size: 12.5px; }

@@ -13,7 +13,7 @@ const strings: Record<Language, Record<string, string>> = {
   fa: {
     title: "مدل روی دستگاه",
     lead: "پاسخ‌ها در همین مرورگر و با WebGPU ساخته می‌شوند. بدون کلید، بدون اعتبار و بدون ارسال متن به سرور.",
-    start: "شروع", resume: "ادامهٔ دانلود", delete: "حذف مدل", stop: "خاموش کردن", open: "جزئیات", close: "بستن",
+    start: "شروع", resume: "ادامهٔ دانلود", fresh: "از نو", delete: "حذف مدل", stop: "خاموش کردن", open: "جزئیات", close: "بستن",
     placeholder: "یک پرسش کوتاه بنویسید…", send: "پرسش از مدل محلی", loading: "در حال آماده‌سازی",
     hidden: "این دستگاه پشتیبانی نمی‌شود:", size: "حجم دانلود", memory: "حافظهٔ لازم",
     failed: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن.", installed: "نصب‌شده", incomplete: "ناقص",
@@ -21,7 +21,7 @@ const strings: Record<Language, Record<string, string>> = {
   },
   en: {
     title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
-    start: "Start", resume: "Resume download", delete: "Delete model", stop: "Turn off", open: "Details", close: "Close",
+    start: "Start", resume: "Resume download", fresh: "Start over", delete: "Delete model", stop: "Turn off", open: "Details", close: "Close",
     placeholder: "Ask a short question…", send: "Ask the local model", loading: "Preparing",
     hidden: "This device is not supported:", size: "Download", memory: "Memory",
     failed: "The local model did not load. Try again.", installed: "Installed", incomplete: "Incomplete",
@@ -29,7 +29,7 @@ const strings: Record<Language, Record<string, string>> = {
   },
   tr: {
     title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
-    resume: "İndirmeyi sürdür", delete: "Modeli sil", stop: "Kapat", open: "Ayrıntılar", close: "Kapat",
+    resume: "İndirmeyi sürdür", fresh: "Baştan", delete: "Modeli sil", stop: "Kapat", open: "Ayrıntılar", close: "Kapat",
     placeholder: "Kısa bir soru yazın…", send: "Yerel modele sor", loading: "Hazırlanıyor",
     hidden: "Bu cihaz desteklenmiyor:", size: "İndirme", memory: "Bellek",
     failed: "Yerel model yüklenemedi. Yeniden deneyin.", installed: "Kurulu", incomplete: "Eksik",
@@ -90,6 +90,12 @@ export default function LocalModelPanel({ language }: { language: Language }) {
     setInstalled(null);
     setEngine(null);
     setError(null);
+  };
+
+  // "از نو": delete the stored chunks and start a clean download.
+  const restart = async () => {
+    await remove();
+    await start();
   };
 
   const choose = (id: string) => {
@@ -160,7 +166,7 @@ export default function LocalModelPanel({ language }: { language: Language }) {
           </p>
           <label className="local-model-field">
             <span>{t.source}</span>
-            <input value={source} dir="ltr" placeholder="https://hf-mirror.com" onChange={event => saveSource(event.target.value)} />
+            <input value={source} dir="ltr" placeholder="https://huggingface.co" onChange={event => saveSource(event.target.value)} />
           </label>
           <p className="local-model-size">{t.sourceHint}</p>
           {!engine && !progress && (
@@ -168,6 +174,9 @@ export default function LocalModelPanel({ language }: { language: Language }) {
               <button type="button" className="local-model-start" onClick={() => void start()} disabled={busy}>
                 {installed && installed.bytes > 0 && !installed.complete ? t.resume : t.start}
               </button>
+              {(installed?.bytes ?? 0) > 0 && !installed?.complete && (
+                <button type="button" className="local-model-delete" onClick={() => void restart()}>{t.fresh}</button>
+              )}
               {(installed?.bytes ?? 0) > 0 && (
                 <button type="button" className="local-model-delete" onClick={() => void remove()}><Trash2 size={13} /> {t.delete}</button>
               )}

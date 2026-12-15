@@ -25,7 +25,9 @@ export const LOCAL_MODELS: LocalModelInfo[] = [
 
 export const DEFAULT_LOCAL_MODEL_ID = LOCAL_MODELS[0].id;
 export const LOCAL_MODEL_SOURCE_KEY = "sk.local-model.source";
-export const DEFAULT_MODEL_SOURCE = "https://hf-mirror.com";
+export const DEFAULT_MODEL_SOURCE = "https://huggingface.co";
+/** Tried in order: the world source first, then the Iran-friendly mirror, then the mirror again. */
+export const MODEL_SOURCES = ["https://huggingface.co", "https://hf-mirror.com", "https://hf-mirror.com"] as const;
 export const MODEL_ORG = "mlc-ai";
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -43,6 +45,27 @@ export function safeSourceBase(custom: string | null | undefined): string {
     if (url.protocol !== "https:" || url.username || url.password) return DEFAULT_MODEL_SOURCE;
     return url.toString().replace(/\/+$/, "");
   } catch { return DEFAULT_MODEL_SOURCE; }
+}
+
+/** The bases to try, in order: a valid custom URL first, then the built-in list. */
+export function sourceCandidates(custom?: string | null): string[] {
+  const list: string[] = [];
+  const value = (custom ?? "").trim();
+  if (value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" && !url.username && !url.password) list.push(url.toString().replace(/\/+$/, ""));
+    } catch { /* an invalid custom URL is ignored, not trusted */ }
+  }
+  for (const base of MODEL_SOURCES) if (!list.includes(base)) list.push(base);
+  return list;
+}
+
+/** True only when every byte of every file is on the device. */
+export function bytesComplete(totalBytes: number, doneChunks: number[], chunkSize = CHUNK_BYTES): boolean {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) return false;
+  const done = doneChunks.reduce((sum, index) => sum + (chunkRange(index, totalBytes, chunkSize)?.length ?? 0), 0);
+  return done >= totalBytes;
 }
 
 export function findModel(modelId: string | null | undefined): LocalModelInfo {

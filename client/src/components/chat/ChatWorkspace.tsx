@@ -17,6 +17,7 @@ import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
 import { nextStep, prefersReducedMotion, splitStep } from "@/lib/typewriter";
 import { isNearBottom } from "@/lib/scroll";
+import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
@@ -693,7 +694,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
               <div key={message.id} className={`skc-msg skc-${message.role}`}>
                 {message.role === "user" && (
                   <>
-                    <div className="skc-bubble" dir="auto">{message.text}</div>
+                    <div className="skc-bubble" dir="auto">{looksLikeAsciiArt(message.text) ? <pre className="skc-ascii" dir="ltr">{asciiBlock(message.text)}</pre> : message.text}</div>
                     {message.files && message.files.length > 0 && (
                       <div className="skc-msg-files">{message.files.map(name => <span key={name}><FileText size={12} />{name}</span>)}</div>
                     )}
@@ -724,7 +725,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
                         </div>
                       </div>
                     )}
-                    {message.text ? <Streamdown>{message.text}</Streamdown> : <span className="skc-muted">{t("thinking")}</span>}
+                    {message.text ? (looksLikeAsciiArt(message.text) ? <pre className="skc-ascii" dir="ltr">{asciiBlock(message.text)}</pre> : <Streamdown>{message.text}</Streamdown>) : <span className="skc-muted">{t("thinking")}</span>}
                     {sending && index === messages.length - 1 && <span className="skc-caret" aria-hidden="true" />}
                     {message.partial && <small className="skc-muted">{t("partial")}</small>}
                     {/* The model tag under an answer: admin and super_admin only. */}
