@@ -345,7 +345,10 @@ const musicApi: MediaAdapter = {
   },
   async run({ request, fetch: doFetch }) {
     const created = await doFetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal: AbortSignal.timeout(60_000) });
-    if (!created.ok) throw new Error(`MEDIA_HTTP_${created.status}`);
+    if (!created.ok) {
+      const detail = (await created.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 140);
+      throw new Error(`MEDIA_HTTP_${created.status}${detail ? `:${detail}` : ""}`);
+    }
     const createdBody = (await created.json().catch(() => null)) as { task_id?: string; data?: { task_id?: string } } | null;
     const id = createdBody?.task_id ?? createdBody?.data?.task_id;
     if (!id) throw new Error("TASK_ID_MISSING");
@@ -353,16 +356,31 @@ const musicApi: MediaAdapter = {
     for (let attempt = 0; attempt < 25; attempt += 1) {
       await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 5_000 : 8_000));
       const poll = await doFetch(`${pollBase}/sonic/task/${id}`, { headers: request.headers, signal: AbortSignal.timeout(30_000) });
-      if (!poll.ok) continue;
-      const payload = (await poll.json().catch(() => null)) as { status?: string; audio_url?: string; data?: { audio_url?: string; status?: string } } | null;
-      const link = payload?.audio_url ?? payload?.data?.audio_url;
+      // 202/102 or type not_ready means the song is still rendering.
+      if (poll.status === 401 || poll.status === 403) {
+        const detail = (await poll.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 140);
+        throw new Error(`MEDIA_HTTP_${poll.status}${detail ? `:${detail}` : ""}`);
+      }
+      if (!poll.ok && poll.status !== 202 && poll.status !== 102) continue;
+      type MusicItem = { audio_url?: string; audioUrl?: string; stream_audio_url?: string; state?: string; status?: string };
+      const payload = (await poll.json().catch(() => null)) as {
+        status?: string; state?: string; type?: string; audio_url?: string;
+        data?: MusicItem[] | MusicItem;
+      } | null;
+      // The live API returns songs in a data array: { data: [{ audio_url, state: "succeeded" }] }.
+      const items: MusicItem[] = Array.isArray(payload?.data) ? payload.data : payload?.data ? [payload.data] : [];
+      const link = payload?.audio_url
+        ?? items.find(item => typeof item.audio_url === "string" && item.audio_url.startsWith("http"))?.audio_url
+        ?? items.find(item => typeof item.audioUrl === "string" && item.audioUrl.startsWith("http"))?.audioUrl
+        ?? null;
       if (link) {
         const file = await doFetch(link, { signal: AbortSignal.timeout(120_000) });
         if (!file.ok) throw new Error(`MEDIA_HTTP_${file.status}`);
         const typed = extensionForMime(String(file.headers.get("content-type") ?? "audio/mpeg"));
         return [{ kind: "music", bytes: new Uint8Array(await file.arrayBuffer()), ...typed }];
       }
-      if ((payload?.status ?? payload?.data?.status) === "error") throw new Error("MUSIC_TASK_FAILED");
+      const state = String(payload?.state ?? items[0]?.state ?? payload?.status ?? items[0]?.status ?? "").toLowerCase();
+      if (state === "failed" || state === "error") throw new Error("MUSIC_TASK_FAILED");
     }
     throw new Error("MUSIC_TASK_TIMEOUT");
   },
@@ -438,7 +456,12 @@ export function mediaChain(connections: MediaConnection[], kind: MediaKind): Med
     .filter(connection => connection.enabled === true && connection.endpoint)
     .filter(connection => {
       const adapter = adapterFor(connection);
-      const declared = Array.isArray(connection.metadata?.media_kinds) ? (connection.metadata!.media_kinds as string[]) : adapter.kinds;
+      const metadata = connection.metadata ?? {};
+      const declared = Array.isArray(metadata.media_kinds)
+        ? (metadata.media_kinds as string[])
+        : adapter.id === "generic"
+          ? (metadata.media === true ? MEDIA_KINDS : [])
+          : adapter.kinds;
       return declared.includes(kind);
     })
     .sort((a, b) => {
@@ -556,7 +579,11 @@ export function mediaErrorFa(attempts: Array<{ provider: string; status: number;
   if (first.error === "NO_KEY") return `برای ${first.provider} کلید فعال نیست. در تب رسانه یک کلید ذخیره کن.`;
   if (first.error === "KEY_DECRYPT_FAILED") return `کلید ${first.provider} رمزگشایی نشد. کلید را دوباره ذخیره کن.`;
   if (first.error === "PROVIDER_NOT_READY") return `آدرس یا مدل ${first.provider} کامل نیست. آدرس پایه و نام مدل را در تب رسانه بررسی کن.`;
-  if (first.error.includes("401") || first.error.includes("403")) return `کلید ${first.provider} رد شد. کلید را بررسی کن.`;
+  if (first.error.includes("401")) return `کلید ${first.provider} رد شد. کلید را بررسی کن.`;
+  if (first.error.includes("403")) {
+    const detail = first.error.split(":").slice(1).join(":").trim();
+    return `حساب ${first.provider} درخواست را رد کرد (403)${detail ? `: ${detail}` : ""}. اعتبار/اشتراک یا محدودیت محتوا را بررسی کن.`;
+  }
   if (first.error === "PROVIDER_RETURNED_LINK_ONLY") return `پاسخ ${first.provider} فقط یک لینک بود و فایل دانلود نشد. لینک یا دسترسی را بررسی کن.`;
   if (first.error === "VIDEO_TASK_TIMEOUT") return `ساخت ویدیو در ${first.provider} طول کشید و تمام نشد. کمی بعد دوباره بزن.`;
   if (first.error === "MUSIC_TASK_TIMEOUT") return `ساخت آهنگ در ${first.provider} طول کشید و تمام نشد. کمی بعد دوباره بزن.`;

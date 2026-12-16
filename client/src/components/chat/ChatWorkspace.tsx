@@ -189,6 +189,8 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Follow new text only while the reader is at the end of the conversation.
   const stickRef = useRef(true);
+  // The active conversation and its scroll are saved per tab, so returning to chat lands where it was.
+  const restoreScrollRef = useRef<{ id: string; top: number } | null>(null);
   const activeIdRef = useRef<string | undefined>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -252,10 +254,15 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const openConversation = useCallback(async (id: string) => {
     setActiveId(id);
     setSidebarOpen(false);
+    try { sessionStorage.setItem("sk-chat-active", id); } catch { /* private mode */ }
+    let savedTop = 0;
+    try { savedTop = Number(sessionStorage.getItem(`sk-chat-scroll:${id}`)) || 0; } catch { savedTop = 0; }
+    restoreScrollRef.current = savedTop > 0 ? { id, top: savedTop } : null;
+    stickRef.current = savedTop <= 0;
     setLoadingMessages(true);
     try {
       const response = await authenticatedFetch(`/api/v1/conversations/${id}/messages?limit=200`);
-      if (!response.ok) return;
+      if (!response.ok) { restoreScrollRef.current = null; return; }
       const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; modelFingerprint?: string | null; modelTag?: string | null; metadata?: { partial?: boolean } | null }> };
       if (activeIdRef.current !== id) return;
       const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
@@ -280,11 +287,18 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     return () => window.clearTimeout(timer);
   }, [loadConversations, search]);
 
+  useEffect(() => {
+    if (activeId) { try { sessionStorage.setItem("sk-chat-active", activeId); } catch { /* private mode */ } }
+  }, [activeId]);
+
   const didAutoOpen = useRef(false);
   useEffect(() => {
     if (didAutoOpen.current || conversations.length === 0 || activeId || search || showArchived) return;
     didAutoOpen.current = true;
-    void openConversation(conversations[0].id);
+    let saved = "";
+    try { saved = sessionStorage.getItem("sk-chat-active") ?? ""; } catch { saved = ""; }
+    const target = saved && conversations.some(row => row.id === saved) ? saved : conversations[0].id;
+    void openConversation(target);
   }, [conversations, activeId, search, showArchived, openConversation]);
 
   // Runs only when a new assistant answer arrived, and reads the marks from the stored messages.
@@ -308,15 +322,20 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       setVoiceReady(payload.ready === true);
     }).catch(() => undefined);
   }, []);
-  // Opening or loading a conversation jumps to the last message. Later text follows only when the
-  // reader has not scrolled up.
+  // Opening a conversation restores its saved place; new text follows only while the reader is at the end.
   useEffect(() => {
-    if (!stickRef.current) return;
     const box = scrollRef.current;
-    if (box) box.scrollTop = box.scrollHeight;
-    else bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
-  useEffect(() => { stickRef.current = true; }, [activeId]);
+    if (!box || loadingMessages) return;
+    const pending = restoreScrollRef.current;
+    if (pending && pending.id === activeId) {
+      restoreScrollRef.current = null;
+      box.scrollTop = pending.top;
+      stickRef.current = isNearBottom(box);
+      return;
+    }
+    if (!stickRef.current) return;
+    box.scrollTop = box.scrollHeight;
+  }, [messages, activeId, loadingMessages]);
 
   // The composer grows with the text, up to a limit, then scrolls.
   useEffect(() => {
@@ -350,6 +369,8 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
           ]);
           setActiveId(created.id);
           activeIdRef.current = created.id;
+          restoreScrollRef.current = null;
+          stickRef.current = true;
           setMessages([]);
           window.setTimeout(() => textareaRef.current?.focus(), 30);
           return;
@@ -357,11 +378,15 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       }
       setActiveId(undefined);
       activeIdRef.current = undefined;
+      restoreScrollRef.current = null;
+      try { sessionStorage.removeItem("sk-chat-active"); } catch { /* private mode */ }
       setMessages([]);
       setNotice("ساخت گفت‌وگوی تازه انجام نشد. دوباره تلاش کن.");
     } catch {
       setActiveId(undefined);
       activeIdRef.current = undefined;
+      restoreScrollRef.current = null;
+      try { sessionStorage.removeItem("sk-chat-active"); } catch { /* private mode */ }
       setMessages([]);
       setNotice(t("GENERIC"));
     } finally {
@@ -713,7 +738,10 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
           ref={scrollRef}
           onScroll={() => {
             const box = scrollRef.current;
-            if (box) stickRef.current = isNearBottom(box);
+            if (!box) return;
+            stickRef.current = isNearBottom(box);
+            const id = activeIdRef.current;
+            if (id) { try { sessionStorage.setItem(`sk-chat-scroll:${id}`, String(box.scrollTop)); } catch { /* private mode */ } }
           }}
         >
           {messages.length === 0 && !loadingMessages && (

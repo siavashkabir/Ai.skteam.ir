@@ -1694,3 +1694,148 @@ html, body { max-width: 100%; overflow-x: clip; }
   overscroll-behavior-x: contain;
 }
 .skc-bubble .skc-ascii { background: transparent; padding: 0; margin: 0; font-size: 12.5px; }
+
+/* ---- Internal page scroll: the shell stays the size of the screen, each page scrolls inside ---- */
+.app-shell {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.main-area {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.topbar { flex: 0 0 auto; }
+.page-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(90, 180, 220, .3) transparent;
+}
+.page-content::-webkit-scrollbar { width: 8px; }
+.page-content::-webkit-scrollbar-thumb { background: rgba(90, 180, 220, .28); border-radius: 99px; }
+.page-view { min-height: 0; }
+.sidebar { height: 100dvh; max-height: 100dvh; }
+/* The chat fills its page instead of asking the whole document to scroll. */
+.skc-shell { height: calc(100dvh - 146px); }
+
+@media (max-width: 860px) {
+  .skc-shell { height: calc(100dvh - 116px); min-height: 0; }
+  .page-content { padding-bottom: 22px; }
+}
+
+/* ---- Unread counter on the bell ---- */
+.notification-button .notification-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: auto;
+  height: 18px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 2px solid var(--paper, #06111c);
+  background: var(--coral, #ff5a5a);
+  color: #04111a;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  direction: ltr;
+}
+
+/* ---- Floating coding shortcut window: drag, dock, close, remember ---- */
+.coding-shortcut-bar {
+  position: fixed;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 16px);
+  padding: 7px 8px;
+  border-radius: 14px;
+  border: 1px solid rgba(96, 196, 235, .38);
+  background: rgba(8, 19, 30, .92);
+  color: #e7f7ff;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .08);
+  backdrop-filter: blur(14px);
+  touch-action: none;
+  user-select: none;
+}
+.coding-shortcut-bar.is-docked {
+  border-color: rgba(78, 234, 255, .78);
+  box-shadow: 0 0 0 2px rgba(78, 234, 255, .16), 0 10px 30px rgba(0, 0, 0, .4);
+}
+.coding-shortcut-grip {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: #84cbe6;
+  font-size: 17px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+}
+.coding-shortcut-grip:active { cursor: grabbing; }
+.coding-shortcut-items {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(68vw, 640px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 1px;
+  scrollbar-width: thin;
+  touch-action: pan-x;
+}
+.coding-shortcut-bar .coding-shortcut-items button {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(127, 190, 220, .34);
+  background: rgba(255, 255, 255, .07);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.coding-shortcut-bar .coding-shortcut-items button:hover { background: rgba(78, 224, 255, .18); border-color: rgba(78, 224, 255, .5); }
+.coding-shortcut-close {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 130, 130, .38);
+  background: rgba(255, 100, 100, .14);
+  color: #ffd7d7;
+  cursor: pointer;
+}
+.coding-shortcut-close:hover { background: rgba(255, 100, 100, .28); }
+@media (min-width: 900px) {
+  .coding-shortcut-bar { display: flex; }
+}
+@media (max-width: 899px) {
+  .coding-shortcut-bar { gap: 5px; padding: 6px 7px; border-radius: 13px; }
+  .coding-shortcut-items { max-width: calc(100vw - 128px); }
+  .coding-shortcut-bar .coding-shortcut-items button { min-height: 44px; font-size: 13px; padding: 0 11px; }
+  .coding-shortcut-grip { height: 44px; width: 24px; }
+  .coding-shortcut-close { width: 44px; height: 44px; }
+}

@@ -96,7 +96,7 @@ import {
   Moon,
   Sun,
 } from "lucide-react";
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useBackButton } from "../hooks/useBackButton";
 import { isNativeApp } from "../lib/platform";
@@ -157,6 +157,17 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
 const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
 
 const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events"];
+
+// Persian is the default for this panel. Only a valid saved choice changes it.
+function initialLanguage(): Language {
+  try {
+    const saved = localStorage.getItem("sk-language");
+    if (saved === "fa" || saved === "en" || saved === "tr") return saved;
+  } catch { /* private mode */ }
+  return "fa";
+}
+
+const scrollKeyOf = (view: string) => `sk-scroll:${view}`;
 
 // Restore the page the owner was on, so a reload or a copy/paste trip does not drop them into chat.
 function initialView(): ViewKey {
@@ -343,7 +354,16 @@ function InboxView() {
   const [inbox, setInbox] = useState<Array<{ id: string; title: string; body: string; sender_kind: string; read_at: string | null; created_at: string }>>([]);
   useEffect(() => { void authenticatedFetch("/api/inbox").then(async (response) => { if (response.ok) { const payload = await response.json() as { messages: typeof inbox }; setInbox(payload.messages); setSelected(payload.messages[0]?.id); } }); }, []);
   const current = inbox.find((item) => item.id === selected) || inbox[0];
-  return <div className="page-view"><SectionHeading eyebrow="ارتباط مستقیم" title="صندوق پیام" description="پیام‌های مدیر از پاسخ‌های دستیار جدا هستند و وضعیت خوانده‌شدنشان ثبت می‌شود." action={<Button variant="outline"><Archive size={16} /> {tr("archived", language)}</Button>} />{!current ? <div className="empty-note"><div className="note-icon"><Inbox size={18} /></div><div><strong>{tr("emptyInbox", language)}</strong><p>{tr("emptyInboxHint", language)}</p></div></div> : <div className="inbox-layout"><div className="inbox-list">{inbox.map((item) => <button className={`inbox-item ${selected === item.id ? "selected" : ""}`} onClick={() => { setSelected(item.id); if (!item.read_at) void authenticatedFetch(`/api/inbox/${item.id}/read`, { method: "POST" }); }} key={item.id}><div className="inbox-item-top"><span className="message-type">{item.sender_kind === "admin" ? <ShieldCheck size={14} /> : <Bot size={14} />}{item.sender_kind === "admin" ? tr("adminMessage", language) : tr("system", language)}</span>{!item.read_at && <span className="unread-dot" />}</div><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleString("fa-IR")}</small><p>{item.body}</p></button>)}</div><div className="inbox-detail"><div className="detail-head"><div><span className="eyebrow">{current.sender_kind === "admin" ? tr("adminMessage", language) : tr("system", language)}</span><h2>{current.title}</h2></div><StatusPill status={current.read_at ? "done" : "waiting"} label={current.read_at ? tr("read", language) : tr("unread", language)} /></div><div className="detail-body"><p>{current.body}</p><div className="detail-note"><LockKeyhole size={16} /><span>{tr("privateMessage", language)}</span></div></div><div className="reply-box"><textarea placeholder={tr("replyDisabled", language)} disabled /><Button size="sm" disabled>{tr("reply", language)} <Send size={14} /></Button></div></div></div>}</div>;
+  const markRead = async (item: { id: string; read_at: string | null }) => {
+    if (item.read_at) return;
+    const response = await authenticatedFetch(`/api/inbox/${item.id}/read`, { method: "POST" });
+    if (!response.ok) return;
+    const readAt = new Date().toISOString();
+    setInbox((list) => list.map((row) => row.id === item.id ? { ...row, read_at: readAt } : row));
+    // The bell and the sidebar badge refresh from the real counter.
+    window.dispatchEvent(new Event("sk-inbox-changed"));
+  };
+  return <div className="page-view"><SectionHeading eyebrow="ارتباط مستقیم" title="صندوق پیام" description="پیام‌های مدیر از پاسخ‌های دستیار جدا هستند و وضعیت خوانده‌شدنشان ثبت می‌شود." action={<Button variant="outline"><Archive size={16} /> {tr("archived", language)}</Button>} />{!current ? <div className="empty-note"><div className="note-icon"><Inbox size={18} /></div><div><strong>{tr("emptyInbox", language)}</strong><p>{tr("emptyInboxHint", language)}</p></div></div> : <div className="inbox-layout"><div className="inbox-list">{inbox.map((item) => <button className={`inbox-item ${selected === item.id ? "selected" : ""}`} onClick={() => { setSelected(item.id); void markRead(item); }} key={item.id}><div className="inbox-item-top"><span className="message-type">{item.sender_kind === "admin" ? <ShieldCheck size={14} /> : <Bot size={14} />}{item.sender_kind === "admin" ? tr("adminMessage", language) : tr("system", language)}</span>{!item.read_at && <span className="unread-dot" />}</div><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleString("fa-IR")}</small><p>{item.body}</p></button>)}</div><div className="inbox-detail"><div className="detail-head"><div><span className="eyebrow">{current.sender_kind === "admin" ? tr("adminMessage", language) : tr("system", language)}</span><h2>{current.title}</h2></div><StatusPill status={current.read_at ? "done" : "waiting"} label={current.read_at ? tr("read", language) : tr("unread", language)} /></div><div className="detail-body"><p>{current.body}</p><div className="detail-note"><LockKeyhole size={16} /><span>{tr("privateMessage", language)}</span></div></div><div className="reply-box"><textarea placeholder={tr("replyDisabled", language)} disabled /><Button size="sm" disabled>{tr("reply", language)} <Send size={14} /></Button></div></div></div>}</div>;
 }
 
 function UsageView() {
@@ -695,7 +715,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     })();
   }, []);
 
-  const [language, setLanguage] = useState<Language>(() => (localStorage.getItem("sk-language") as Language) || "fa");
+  const [language, setLanguage] = useState<Language>(initialLanguage);
   const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("sk-theme") === "light" ? "light" : "dark"));
   const [activeView, setActiveView] = useState<ViewKey>(initialView);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -707,6 +727,8 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   const [quota, setQuota] = useState<{ balance: number | null; todayTokens: number } | null>(null);
   // The inbox badge counts real unread messages, so it never shows 1 on an empty inbox.
   const [unreadInbox, setUnreadInbox] = useState(0);
+  const pageContentRef = useRef<HTMLDivElement>(null);
+  const scrollByView = useRef<Record<string, number>>({});
   // The owner can look at the panel as one real member: name, role and that member's numbers.
   type MemberPreview = {
     member: { id: string; displayName: string | null; role: string | null; avatarFileId: string | null; suspended: boolean };
@@ -742,14 +764,68 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     return () => window.removeEventListener("sk-preview-member", handler);
   }, [isOwner]);
 
-  // The side bar shows the real balance from the ledger, not a placeholder.
-  useEffect(() => {
-    void authenticatedFetch("/api/inbox").then(async response => {
+  // The bell and the side bar count real unread messages from the server.
+  const refreshUnread = useCallback(async () => {
+    try {
+      const response = await authenticatedFetch("/api/inbox/unread");
       if (!response.ok) return;
-      const payload = (await response.json()) as { messages?: Array<{ read_at: string | null }> };
-      setUnreadInbox(countUnread(payload.messages));
+      const payload = (await response.json()) as { unread?: number };
+      if (typeof payload.unread === "number") setUnreadInbox(payload.unread);
+    } catch { /* offline */ }
+  }, []);
+
+  useEffect(() => {
+    void refreshUnread();
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshUnread(); }, 15000);
+    const onVisible = () => { if (!document.hidden) void refreshUnread(); };
+    const onChanged = () => { void refreshUnread(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    window.addEventListener("sk-inbox-changed", onChanged);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      window.removeEventListener("sk-inbox-changed", onChanged);
+    };
+  }, [refreshUnread]);
+
+  useEffect(() => { void refreshUnread(); }, [activeView, refreshUnread]);
+
+  // Save the scroll of each page and put it back when the member returns.
+  const rememberScroll = (view: ViewKey) => {
+    const node = pageContentRef.current;
+    if (!node) return;
+    scrollByView.current[view] = node.scrollTop;
+    try { sessionStorage.setItem(scrollKeyOf(view), String(node.scrollTop)); } catch { /* private mode */ }
+  };
+
+  useEffect(() => {
+    const node = pageContentRef.current;
+    if (!node) return;
+    let saved = scrollByView.current[activeView];
+    if (saved === undefined) {
+      try {
+        const raw = Number(sessionStorage.getItem(scrollKeyOf(activeView)));
+        saved = Number.isFinite(raw) && raw > 0 ? raw : 0;
+      } catch { saved = 0; }
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (pageContentRef.current) pageContentRef.current.scrollTop = saved ?? 0;
     });
+    return () => window.cancelAnimationFrame(frame);
   }, [activeView]);
+
+  // Browser/hash back keeps the page in sync instead of jumping to chat.
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const fromHash = window.location.hash.replace(/^#\/?/, "").split("/")[0] as ViewKey;
+      if (viewKeys.includes(fromHash)) setActiveView(fromHash);
+    };
+    window.addEventListener("hashchange", syncFromUrl);
+    window.addEventListener("popstate", syncFromUrl);
+    return () => { window.removeEventListener("hashchange", syncFromUrl); window.removeEventListener("popstate", syncFromUrl); };
+  }, []);
 
   useEffect(() => {
     void authenticatedFetch("/api/usage/summary").then(async response => {
@@ -765,7 +841,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem("sk-language", language);
+    try { localStorage.setItem("sk-language", language); } catch { /* private mode */ }
     document.documentElement.lang = language;
     document.documentElement.dir = language === "fa" ? "rtl" : "ltr";
   }, [language]);
@@ -793,7 +869,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     return getLabel(navItems.find((item) => item.key === activeView) || navItems[0], language);
   }, [activeView, language]);
 
-  const navigate = (view: ViewKey) => { setActiveView(view); setSidebarOpen(false); };
+  const navigate = (view: ViewKey) => { rememberScroll(activeView); setActiveView(view); setSidebarOpen(false); };
 
   // The events card and the shortcut bar speak to the shell with small window events.
   useEffect(() => {
@@ -842,7 +918,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
           <button onClick={() => window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: null }))}>خروج از پیش‌نمایش</button>
         </div>
       )}
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button"><Inbox size={18} /><span /></button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button" onClick={() => navigate("inbox")} aria-label={unreadInbox > 0 ? `${formatCount(unreadInbox, localeOf(language))} پیام نخوانده` : tr("inbox", language)} title={tr("inbox", language)}><Inbox size={18} />{unreadInbox > 0 && <span className="notification-count">{formatCount(unreadInbox, localeOf(language))}</span>}</button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div></header>
       <FirstVisitTour language={language} />
       {!previewMember && quota?.balance !== null && quota?.balance !== undefined && quota.balance < 10 && activeView !== "usage" && (
         <div className="low-balance-bar" role="status">
@@ -852,7 +928,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
       )}
       <ShortcutBar />
       <GlobalSearch />
-      <div className="page-content">{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && (isOwner ? <UnifiedStudio language={language} initialMode="image" /> : <MemberImageStudio />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && <LocalModelsManager />}</div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeView)}>{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && (isOwner ? <UnifiedStudio language={language} initialMode="image" /> : <MemberImageStudio />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && <LocalModelsManager />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

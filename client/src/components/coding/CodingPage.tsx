@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Bot, Check, ChevronDown, Download, File, Folder, GitBranch, Keyboard, Play, Save, Square, Terminal, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/lib/api";
@@ -17,7 +17,152 @@ type Layout = Record<PaneKey, boolean>;
 
 const LAYOUT_KEY = "sk-coding-layout";
 const TAB_KEY = "sk-coding-tab";
+const BAR_KEY = "sk-coding-shortcut-bar";
 const DEFAULT_LAYOUT: Layout = { files: true, editor: true, output: true, agent: true };
+
+type BarDock = "left" | "right" | "top" | "bottom" | null;
+type BarState = { x: number; y: number; dock: BarDock; closed: boolean };
+const DEFAULT_BAR: BarState = { x: 12, y: 104, dock: null, closed: false };
+
+function readBarState(): BarState {
+  if (typeof localStorage === "undefined") return DEFAULT_BAR;
+  try {
+    const raw = localStorage.getItem(BAR_KEY);
+    if (!raw) return DEFAULT_BAR;
+    const parsed = JSON.parse(raw) as Partial<BarState>;
+    const dock = parsed.dock === "left" || parsed.dock === "right" || parsed.dock === "top" || parsed.dock === "bottom" ? parsed.dock : null;
+    return {
+      x: Number.isFinite(Number(parsed.x)) ? Number(parsed.x) : DEFAULT_BAR.x,
+      y: Number.isFinite(Number(parsed.y)) ? Number(parsed.y) : DEFAULT_BAR.y,
+      dock,
+      closed: parsed.closed === true,
+    };
+  } catch { return DEFAULT_BAR; }
+}
+
+/** A small floating window with the same shortcuts as the keyboard; it can be dragged, docked and closed. */
+function FloatingShortcutBar({ t }: { t: (key: string) => string }) {
+  const [bar, setBar] = useState<BarState>(readBarState);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
+
+  // The header button reopens the bar after the close button hid it.
+  useEffect(() => {
+    const toggle = () => setBar(current => ({ ...current, closed: !current.closed }));
+    window.addEventListener("sk-coding-shortcut-toggle", toggle);
+    return () => window.removeEventListener("sk-coding-shortcut-toggle", toggle);
+  }, []);
+
+  // Keep the bar inside the viewport and glued to its docked edge after a resize/rotation.
+  useEffect(() => {
+    if (bar.closed) return;
+    const place = () => {
+      setBar(current => {
+        const el = barRef.current;
+        const w = el?.offsetWidth || 340;
+        const h = el?.offsetHeight || 52;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        let x = current.x;
+        let y = current.y;
+        if (current.dock === "left") x = 8;
+        else if (current.dock === "right") x = Math.max(8, vw - w - 8);
+        else if (current.dock === "top") y = 8;
+        else if (current.dock === "bottom") y = Math.max(8, vh - h - 8);
+        x = Math.min(Math.max(8, x), Math.max(8, vw - w - 8));
+        y = Math.min(Math.max(8, y), Math.max(8, vh - h - 8));
+        return x === current.x && y === current.y ? current : { ...current, x, y };
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("orientationchange", place);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("orientationchange", place); };
+  }, [bar.closed]);
+
+  // Remember the position, dock and open/closed state for the next visit.
+  useEffect(() => {
+    try { localStorage.setItem(BAR_KEY, JSON.stringify(bar)); } catch { /* private mode */ }
+  }, [bar]);
+
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    const el = barRef.current;
+    if (!el) return;
+    el.setPointerCapture(event.pointerId);
+    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: bar.x, originY: bar.y };
+    event.preventDefault();
+  };
+
+  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const el = barRef.current;
+    const w = el?.offsetWidth || 340;
+    const h = el?.offsetHeight || 52;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = Math.min(Math.max(8, drag.originX + (event.clientX - drag.startX)), Math.max(8, vw - w - 8));
+    const y = Math.min(Math.max(8, drag.originY + (event.clientY - drag.startY)), Math.max(8, vh - h - 8));
+    setBar(current => ({ ...current, dock: null, x, y }));
+  };
+
+  const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    try { barRef.current?.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+    const el = barRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const edges: Array<[Exclude<BarDock, null>, number]> = [
+      ["left", rect.left],
+      ["right", vw - rect.right],
+      ["top", rect.top],
+      ["bottom", vh - rect.bottom],
+    ];
+    const nearest = edges.reduce((best, edge) => edge[1] < best[1] ? edge : best);
+    let dock: BarDock = null;
+    let x = rect.left;
+    let y = rect.top;
+    if (nearest[1] <= 28) {
+      dock = nearest[0];
+      if (dock === "left") x = 8;
+      else if (dock === "right") x = Math.max(8, vw - rect.width - 8);
+      else if (dock === "top") y = 8;
+      else if (dock === "bottom") y = Math.max(8, vh - rect.height - 8);
+    }
+    setBar(current => ({ ...current, x, y, dock }));
+  };
+
+  if (bar.closed) return null;
+  return (
+    <div
+      ref={barRef}
+      className={`coding-shortcut-bar${bar.dock ? ` is-docked is-docked-${bar.dock}` : ""}`}
+      style={{ left: bar.x, top: bar.y }}
+      role="toolbar"
+      aria-label={t("shortcuts")}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+    >
+      <span className="coding-shortcut-grip" aria-hidden="true" title="بکشید تا جابه‌جا شود">⠿</span>
+      <div className="coding-shortcut-items">
+        {SHORTCUTS.map(shortcut => (
+          <button key={shortcut.action} onClick={() => window.dispatchEvent(new Event(shortcut.event))}>{shortcut.label}</button>
+        ))}
+      </div>
+      <button className="coding-shortcut-close" aria-label={t("close")} title={t("close")} onClick={() => setBar(current => ({ ...current, closed: true }))}>
+        <X size={15} />
+      </button>
+    </div>
+  );
+}
 
 /** The pane choice belongs to the member and survives a refresh. */
 export function readLayout(raw: string | null): Layout {
@@ -356,16 +501,15 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
           <button className="sk-glass-btn coding-help-btn" onClick={() => window.dispatchEvent(new Event("sk-shortcuts-help"))} aria-label={t("shortcuts")}>
             <Keyboard size={16} /> {t("shortcuts")} <kbd>Ctrl+/</kbd>
           </button>
+          <button className="sk-glass-btn coding-shortcut-toggle" onClick={() => window.dispatchEvent(new Event("sk-coding-shortcut-toggle"))} aria-label={t("shortcuts")}>
+            <Keyboard size={16} /> {t("shortcuts")}
+          </button>
 
         </div>
       </header>
 
-      {/* The phone bar runs the same actions as the keyboard; nothing here is only a hint. */}
-      <div className="coding-shortcut-bar" role="toolbar" aria-label={t("shortcuts")}>
-        {SHORTCUTS.map(shortcut => (
-          <button key={shortcut.action} onClick={() => window.dispatchEvent(new Event(shortcut.event))}>{shortcut.label}</button>
-        ))}
-      </div>
+      {/* The floating window runs the same actions as the keyboard; nothing here is only a hint. */}
+      <FloatingShortcutBar t={t} />
 
       {(message || error) && (
         <div className={`coding-notice${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>

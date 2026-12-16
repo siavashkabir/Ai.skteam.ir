@@ -3,9 +3,13 @@
  * Post-deploy smoke test: presses the real buttons through the real API.
  *
  * Every check records a Persian reason and whether the value survived a fresh read (persisted).
+ * A check is green only when its own assertion passed. A missing test or an unsupported action is
+ * marked "skipped" with a clear reason, never as green.
+ *
  * The result goes to POST /api/admin/smoke, and the admin health tab shows the table.
  *
  * Usage (after a deploy):
+ *   SMOKE_OWNER_EMAIL=... SMOKE_OWNER_PASSWORD=... \
  *   SMOKE_ADMIN_EMAIL=... SMOKE_ADMIN_PASSWORD=... \
  *   SMOKE_MEMBER_EMAIL=... SMOKE_MEMBER_PASSWORD=... \
  *   SUPABASE_ANON_KEY=... node scripts/smoke.mjs
@@ -29,8 +33,12 @@ function fromWrangler(name) {
 const BASE = (process.env.SMOKE_BASE || "https://ai.skteam.ir").replace(/\/$/, "");
 const SUPABASE_URL = process.env.SUPABASE_URL || fromWrangler("SUPABASE_URL");
 const ANON = process.env.SUPABASE_ANON_KEY || fromWrangler("SUPABASE_PUBLISHABLE_KEY");
+const OWNER = { email: process.env.SMOKE_OWNER_EMAIL || "", password: process.env.SMOKE_OWNER_PASSWORD || "" };
 const ADMIN = { email: process.env.SMOKE_ADMIN_EMAIL || "", password: process.env.SMOKE_ADMIN_PASSWORD || "" };
 const MEMBER = { email: process.env.SMOKE_MEMBER_EMAIL || "", password: process.env.SMOKE_MEMBER_PASSWORD || "" };
+
+// Cloudflare rejects requests without a browser user-agent (error 1010).
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const results = [];
 const startedAt = new Date().toISOString();
@@ -41,23 +49,34 @@ function record(name, ok, reason, persisted = false, skipped = false) {
   console.log(`${mark} ${name} — ${reason}`);
 }
 
+/** Green only when the check explicitly returns ok: true (or persisted: true). */
 async function run(name, work) {
   try {
     const out = (await work()) ?? {};
-    record(name, out.ok !== false, out.reason || "انجام شد.", Boolean(out.persisted), Boolean(out.skipped));
+    const skipped = out.skipped === true;
+    const ok = skipped ? false : (out.ok === true || out.persisted === true);
+    record(name, ok, out.reason || "انجام شد.", Boolean(out.persisted), skipped);
   } catch (error) {
-    record(name, false, String(error?.message ?? error).slice(0, 200));
+    record(name, false, String(error?.message ?? error).slice(0, 300));
   }
 }
 
-async function api(path, { token, method = "GET", body, raw = false } = {}) {
+function timeoutSignal(ms) {
+  return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined;
+}
+
+async function api(path, { token, method = "GET", body, timeoutMs = 60000 } = {}) {
   const response = await fetch(`${BASE}${path}`, {
     method,
     headers: {
+      "User-Agent": BROWSER_UA,
+      Origin: BASE,
+      Referer: `${BASE}/`,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: timeoutSignal(timeoutMs),
   });
   const text = await response.text();
   let json = null;
@@ -65,15 +84,68 @@ async function api(path, { token, method = "GET", body, raw = false } = {}) {
   return { ok: response.ok, status: response.status, json, text };
 }
 
+function errorReason(payload, status) {
+  const error = payload?.error ?? payload?.message ?? "";
+  const detail = payload?.detail ?? payload?.detailFa ?? "";
+  const jobError = payload?.job?.error ?? "";
+  const attempts = Array.isArray(payload?.attempts) ? payload.attempts.map(item => `${item.provider ?? ""}:${item.reason ?? item.error ?? ""}`).join(" | ") : "";
+  return [`HTTP ${status}`, error, detail, jobError, attempts].filter(Boolean).join(" · ").slice(0, 280);
+}
+
 async function login(account) {
+  if (!account.email || !account.password) throw new Error("ایمیل یا رمز حساب تنظیم نشده است.");
   const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
     method: "POST",
-    headers: { apikey: ANON, "Content-Type": "application/json" },
+    headers: { apikey: ANON, "Content-Type": "application/json", "User-Agent": BROWSER_UA },
     body: JSON.stringify({ email: account.email, password: account.password }),
+    signal: timeoutSignal(30000),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload.access_token) throw new Error(`ورود ناموفق (${response.status}) ${payload.error_description ?? payload.msg ?? ""}`.trim());
   return payload.access_token;
+}
+
+async function uploadFile(token, { name, type, bytes }) {
+  const url = await api("/api/v1/files/upload-url", { token, method: "POST", body: { name, size: bytes.length, type } });
+  if (url.status !== 200) throw new Error(`upload-url ${url.status} ${url.json?.error ?? ""}`.trim());
+  const put = await fetch(url.json.signedUrl, { method: "PUT", headers: { "Content-Type": type, "User-Agent": BROWSER_UA }, body: bytes, signal: timeoutSignal(60000) });
+  if (!put.ok) throw new Error(`PUT storage ${put.status}`);
+  const saved = await api("/api/v1/files", { token, method: "POST", body: { path: url.json.path, name, size: bytes.length, type } });
+  if (saved.status !== 201) throw new Error(`record ${saved.status} ${saved.json?.error ?? ""}`.trim());
+  return saved.json.file;
+}
+
+async function generateMedia(token, kind, prompt, idempotencyKey) {
+  const created = await api("/api/media/jobs", {
+    token,
+    method: "POST",
+    body: { kind, prompt, idempotencyKey },
+    timeoutMs: kind === "music" ? 240000 : 120000,
+  });
+  if (created.status !== 201) {
+    return { ok: false, reason: `ساخت ${kind === "image" ? "تصویر" : "صدا"} ناموفق: ${errorReason(created.json, created.status)}`, created };
+  }
+  const job = created.json?.job;
+  if (job?.status !== "succeeded") {
+    return { ok: false, reason: `کار ${kind} کامل نشد: ${errorReason(created.json, created.status)}`, created };
+  }
+  const outputs = await api(`/api/media/jobs/${job.id}/outputs`, { token });
+  const output = (outputs.json?.outputs ?? [])[0];
+  if (outputs.status !== 200 || !output?.url) {
+    return { ok: false, reason: `خروجی ${kind} ساخته شد ولی فایل قابل دریافت نبود: ${errorReason(outputs.json, outputs.status)}`, created };
+  }
+  const file = await fetch(output.url, { headers: { "User-Agent": BROWSER_UA }, signal: timeoutSignal(60000) });
+  const bytes = file.ok ? (await file.arrayBuffer()).byteLength : 0;
+  const mime = String(file.headers.get("content-type") ?? output.mime_type ?? "");
+  const validMime = kind === "image" ? mime.startsWith("image/") : mime.startsWith("audio/");
+  const ok = file.ok && bytes > 0 && validMime;
+  return {
+    ok,
+    persisted: true,
+    reason: ok
+      ? `${kind === "image" ? "تصویر" : "صدا"} واقعی ساخته شد (${bytes} بایت، ${mime}، ارائه‌دهنده: ${created.json?.output?.provider ?? "نامشخص"}).`
+      : `فایل خروجی ${kind} معتبر نبود (HTTP ${file.status}، حجم ${bytes}، نوع ${mime || "نامشخص"}).`,
+  };
 }
 
 // ---- tiny fixtures -------------------------------------------------------------------------------
@@ -81,40 +153,50 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
 const TXT = Buffer.from("قرارداد آزمایشی اسموک: کد SK-0001 و مبلغ ۱۰۰ تومان.\n", "utf8");
 
-async function uploadFile(token, { name, type, bytes }) {
-  const url = await api("/api/v1/files/upload-url", { token, method: "POST", body: { name, size: bytes.length, type } });
-  if (url.status !== 200) throw new Error(`upload-url ${url.status} ${url.json?.error ?? ""}`.trim());
-  const put = await fetch(url.json.signedUrl, { method: "PUT", headers: { "Content-Type": type }, body: bytes });
-  if (!put.ok) throw new Error(`PUT storage ${put.status}`);
-  const record = await api("/api/v1/files", { token, method: "POST", body: { path: url.json.path, name, size: bytes.length, type } });
-  if (record.status !== 201) throw new Error(`record ${record.status} ${record.json?.error ?? ""}`.trim());
-  return record.json.file;
-}
-
 async function main() {
-  if (!ADMIN.email || !MEMBER.email) throw new Error("SMOKE_ADMIN_EMAIL and SMOKE_MEMBER_EMAIL are required");
+  if (!OWNER.email || !OWNER.password) throw new Error("SMOKE_OWNER_EMAIL and SMOKE_OWNER_PASSWORD are required (owner role chat test)");
+  if (!ADMIN.email || !ADMIN.password) throw new Error("SMOKE_ADMIN_EMAIL and SMOKE_ADMIN_PASSWORD are required");
+  if (!MEMBER.email || !MEMBER.password) throw new Error("SMOKE_MEMBER_EMAIL and SMOKE_MEMBER_PASSWORD are required");
 
+  let ownerToken = "";
   let adminToken = "";
   let memberToken = "";
-  await run("ورود ادمین", async () => { adminToken = await login(ADMIN); return { reason: "نشست ادمین ساخته شد." }; });
-  await run("ورود عضو", async () => { memberToken = await login(MEMBER); return { reason: "نشست عضو ساخته شد." }; });
+
+  await run("ورود مالک", async () => {
+    ownerToken = await login(OWNER);
+    const role = await api("/api/auth/role", { token: ownerToken });
+    const ok = role.status === 200 && (role.json?.panelRole === "owner" || role.json?.role === "super_admin");
+    return { ok, reason: ok ? "نشست مالک ساخته شد و نقش super_admin تأیید شد." : `ورود انجام شد ولی نقش مالک نبود (${role.status} ${role.json?.role ?? ""}).` };
+  });
+  await run("ورود ادمین", async () => {
+    adminToken = await login(ADMIN);
+    const role = await api("/api/auth/role", { token: adminToken });
+    const ok = role.status === 200 && role.json?.panelRole === "admin";
+    return { ok, reason: ok ? "نشست ادمین ساخته شد و نقش admin تأیید شد." : `ورود انجام شد ولی نقش ادمین نبود (${role.status} ${role.json?.role ?? ""}).` };
+  });
+  await run("ورود عضو", async () => {
+    memberToken = await login(MEMBER);
+    const role = await api("/api/auth/role", { token: memberToken });
+    const ok = role.status === 200 && role.json?.panelRole === "member";
+    return { ok, reason: ok ? "نشست عضو ساخته شد و نقش member تأیید شد." : `ورود انجام شد ولی نقش عضو نبود (${role.status} ${role.json?.role ?? ""}).` };
+  });
   if (!adminToken) throw new Error("no admin session");
 
-  // ---- profiles ---------------------------------------------------------------------------------
+  // ---- profiles ----------------------------------------------------------------------------------
   await run("ذخیره پروفایل ادمین", async () => {
-    const before = await api("/api/admin/assistant-profiles", { token: adminToken });
+    const before = await api("/api/admin/assistant-profiles", { token: ownerToken });
     const admin = (before.json?.profiles ?? []).find(p => p.kind === "admin");
-    if (!admin) throw new Error(`خواندن پروفایل ادمین ناموفق (${before.status})`);
-    const temperature = admin.temperature === 0.7 ? 0.75 : 0.7;
-    const put = await api("/api/admin/assistant-profiles/admin", { token: adminToken, method: "PUT", body: {
+    if (!admin) throw new Error("پروفایل ادمین پیدا نشد.");
+    const temperature = Math.abs(Number(admin.temperature) - 0.55) < 0.001 ? 0.6 : 0.55;
+    const put = await api("/api/admin/assistant-profiles/admin", { token: ownerToken, method: "PUT", body: {
       displayName: admin.display_name, systemPrompt: admin.system_prompt, tone: admin.tone, responseStyle: admin.response_style,
       languagePolicy: admin.language_policy, temperature, topP: admin.top_p, maxTokens: admin.max_tokens, historyMode: admin.history_mode,
     } });
-    if (put.status !== 200) throw new Error(`ذخیره ${put.status} ${put.json?.detail ?? put.json?.error ?? ""}`.trim());
-    const after = await api("/api/admin/assistant-profiles", { token: adminToken });
+    if (put.status !== 200) throw new Error(`ذخیره ${put.status} ${put.json?.error ?? ""}`.trim());
+    const after = await api("/api/admin/assistant-profiles", { token: ownerToken });
     const saved = (after.json?.profiles ?? []).find(p => p.kind === "admin");
     // put the old temperature back so the smoke does not change the panel
-    await api("/api/admin/assistant-profiles/admin", { token: adminToken, method: "PUT", body: {
+    await api("/api/admin/assistant-profiles/admin", { token: ownerToken, method: "PUT", body: {
       displayName: admin.display_name, systemPrompt: admin.system_prompt, tone: admin.tone, responseStyle: admin.response_style,
       languagePolicy: admin.language_policy, temperature: admin.temperature, topP: admin.top_p, maxTokens: admin.max_tokens, historyMode: admin.history_mode,
     } });
@@ -123,39 +205,77 @@ async function main() {
   });
 
   await run("ذخیره پروفایل عضو", async () => {
-    const before = await api("/api/admin/assistant-profiles", { token: adminToken });
+    const before = await api("/api/admin/assistant-profiles", { token: ownerToken });
     const member = (before.json?.profiles ?? []).find(p => p.kind === "member");
     if (!member) throw new Error("پروفایل عضو پیدا نشد.");
-    const put = await api("/api/admin/assistant-profiles/member", { token: adminToken, method: "PUT", body: {
+    const put = await api("/api/admin/assistant-profiles/member", { token: ownerToken, method: "PUT", body: {
       displayName: member.display_name, systemPrompt: member.system_prompt, tone: member.tone, responseStyle: member.response_style,
       languagePolicy: member.language_policy, temperature: member.temperature, topP: member.top_p, maxTokens: member.max_tokens, historyMode: member.history_mode,
     } });
     if (put.status !== 200) throw new Error(`ذخیره ${put.status}`);
-    const after = await api("/api/admin/assistant-profiles", { token: adminToken });
+    const after = await api("/api/admin/assistant-profiles", { token: ownerToken });
     const saved = (after.json?.profiles ?? []).find(p => p.kind === "member");
     const persisted = saved?.system_prompt === member.system_prompt && Number(saved?.max_tokens) === Number(member.max_tokens);
     return { ok: persisted, persisted, reason: persisted ? "پروفایل عضو بدون تغییر ذخیره و بازخوانی شد." : "مقدار ذخیره‌شده با مقدار خوانده‌شده یکی نیست." };
   });
 
+  // ---- member identity + main buttons -----------------------------------------------------------
+  let memberId = "";
+  await run("پروفایل عضو و دکمه‌های اصلی", async () => {
+    if (!memberToken) throw new Error("نشست عضو نیست.");
+    const profile = await api("/api/profile", { token: memberToken });
+    memberId = String(profile.json?.profile?.id ?? "");
+    if (profile.status !== 200 || !memberId) throw new Error(`پروفایل عضو ${profile.status} ${profile.json?.error ?? ""}`.trim());
+    const [inbox, usage, orders, packages] = await Promise.all([
+      api("/api/inbox", { token: memberToken }),
+      api("/api/usage", { token: memberToken }),
+      api("/api/orders", { token: memberToken }),
+      api("/api/packages", { token: memberToken }),
+    ]);
+    const ok = inbox.status === 200 && usage.status === 200 && orders.status === 200 && packages.status === 200;
+    return { ok, reason: ok ? "پروفایل، صندوق، مصرف، سفارش‌ها و بسته‌ها برای عضو باز شدند." : `یکی از صفحه‌های عضو خطا داد: صندوق ${inbox.status}، مصرف ${usage.status}، سفارش ${orders.status}، بسته ${packages.status}.` };
+  });
+
+  await run("دسترسی عضو به پنل مدیر بسته است", async () => {
+    if (!memberToken) return { ok: false, reason: "نشست عضو نیست." };
+    const blocked = await api("/api/admin/overview", { token: memberToken });
+    const ok = blocked.status === 401 || blocked.status === 403;
+    return { ok, reason: ok ? `درخواست عضو به پنل مدیر رد شد (${blocked.status}).` : `عضو به پنل مدیر دسترسی داشت (${blocked.status})!` };
+  });
+
+  await run("دکمه‌های اصلی پنل مدیر و مالک", async () => {
+    if (!adminToken || !ownerToken) return { ok: false, reason: "نشست ادمین یا مالک نیست." };
+    const [overview, members, orders, inbox, audit, billing] = await Promise.all([
+      api("/api/admin/overview", { token: ownerToken }),
+      api("/api/admin/members?limit=10", { token: adminToken }),
+      api("/api/admin/orders", { token: adminToken }),
+      api("/api/admin/inbox", { token: adminToken }),
+      api("/api/admin/audit?limit=10", { token: ownerToken }),
+      api("/api/admin/billing", { token: ownerToken }),
+    ]);
+    const bad = [["نمای کلی", overview], ["اعضا", members], ["سفارش‌ها", orders], ["صندوق", inbox], ["audit", audit], ["صورتحساب", billing]].filter(([, r]) => r.status !== 200);
+    return { ok: bad.length === 0, reason: bad.length === 0 ? "نمای کلی، اعضا، سفارش‌ها، صندوق، audit و صورت‌حساب با نقش درست باز شدند." : `این بخش‌ها خطا دادند: ${bad.map(([name, r]) => `${name} ${r.status} ${r.json?.error ?? ""}`).join(" · ")}` };
+  });
+
   // ---- routing model ----------------------------------------------------------------------------
   let previousPolicy = null;
   await run("ذخیره مدل مسیریابی", async () => {
-    const routing = await api("/api/admin/models/routing", { token: adminToken });
+    const routing = await api("/api/admin/models/routing", { token: ownerToken });
     previousPolicy = (routing.json?.policies ?? []).find(p => p.category === "chat") ?? null;
-    const catalog = await api("/api/admin/catalog/models", { token: adminToken });
+    const catalog = await api("/api/admin/catalog/models", { token: ownerToken });
     const chatModels = (catalog.json?.models ?? []).filter(m => m.enabled && m.categories?.some(c => c.category === "chat" && c.enabled !== false));
     const chosen = chatModels.find(m => m.id !== previousPolicy?.selected_model_id);
     if (!chosen) throw new Error("مدل چت آماده‌ای برای تست نیست.");
-    const put = await api("/api/admin/models/routing", { token: adminToken, method: "PUT", body: {
+    const put = await api("/api/admin/models/routing", { token: ownerToken, method: "PUT", body: {
       policies: [{ category: "chat", selection_mode: "manual", selected_model_id: chosen.id, fallback_model_id: null, enabled: true }],
       refresh: { enabled: true, runsPerDay: 3 },
     } });
     if (put.status !== 200) throw new Error(`ذخیره ${put.status} ${put.json?.detail ?? ""}`.trim());
-    const after = await api("/api/admin/models/routing", { token: adminToken });
+    const after = await api("/api/admin/models/routing", { token: ownerToken });
     const saved = (after.json?.policies ?? []).find(p => p.category === "chat");
     const persisted = saved?.selection_mode === "manual" && saved?.selected_model_id === chosen.id;
     // restore the previous policy
-    await api("/api/admin/models/routing", { token: adminToken, method: "PUT", body: {
+    await api("/api/admin/models/routing", { token: ownerToken, method: "PUT", body: {
       policies: [{ category: "chat", selection_mode: previousPolicy?.selection_mode ?? "auto", selected_model_id: previousPolicy?.selected_model_id ?? null, fallback_model_id: previousPolicy?.fallback_model_id ?? null, enabled: true }],
       refresh: { enabled: true, runsPerDay: 3 },
     } });
@@ -166,29 +286,29 @@ async function main() {
   let tempProviderId = "";
   let tempKeyId = "";
   await run("افزودن provider موقت", async () => {
-    const created = await api("/api/admin/providers", { token: adminToken, method: "POST", body: {
+    const created = await api("/api/admin/providers", { token: ownerToken, method: "POST", body: {
       providerName: `Smoke ${Date.now()}`, displayName: "Smoke Test", endpoint: "https://example.com/v1", apiType: "openai",
       enabled: true, key: `sk-smoke-${Date.now()}`,
     } });
     if (![200, 201].includes(created.status)) throw new Error(`ساخت ${created.status} ${created.json?.error ?? ""}`.trim());
     tempProviderId = created.json?.provider?.id ?? created.json?.id ?? "";
-    if (!tempProviderId) throw new Error("شناسهٔ provider برنگشت.");
-    return { reason: "provider موقت ساخته شد." };
+    const persisted = Boolean(tempProviderId);
+    return { ok: persisted, persisted, reason: persisted ? "provider موقت ساخته شد." : "شناسهٔ provider برنگشت." };
   });
 
   await run("افزودن کلید", async () => {
     if (!tempProviderId) throw new Error("provider موقت ساخته نشد.");
-    const added = await api("/api/admin/provider-keys", { token: adminToken, method: "POST", body: { providerId: tempProviderId, apiKey: `sk-smoke-${Date.now()}`, label: "smoke" } });
+    const added = await api("/api/admin/provider-keys", { token: ownerToken, method: "POST", body: { providerId: tempProviderId, apiKey: `sk-smoke-${Date.now()}`, label: "smoke" } });
     if (added.status !== 201) throw new Error(`افزودن ${added.status} ${added.json?.error ?? ""}`.trim());
     tempKeyId = added.json?.ids?.[0] ?? "";
-    const list = await api("/api/admin/provider-keys", { token: adminToken, raw: true });
+    const list = await api("/api/admin/provider-keys", { token: ownerToken });
     const leaked = list.text.includes("sk-smoke-");
     return { ok: Boolean(tempKeyId) && !leaked, persisted: Boolean(tempKeyId), reason: leaked ? "کلید خام در پاسخ API دیده شد." : "کلید رمزنگاری‌شده ثبت شد و کلید خام در پاسخ نبود." };
   });
 
   await run("تست کلید", async () => {
     if (!tempKeyId) throw new Error("کلیدی برای تست نیست.");
-    const test = await api(`/api/admin/provider-keys/${tempKeyId}/test`, { token: adminToken, method: "POST", body: {} });
+    const test = await api(`/api/admin/provider-keys/${tempKeyId}/test`, { token: ownerToken, method: "POST", body: {} });
     // A fake key must be reported as a bad key, not as a broken panel.
     const reason = String(test.json?.error ?? test.json?.status ?? test.json?.message ?? `HTTP ${test.status}`);
     const classified = /KEY_INVALID|UNAUTHORIZED|401|403|INVALID/i.test(reason) || test.status === 200;
@@ -197,9 +317,9 @@ async function main() {
 
   await run("غیرفعال‌کردن کلید", async () => {
     if (!tempKeyId) throw new Error("کلیدی برای غیرفعال‌کردن نیست.");
-    const patch = await api(`/api/admin/provider-keys/${tempKeyId}`, { token: adminToken, method: "PATCH", body: { status: "disabled" } });
+    const patch = await api(`/api/admin/provider-keys/${tempKeyId}`, { token: ownerToken, method: "PATCH", body: { status: "disabled" } });
     if (patch.status !== 200) throw new Error(`غیرفعال‌سازی ${patch.status}`);
-    const list = await api("/api/admin/provider-keys", { token: adminToken });
+    const list = await api("/api/admin/provider-keys", { token: ownerToken });
     const rows = Array.isArray(list.json?.keys) ? list.json.keys : Array.isArray(list.json) ? list.json : [];
     const row = rows.find(k => k.id === tempKeyId);
     const persisted = row ? row.status === "disabled" : false;
@@ -208,27 +328,23 @@ async function main() {
 
   await run("تازه‌سازی فهرست مدل‌ها", async () => {
     const started = Date.now();
-    const refresh = await api("/api/admin/models/discover", { token: adminToken, method: "POST", body: {} });
+    const refresh = await api("/api/admin/models/discover", { token: ownerToken, method: "POST", body: {}, timeoutMs: 120000 });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     if (refresh.status !== 200) throw new Error(`فهرست ${refresh.status} ${refresh.json?.error ?? ""}`.trim());
-    return { reason: `خواندن مدل‌ها انجام شد (${refresh.json?.discovered ?? 0} مدل، ${seconds} ثانیه).` };
+    return { ok: true, reason: `خواندن مدل‌ها انجام شد (${refresh.json?.discovered ?? 0} مدل، ${seconds} ثانیه).` };
   });
 
   // cleanup of the temp provider
   await run("پاک‌سازی provider موقت", async () => {
     if (!tempProviderId) return { skipped: true, reason: "provider موقتی ساخته نشد." };
-    const removed = await api(`/api/admin/providers/${tempProviderId}`, { token: adminToken, method: "DELETE" });
+    const removed = await api(`/api/admin/providers/${tempProviderId}`, { token: ownerToken, method: "DELETE" });
     const gone = removed.status === 204 || removed.status === 200;
     return { ok: gone, reason: gone ? "provider و کلیدش پاک شد." : `پاک‌سازی ${removed.status}` };
   });
 
   // ---- quota, packages --------------------------------------------------------------------------
-  let memberId = "";
   await run("تغییر سهمیه عضو", async () => {
-    const members = await api("/api/admin/members?limit=50", { token: adminToken });
-    const row = (members.json?.members ?? []).find(m => MEMBER.email.toLowerCase().startsWith((m.display_name ?? "").toLowerCase())) ?? members.json?.members?.[0];
-    memberId = row?.id ?? "";
-    if (!memberId) throw new Error("عضوی برای تغییر سهمیه پیدا نشد.");
+    if (!memberId) throw new Error("شناسهٔ عضو پیدا نشد.");
     const before = await api(`/api/admin/members/${memberId}/quota`, { token: adminToken });
     const old = before.json?.quota ?? null;
     const limit = (Number(old?.daily_token_limit) || 0) === 200000 ? 210000 : 200000;
@@ -249,7 +365,7 @@ async function main() {
   });
 
   await run("ذخیره بسته و قیمت", async () => {
-    const before = await api("/api/admin/billing/packages", { token: adminToken });
+    const before = await api("/api/admin/billing/packages", { token: ownerToken });
     const packages = before.json?.packages ?? [];
     const base = packages[0] ?? {};
     const probe = {
@@ -260,32 +376,121 @@ async function main() {
       active: base.active ?? true,
       sortOrder: Number(base.sort_order ?? 10),
     };
-    const put = await api("/api/admin/billing/packages", { token: adminToken, method: "PUT", body: { packages: [probe] } });
+    const put = await api("/api/admin/billing/packages", { token: ownerToken, method: "PUT", body: { packages: [probe] } });
     if (put.status !== 200) throw new Error(`ذخیره ${put.status} ${put.json?.error ?? ""}`.trim());
-    const after = await api("/api/admin/billing/packages", { token: adminToken });
+    const after = await api("/api/admin/billing/packages", { token: ownerToken });
     const saved = (after.json?.packages ?? []).find(p => p.code === probe.code);
     const persisted = Number(saved?.amount_minor) === Number(probe.amountMinor);
     if (packages.length) {
       const original = packages.map(p => ({ code: p.code, title: p.title, credits: p.credits, amountMinor: p.amount_minor, active: p.active, sortOrder: p.sort_order }));
-      await api("/api/admin/billing/packages", { token: adminToken, method: "PUT", body: { packages: original } });
+      await api("/api/admin/billing/packages", { token: ownerToken, method: "PUT", body: { packages: original } });
     }
     return { ok: persisted, persisted, reason: persisted ? "قیمت بسته ذخیره شد و بعد از خواندن دوباره ماند." : "قیمت بعد از خواندن دوباره برنگشت." };
   });
 
-  // ---- chat actions -----------------------------------------------------------------------------
+  // ---- notifications: credit + message, direct inbox, ticket reply ------------------------------
+  const unreadCount = async (token) => {
+    const res = await api("/api/inbox/unread", { token });
+    if (res.status !== 200 || typeof res.json?.unread !== "number") throw new Error(`شمارندهٔ نخوانده ${res.status} ${res.json?.error ?? ""}`.trim());
+    return res.json.unread;
+  };
+
+  await run("نوتیفیکیشن شارژ اعتبار با پیام", async () => {
+    if (!memberId || !memberToken || !adminToken) return { ok: false, reason: "نشست عضو یا ادمین نیست." };
+    const before = await unreadCount(memberToken);
+    const message = `پیام آزمایشی شارژ ${Date.now() % 100000}`;
+    const charge = await api("/api/admin/credits", { token: adminToken, method: "POST", body: { ownerId: memberId, amount: 5, note: "اسموک تست اعلان", message } });
+    if (charge.status !== 201) throw new Error(`شارژ ${charge.status} ${charge.json?.error ?? ""}`.trim());
+    if (charge.json?.messageSent !== true || !charge.json?.inboxMessageId) return { ok: false, reason: `پیام در صندوق ذخیره نشد (messageSent=${charge.json?.messageSent}).` };
+    const afterCharge = await unreadCount(memberToken);
+    const inbox = await api("/api/inbox", { token: memberToken });
+    const row = (inbox.json?.messages ?? []).find(m => m.id === charge.json.inboxMessageId);
+    const stored = row && row.title === "شارژ اعتبار" && String(row.body).includes(message) && !row.read_at;
+    const read = await api(`/api/inbox/${charge.json.inboxMessageId}/read`, { token: memberToken, method: "POST" });
+    const afterRead = await unreadCount(memberToken);
+    const ok = afterCharge === before + 1 && stored && read.status === 200 && afterRead === before;
+    return {
+      ok,
+      persisted: Boolean(stored),
+      reason: ok
+        ? `پیام شارژ در صندوق ثبت شد؛ شمارنده از ${before} به ${afterCharge} رسید و بعد از خواندن ${afterRead} شد.`
+        : `شمارنده قبل ${before}، بعد از شارژ ${afterCharge}، بعد از خواندن ${afterRead}؛ پیام ذخیره‌شده: ${Boolean(stored)}.`,
+    };
+  });
+
+  await run("نوتیفیکیشن پیام صندوق", async () => {
+    if (!memberId || !memberToken || !adminToken) return { ok: false, reason: "نشست عضو یا ادمین نیست." };
+    const before = await unreadCount(memberToken);
+    const title = `پیام مستقیم آزمایشی ${Date.now() % 100000}`;
+    const sent = await api("/api/admin/inbox", { token: adminToken, method: "POST", body: { recipientId: memberId, title, body: "متن آزمایشی پیام صندوق" } });
+    if (sent.status !== 201) throw new Error(`ارسال پیام ${sent.status} ${sent.json?.error ?? ""}`.trim());
+    const messageId = sent.json?.message?.id;
+    const afterSend = await unreadCount(memberToken);
+    const read = messageId ? await api(`/api/inbox/${messageId}/read`, { token: memberToken, method: "POST" }) : { status: 0 };
+    const afterRead = await unreadCount(memberToken);
+    const ok = Boolean(messageId) && afterSend === before + 1 && read.status === 200 && afterRead === before;
+    return { ok, persisted: Boolean(messageId), reason: ok ? `پیام صندوق شمارنده را از ${before} به ${afterSend} برد و خواندن به ${afterRead} برگرداند.` : `شمارنده قبل ${before}، بعد از پیام ${afterSend}، بعد از خواندن ${afterRead}؛ شناسه پیام ${messageId ?? "ندارد"}.` };
+  });
+
+  await run("نوتیفیکیشن پاسخ تیکت", async () => {
+    if (!memberToken || !adminToken) return { ok: false, reason: "نشست عضو یا ادمین نیست." };
+    const before = await unreadCount(memberToken);
+    const ticket = await api("/api/support/tickets", { token: memberToken, method: "POST", body: { subject: `اسموک تیکت ${Date.now() % 100000}`, body: "متن آزمایشی تیکت برای بررسی اعلان پاسخ." } });
+    if (ticket.status !== 201) throw new Error(`ساخت تیکت ${ticket.status} ${ticket.json?.error ?? ""}`.trim());
+    const ticketId = ticket.json?.ticket?.id;
+    const reply = await api(`/api/admin/inbox/${ticketId}/reply`, { token: adminToken, method: "POST", body: { body: "پاسخ آزمایشی تیکت برای اعلان عضو." } });
+    if (reply.status !== 201) throw new Error(`پاسخ تیکت ${reply.status} ${reply.json?.error ?? ""}`.trim());
+    const noticeId = reply.json?.inboxMessageId;
+    const afterReply = await unreadCount(memberToken);
+    const read = noticeId ? await api(`/api/inbox/${noticeId}/read`, { token: memberToken, method: "POST" }) : { status: 0 };
+    const afterRead = await unreadCount(memberToken);
+    const ok = Boolean(noticeId) && afterReply === before + 1 && read.status === 200 && afterRead === before;
+    return { ok, persisted: Boolean(noticeId), reason: ok ? `پاسخ تیکت در صندوق عضو ثبت شد؛ شمارنده از ${before} به ${afterReply} رسید و بعد از خواندن ${afterRead} شد.` : `پاسخ تیکت در صندوق ذخیره نشد یا شمارنده درست عوض نشد (قبل ${before}، بعد ${afterReply}، بعد از خواندن ${afterRead}).` };
+  });
+
+  await run("کلید Web Push روی سرور", async () => {
+    const vapid = await api("/api/push/vapid");
+    const ok = vapid.status === 200 && vapid.json?.configured === true && Boolean(vapid.json?.publicKey);
+    return { ok, reason: ok ? "کلید عمومی و خصوصی Web Push روی سرور تنظیم است." : `Web Push روی سرور تنظیم نیست (${vapid.status}).` };
+  });
+  await run("ارسال واقعی Web Push به مرورگر", async () => ({ skipped: true, reason: "نیاز به مرورگر واقعی با اجازهٔ اعلان دارد؛ تست خودکار فقط می‌تواند کلید و صندوق را بسنجد." }));
+
+  // ---- chat actions: member, admin and owner ----------------------------------------------------
   let conversationId = "";
-  await run("پیام چت و تولید دوباره", async () => {
+  await run("چت عضو، تولید دوباره", async () => {
     if (!memberToken) throw new Error("نشست عضو نیست.");
-    const first = await api("/api/v1/chat", { token: memberToken, method: "POST", body: { message: "در یک جمله بگو ۲+۲ چند است." } });
-    if (first.status !== 200) throw new Error(`چت ${first.status} ${first.json?.error ?? ""}`.trim());
+    const first = await api("/api/v1/chat", { token: memberToken, method: "POST", body: { message: "در یک جمله بگو ۲+۲ چند است." }, timeoutMs: 120000 });
+    if (first.status !== 200) return { ok: false, reason: `چت عضو ${errorReason(first.json, first.status)}` };
+    const firstText = String(first.json?.message ?? first.json?.text ?? "");
     conversationId = first.json.conversationId;
-    const again = await api("/api/v1/chat", { token: memberToken, method: "POST", body: { conversationId, regenerate: true } });
-    const ok = again.status === 200 && (Boolean(again.json?.text) || Boolean(again.json?.messageId));
-    return { ok, reason: ok ? "پاسخ آمد و تولید دوباره هم جواب داد." : `تولید دوباره ${again.status} ${again.json?.error ?? ""}`.trim() };
+    const again = await api("/api/v1/chat", { token: memberToken, method: "POST", body: { conversationId, regenerate: true }, timeoutMs: 120000 });
+    const againText = String(again.json?.message ?? again.json?.text ?? "");
+    const ok = firstText.trim().length > 0 && again.status === 200 && againText.trim().length > 0;
+    return { ok, reason: ok ? `عضو پاسخ گرفت (${firstText.slice(0, 30)}…) و تولید دوباره هم جواب داد.` : `تولید دوباره عضو ناموفق: ${again.status === 200 ? "پاسخ خالی بود" : errorReason(again.json, again.status)}` };
+  });
+
+  await run("چت ادمین", async () => {
+    if (!adminToken) return { ok: false, reason: "نشست ادمین نیست." };
+    const res = await api("/api/v1/chat", { token: adminToken, method: "POST", body: { message: "در یک جمله کوتاه بگو دستیار آماده است." }, timeoutMs: 120000 });
+    const text = String(res.json?.message ?? res.json?.text ?? "");
+    const conversation = res.json?.conversationId;
+    if (conversation) await api(`/api/v1/conversations/${conversation}`, { token: adminToken, method: "DELETE" });
+    const ok = res.status === 200 && text.trim().length > 0;
+    return { ok, reason: ok ? `ادمین پاسخ واقعی گرفت (${text.slice(0, 40)}…).` : `چت ادمین ناموفق: ${errorReason(res.json, res.status)}` };
+  });
+
+  await run("چت مالک", async () => {
+    if (!ownerToken) return { ok: false, reason: "نشست مالک نیست." };
+    const res = await api("/api/v1/chat", { token: ownerToken, method: "POST", body: { message: "در یک جمله کوتاه بگو سلام." }, timeoutMs: 120000 });
+    const text = String(res.json?.message ?? res.json?.text ?? "");
+    const conversation = res.json?.conversationId;
+    if (conversation) await api(`/api/v1/conversations/${conversation}`, { token: ownerToken, method: "DELETE" });
+    const ok = res.status === 200 && text.trim().length > 0;
+    return { ok, reason: ok ? `مالک پاسخ واقعی گرفت (${text.slice(0, 40)}…).` : `چت مالک ناموفق: ${errorReason(res.json, res.status)}` };
   });
 
   await run("تغییر نام گفتگو", async () => {
-    if (!conversationId) throw new Error("گفتگویی نیست.");
+    if (!conversationId) return { ok: false, reason: "گفتگویی ساخته نشد." };
     const title = `عنوان اسموک ${Date.now() % 10000}`;
     const patch = await api(`/api/v1/conversations/${conversationId}`, { token: memberToken, method: "PATCH", body: { title } });
     if (patch.status !== 200) throw new Error(`تغییر نام ${patch.status}`);
@@ -296,7 +501,7 @@ async function main() {
   });
 
   await run("بایگانی گفتگو", async () => {
-    if (!conversationId) throw new Error("گفتگویی نیست.");
+    if (!conversationId) return { ok: false, reason: "گفتگویی نیست." };
     const patch = await api(`/api/v1/conversations/${conversationId}`, { token: memberToken, method: "PATCH", body: { archived: true } });
     if (patch.status !== 200) throw new Error(`بایگانی ${patch.status}`);
     const list = await api("/api/v1/conversations?archived=true&limit=50", { token: memberToken });
@@ -325,7 +530,7 @@ async function main() {
     if (!imageFile) throw new Error("فایلی برای دانلود نیست.");
     const link = await api(`/api/v1/files/${imageFile.id}/download-url`, { token: memberToken });
     if (link.status !== 200) throw new Error(`لینک دانلود ${link.status}`);
-    const got = await fetch(link.json.url);
+    const got = await fetch(link.json.url, { headers: { "User-Agent": BROWSER_UA }, signal: timeoutSignal(60000) });
     return { ok: got.ok, reason: got.ok ? "لینک دانلود کار کرد." : `دانلود ${got.status}` };
   });
 
@@ -334,37 +539,46 @@ async function main() {
   await run("کپی پاسخ", async () => ({ skipped: true, reason: "کپی در کلیپ‌بورد مرورگر است و با API سنجیده نمی‌شود." }));
   await run("فشرده‌سازی عکس پیش از آپلود", async () => ({ skipped: true, reason: "فشرده‌سازی در مرورگر انجام می‌شود و در این اسموک سنجیده نمی‌شود." }));
 
-  // ---- provider smoke ---------------------------------------------------------------------------
+  // ---- real provider calls: chat, image and sound -----------------------------------------------
   await run("تست واقعی Cloudflare (چت)", async () => {
-    const providers = await api("/api/admin/providers", { token: adminToken });
+    const providers = await api("/api/admin/providers", { token: ownerToken });
     const rows = providers.json?.providers ?? [];
     const candidates = rows.filter(p => /cloudflare/i.test(p.providerName ?? ""));
     if (!candidates.length) throw new Error("provider کلادفلر ثبت نشده.");
     let last = null;
     for (const cf of candidates) {
-      const test = await api("/api/admin/models/test-call", { token: adminToken, method: "POST", body: { providerId: cf.id, model: "@cf/openai/gpt-oss-120b", message: "یک جملهٔ کوتاه بگو.", maxTokens: 128 } });
+      const test = await api("/api/admin/models/test-call", { token: ownerToken, method: "POST", body: { providerId: cf.id, model: "@cf/openai/gpt-oss-120b", message: "یک جملهٔ کوتاه بگو.", maxTokens: 128 }, timeoutMs: 120000 });
       last = test;
       const text = test.json?.answer ?? test.json?.text ?? "";
-      if (test.status === 200 && text) return { reason: `پاسخ واقعی آمد (${String(text).slice(0, 40)}…)` };
+      if (test.status === 200 && text) return { ok: true, reason: `پاسخ واقعی آمد (${String(text).slice(0, 40)}…).` };
     }
     const error = String(last?.json?.error ?? last?.status ?? "");
     const quota = /quota|limit|429/i.test(error);
     return { ok: false, reason: quota ? "سهمیه تمام است." : error === "NO_ACTIVE_KEY" ? "کلید فعالی برای Cloudflare چت نیست." : `کلید یا مدل خطا داد: ${error}` };
   });
 
-  await run("تست واقعی رسانه", async () => {
-    const media = await api("/api/admin/media-providers", { token: adminToken });
-    const rows = media.json?.providers ?? [];
-    if (!rows.length) return { ok: false, reason: "هیچ ارائه‌دهندهٔ رسانه‌ای ثبت نشده." };
+  await run("ساخت عکس (واقعی)", async () => {
+    if (!ownerToken) return { ok: false, reason: "نشست مالک نیست." };
+    return generateMedia(ownerToken, "image", "A simple red apple on a clean white background, minimal flat illustration", `smoke-image-${Date.now()}`);
+  });
+
+  await run("ساخت صدا (واقعی)", async () => {
+    if (!ownerToken) return { ok: false, reason: "نشست مالک نیست." };
+    return generateMedia(ownerToken, "music", "یک قطعهٔ کوتاه پیانو، آرام و ساده، پنج ثانیه", `smoke-sound-${Date.now()}`);
+  });
+
+  await run("تست ارائه‌دهنده‌های رسانه", async () => {
+    const media = await api("/api/admin/media-providers", { token: ownerToken });
+    const rows = (media.json?.providers ?? []).filter(p => p.enabled === true && Array.isArray(p.kinds) && p.kinds.length > 0);
+    if (!rows.length) return { ok: false, reason: "هیچ ارائه‌دهندهٔ رسانهٔ فعالی ثبت نشده." };
     const notes = [];
     let ok = true;
-    for (const provider of rows.slice(0, 4)) {
-      const test = await api(`/api/admin/media-providers/${provider.id}/test`, { token: adminToken, method: "POST", body: {} });
-      const error = String(test.json?.error ?? test.json?.detail ?? "");
-      if (test.status === 200) notes.push(`${provider.providerName}: سالم`);
-      else if (/quota|429|balance|limit/i.test(error)) notes.push(`${provider.providerName}: سهمیه تمام`);
-      else if (/کلید فعالی|NO_ACTIVE_KEY/i.test(error)) notes.push(`${provider.providerName}: کلید تنظیم نشده`);
-      else { notes.push(`${provider.providerName}: کلید خراب (${error.slice(0, 40)})`); ok = false; }
+    for (const provider of rows) {
+      const kind = provider.kinds[0];
+      const test = await api(`/api/admin/media-providers/${provider.id}/test`, { token: ownerToken, method: "POST", body: { kind }, timeoutMs: 120000 });
+      const detail = String(test.json?.detail ?? test.json?.error ?? "");
+      if (test.status === 200 && test.json?.ok === true) notes.push(`${provider.providerName} (${kind}): سالم`);
+      else { notes.push(`${provider.providerName} (${kind}): ناموفق ${errorReason(test.json, test.status)}${detail ? ` — ${detail.slice(0, 50)}` : ""}`); ok = false; }
     }
     return { ok, reason: notes.join(" · ") };
   });
@@ -379,22 +593,35 @@ async function main() {
 
   await run("ثبت‌نام", async () => ({ skipped: true, reason: "نیاز به ساخت حساب واقعی دارد؛ در اجرای خودکار رد می‌شود." }));
   await run("خروج", async () => {
-    const out = await fetch(`${SUPABASE_URL}/auth/v1/logout`, { method: "POST", headers: { apikey: ANON, Authorization: `Bearer ${adminToken}` } });
+    const out = await fetch(`${SUPABASE_URL}/auth/v1/logout`, { method: "POST", headers: { apikey: ANON, Authorization: `Bearer ${adminToken}`, "User-Agent": BROWSER_UA } });
     return { ok: out.ok || out.status === 204, reason: out.ok ? "نشست ادمین بسته شد." : `خروج ${out.status}` };
   });
 
   const finishedAt = new Date().toISOString();
   const passed = results.filter(r => r.ok && !r.skipped).length;
   const failed = results.filter(r => !r.ok && !r.skipped).length;
-  console.log(`\n${passed} سبز · ${failed} قرمز · ${results.length - passed - failed} ردشده`);
+  const skipped = results.length - passed - failed;
+  console.log(`\n${passed} سبز · ${failed} قرمز · ${skipped} ردشده`);
+  const failures = results.filter(r => !r.ok && !r.skipped);
+  if (failures.length) {
+    console.log("شکست‌ها:");
+    for (const item of failures) console.log(` - ${item.name}: ${item.reason}`);
+  }
 
   // The admin token was just revoked, so log in again to save the report.
-  const fresh = await login(ADMIN);
-  const saved = await api("/api/admin/smoke", { token: fresh, method: "POST", body: { startedAt, finishedAt, target: BASE, results } });
-  if (saved.status !== 201) console.error("ذخیرهٔ نتیجه در پنل ناموفق بود:", saved.status, saved.json?.error ?? "");
-  else console.log("نتیجه در صفحهٔ سلامت ثبت شد.");
+  try {
+    const fresh = await login(OWNER);
+    const saved = await api("/api/admin/smoke", { token: fresh, method: "POST", body: { startedAt, finishedAt, target: BASE, results } });
+    if (saved.status !== 201) {
+      console.error("ذخیرهٔ نتیجه در پنل ناموفق بود:", saved.status, saved.json?.error ?? "");
+      process.exitCode = 1;
+    } else console.log("نتیجه در صفحهٔ سلامت ثبت شد.");
+  } catch (error) {
+    console.error("ذخیرهٔ نتیجه در پنل ناموفق بود:", error?.message ?? error);
+    process.exitCode = 1;
+  }
 
-  if (failed > 0) process.exitCode = 1;
+  if (failed > 0 || passed === 0) process.exitCode = 1;
 }
 
 main().catch(error => {

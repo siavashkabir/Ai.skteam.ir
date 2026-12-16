@@ -195,18 +195,34 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
     return c.json({ workspace: created }, 201);
   });
 
+  const unreadFor = async (client: { from: (table: string) => any }): Promise<number> => {
+    const { count, error } = await client.from("inbox_messages").select("id", { count: "exact", head: true }).is("read_at", null);
+    return error ? 0 : Number(count ?? 0);
+  };
+
   app.get("/api/inbox", async c => {
     const session = await requireMember(c);
     const { data, error } = await session.client.from("inbox_messages").select("id,sender_id,sender_kind,title,body,read_at,created_at").order("created_at", { ascending: false }).limit(100);
     if (error) return c.json({ error: "INBOX_READ_FAILED" }, 502);
-    return c.json({ messages: data ?? [] });
+    const messages = data ?? [];
+    const unread = await unreadFor(session.client);
+    return c.json({ messages, unread });
+  });
+
+  // Lightweight counter for the bell and the sidebar badge, refreshed by the panel.
+  app.get("/api/inbox/unread", async c => {
+    const session = await requireMember(c);
+    const unread = await unreadFor(session.client);
+    c.header("Cache-Control", "no-store");
+    return c.json({ unread });
   });
 
   app.post("/api/inbox/:id/read", async c => {
     const session = await requireMember(c);
     const { data, error } = await session.client.from("inbox_messages").update({ read_at: new Date().toISOString() }).eq("id", c.req.param("id")).select("id,read_at").maybeSingle();
     if (error || !data) return c.json({ error: "INBOX_MESSAGE_NOT_FOUND" }, 404);
-    return c.json({ message: data });
+    const unread = await unreadFor(session.client);
+    return c.json({ message: data, unread });
   });
 
   app.get("/api/usage", async c => {

@@ -2,9 +2,13 @@ import type { Hono } from "hono";
 import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin, requireMember } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
+import { notifyMember } from "./push/notifyMember";
+import { sendPushToOwner } from "./push/sendPush";
 
 const PACKAGE_FIELDS = "code,title,credits,amount_minor,currency,active,sort_order,updated_at";
-const TICKET_STATUSES = new Set(["open", "pending", "closed"]);
+// The database check constraint allows open, answered and closed.
+const TICKET_STATUSES = new Set(["open", "answered", "closed"]);
+const normalizeTicketStatus = (value: string) => value === "pending" ? "answered" : value;
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -164,10 +168,10 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data, error } = await svc
       .from("support_tickets")
-      .insert({ owner_id: session.user.id, subject, body: message, status: "open", priority: "normal" })
+      .insert({ owner_id: session.user.id, subject, body: message, status: "open" })
       .select("*")
       .single();
-    if (error || !data) return c.json({ error: "TICKET_CREATE_FAILED" }, 502);
+    if (error || !data) return c.json({ error: "TICKET_CREATE_FAILED", detail: error?.message }, 502);
     return c.json({ ticket: data }, 201);
   });
 
@@ -204,15 +208,15 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "INVALID_TICKET" }, 400);
     const body = await readBody(c);
-    const status = typeof body.status === "string" ? body.status : "";
+    const status = normalizeTicketStatus(typeof body.status === "string" ? body.status : "");
     if (!TICKET_STATUSES.has(status)) return c.json({ error: "INVALID_TICKET_STATUS" }, 400);
     const { data, error } = await auth.client
       .from("support_tickets")
-      .update({ status, updated_at: new Date().toISOString() })
+      .update({ status })
       .eq("id", id)
       .select("*")
       .maybeSingle();
-    if (error) return c.json({ error: "TICKET_UPDATE_FAILED" }, 502);
+    if (error) return c.json({ error: "TICKET_UPDATE_FAILED", detail: error.message }, 502);
     if (!data) return c.json({ error: "TICKET_NOT_FOUND" }, 404);
     return c.json({ ticket: data });
   });
@@ -246,7 +250,7 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
     if (!message) return c.json({ error: "EMPTY_REPLY" }, 400);
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
-    const { data: ticket } = await svc.from("support_tickets").select("id,status").eq("id", id).maybeSingle();
+    const { data: ticket } = await svc.from("support_tickets").select("id,status,owner_id,subject").eq("id", id).maybeSingle();
     if (!ticket) return c.json({ error: "TICKET_NOT_FOUND" }, 404);
 
     const { data: saved, error } = await svc
@@ -256,17 +260,28 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
       .single();
     if (error || !saved) return c.json({ error: "TICKET_REPLY_FAILED" }, 502);
 
-    const nextStatus = TICKET_STATUSES.has(body.status) ? body.status : "pending";
+    const requestedStatus = normalizeTicketStatus(typeof body.status === "string" ? body.status : "");
+    const nextStatus = TICKET_STATUSES.has(requestedStatus) ? requestedStatus : "answered";
     await svc
       .from("support_tickets")
       .update({ status: nextStatus, reply: message, replied_at: new Date().toISOString() })
       .eq("id", id);
+    // The member gets the same inbox row and push as a direct admin message.
+    const notice = await notifyMember(svc, {
+      recipientId: String(ticket.owner_id),
+      senderId: auth.user.id,
+      senderKind: "admin",
+      title: `پاسخ تیکت: ${String(ticket.subject ?? "پشتیبانی").slice(0, 120)}`,
+      body: message,
+      url: "/inbox",
+      tag: `ticket-${id}`,
+    });
     await auth.client.from("audit_logs").insert({
       actor_id: auth.user.id,
       action: "admin.ticket.reply",
-      metadata: { ticket_id: id, status: nextStatus },
+      metadata: { ticket_id: id, status: nextStatus, inbox_message_id: notice.inboxMessageId, push_sent: notice.pushSent },
     });
-    return c.json({ message: saved, status: nextStatus }, 201);
+    return c.json({ message: saved, status: nextStatus, inboxMessageId: notice.inboxMessageId, pushSent: notice.pushSent }, 201);
   });
 
   // ---- Member side of the same thread ------------------------------------------------------------
@@ -345,11 +360,16 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
     if (!rows.length) return c.json({ sent: 0, recipients: 0 }, 201);
     const { error } = await svc.from("inbox_messages").insert(rows);
     if (error) return c.json({ error: "BROADCAST_SEND_FAILED" }, 502);
+    // Best effort push to every member that allowed notifications; the inbox rows already exist.
+    const pushes = await Promise.all(rows.slice(0, 300).map((row) =>
+      sendPushToOwner(svc, row.recipient_id, { title, body: message.slice(0, 300), url: "/inbox", tag: "broadcast" }).catch(() => 0),
+    ));
+    const pushSent = pushes.reduce((sum, count) => sum + count, 0);
     await auth.client.from("audit_logs").insert({
       actor_id: auth.user.id,
       action: "admin.broadcast.send",
-      metadata: { recipients: rows.length },
+      metadata: { recipients: rows.length, push_sent: pushSent },
     });
-    return c.json({ sent: rows.length, recipients: rows.length }, 201);
+    return c.json({ sent: rows.length, recipients: rows.length, pushSent }, 201);
   });
 }

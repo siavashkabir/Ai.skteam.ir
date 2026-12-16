@@ -10,7 +10,7 @@ type ThreadMessage = { id: string; author_kind: "member" | "admin"; body: string
 const LABELS: Record<Language, Record<string, string>> = {
   fa: {
     title: "صندوق پیام مدیر", lead: "تیکت‌های پشتیبانی و پیام‌های مستقیم اعضا. روی هر تیکت بزن تا گفت‌وگوی کامل را ببینی و جواب بدهی.",
-    tickets: "تیکت‌های پشتیبانی", messages: "پیام‌های ارسالی", open: "باز", pending: "در انتظار", closed: "بسته",
+    tickets: "تیکت‌های پشتیبانی", messages: "پیام‌های ارسالی", open: "باز", pending: "پاسخ داده شده", closed: "بسته",
     empty: "چیزی برای نمایش نیست.", loading: "در حال بارگذاری…", failed: "خواندن صندوق انجام نشد.",
     broadcast: "پیام همگانی", broadcastTitle: "موضوع", broadcastBody: "متن پیام", send: "ارسال به همهٔ اعضا",
     sent: "پیام همگانی ارسال شد.", sendFailed: "ارسال انجام نشد.", close: "بستن تیکت", reopen: "بازکردن دوباره",
@@ -20,7 +20,7 @@ const LABELS: Record<Language, Record<string, string>> = {
   },
   en: {
     title: "Admin inbox", lead: "Support tickets and direct member messages. Open a ticket to read the full thread and answer.",
-    tickets: "Support tickets", messages: "Sent messages", open: "Open", pending: "Pending", closed: "Closed",
+    tickets: "Support tickets", messages: "Sent messages", open: "Open", pending: "Answered", closed: "Closed",
     empty: "Nothing to show.", loading: "Loading…", failed: "The inbox could not be loaded.",
     broadcast: "Broadcast", broadcastTitle: "Subject", broadcastBody: "Message", send: "Send to all members",
     sent: "The broadcast was sent.", sendFailed: "Sending failed.", close: "Close ticket", reopen: "Reopen",
@@ -30,7 +30,7 @@ const LABELS: Record<Language, Record<string, string>> = {
   },
   tr: {
     title: "Yönetici gelen kutusu", lead: "Destek talepleri ve doğrudan üye mesajları. Bir talebi açıp tüm yazışmayı görün ve yanıtlayın.",
-    tickets: "Destek talepleri", messages: "Gönderilen mesajlar", open: "Açık", pending: "Bekliyor", closed: "Kapalı",
+    tickets: "Destek talepleri", messages: "Gönderilen mesajlar", open: "Açık", pending: "Yanıtlandı", closed: "Kapalı",
     empty: "Gösterilecek bir şey yok.", loading: "Yükleniyor…", failed: "Gelen kutusu yüklenemedi.",
     broadcast: "Toplu mesaj", broadcastTitle: "Konu", broadcastBody: "Mesaj", send: "Tüm üyelere gönder",
     sent: "Toplu mesaj gönderildi.", sendFailed: "Gönderim başarısız.", close: "Talebi kapat", reopen: "Yeniden aç",
@@ -79,7 +79,7 @@ export default function AdminInbox({ language }: { language: Language }) {
     setThreadState("idle");
   }, []);
 
-  const setStatus = async (id: string, status: "open" | "pending" | "closed") => {
+  const setStatus = async (id: string, status: "open" | "answered" | "closed") => {
     const response = await authenticatedFetch(`/api/admin/inbox/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
     setNotice(response.ok ? t("statusSaved") : t("statusFailed"));
     if (response.ok) {
@@ -114,7 +114,7 @@ export default function AdminInbox({ language }: { language: Language }) {
     setBusy(false);
   };
 
-  const statusLabel = (status?: string) => status === "closed" ? t("closed") : status === "pending" ? t("pending") : t("open");
+  const statusLabel = (status?: string) => status === "closed" ? t("closed") : status === "answered" || status === "pending" ? t("pending") : t("open");
 
   if (openId) {
     return (
@@ -139,9 +139,9 @@ export default function AdminInbox({ language }: { language: Language }) {
                 {thread.ticket.created_at && <small>{new Date(thread.ticket.created_at).toLocaleString(locale)}</small>}
                 <label className="ticket-status">
                   <span>{t("status")}</span>
-                  <select value={thread.ticket.status ?? "open"} onChange={event => void setStatus(thread.ticket.id, event.target.value as "open" | "pending" | "closed")}>
+                  <select value={thread.ticket.status === "pending" ? "answered" : (thread.ticket.status ?? "open")} onChange={event => void setStatus(thread.ticket.id, event.target.value as "open" | "answered" | "closed")}>
                     <option value="open">{t("open")}</option>
-                    <option value="pending">{t("pending")}</option>
+                    <option value="answered">{t("pending")}</option>
                     <option value="closed">{t("closed")}</option>
                   </select>
                 </label>

@@ -13,6 +13,7 @@ import { ASSISTANT_DEFAULTS } from "./lib/assistantDefaults";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { listProviderModels } from "./providers/modelList";
 import { ROUTING_CATEGORIES, normalizeCategory, type RoutingCategory } from "./lib/categories";
+import { notifyMember } from "./push/notifyMember";
 
 const BUILTIN_PROVIDERS = [
   "Cloudflare", "DeepSeek", "Gemini", "Groq", "HuggingFace", "Mistral", "OpenRouter", "SambaNova", "xAI/Grok", "Apinex",
@@ -640,10 +641,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const title = typeof reqBody?.title === "string" ? reqBody.title.trim() : "";
     const body = typeof reqBody?.body === "string" ? reqBody.body.trim() : "";
     if (!recipientId || !title || !body) return c.json({ error: "INVALID_MESSAGE" }, 400);
-    const { data, error } = await auth.client.from("inbox_messages").insert({ recipient_id: recipientId, sender_id: auth.user.id, sender_kind: "admin", title, body }).select("id,recipient_id,title,created_at").limit(1).single();
-    if (error || !data) return c.json({ error: "INBOX_SEND_FAILED" }, 502);
-    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: recipientId, action: "admin.inbox.send", metadata: { message_id: data.id } });
-    return c.json({ message: data }, 201);
+    const svc = createServiceRoleClient();
+    const sender = svc ?? auth.client;
+    const notice = await notifyMember(sender, { recipientId, senderId: auth.user.id, senderKind: "admin", title, body, url: "/inbox" });
+    if (!notice.inboxMessageId) return c.json({ error: "INBOX_SEND_FAILED" }, 502);
+    const { data } = await auth.client.from("inbox_messages").select("id,recipient_id,title,created_at").eq("id", notice.inboxMessageId).maybeSingle();
+    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: recipientId, action: "admin.inbox.send", metadata: { message_id: notice.inboxMessageId, push_sent: notice.pushSent } });
+    return c.json({ message: data ?? { id: notice.inboxMessageId, recipient_id: recipientId, title }, pushSent: notice.pushSent }, 201);
   });
 
   app.get("/api/admin/members/:userId/conversations", async c => {
@@ -676,22 +680,19 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     if (error || !data) return c.json({ error: "CREDIT_ADJUSTMENT_FAILED" }, 502);
     let inboxMessageId: string | null = null;
     let messageSent = true;
+    let pushSent = 0;
     if (message) {
       const title = amount > 0 ? "شارژ اعتبار" : "کسر اعتبار";
       const body = `مبلغ: ${amount > 0 ? "+" : "−"}${Math.abs(amount).toLocaleString("fa-IR")} اعتبار\n\n${message}`;
       const svc = createServiceRoleClient();
       const writer = svc ?? auth.client;
-      const { data: inboxRow, error: inboxError } = await writer
-        .from("inbox_messages")
-        .insert({ recipient_id: ownerId, sender_id: auth.user.id, sender_kind: "admin", title, body })
-        .select("id")
-        .limit(1)
-        .single();
-      if (inboxError || !inboxRow) messageSent = false;
-      else inboxMessageId = inboxRow.id as string;
+      const notice = await notifyMember(writer, { recipientId: ownerId, senderId: auth.user.id, senderKind: "admin", title, body, url: "/inbox", tag: "credit" });
+      inboxMessageId = notice.inboxMessageId;
+      pushSent = notice.pushSent;
+      if (!inboxMessageId) messageSent = false;
     }
-    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: ownerId, action: "admin.credits.adjust", metadata: { ledger_id: data.id, amount, message: message || null, inbox_message_id: inboxMessageId } });
-    return c.json({ entry: data, messageSent, inboxMessageId }, 201);
+    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: ownerId, action: "admin.credits.adjust", metadata: { ledger_id: data.id, amount, message: message || null, inbox_message_id: inboxMessageId, push_sent: pushSent } });
+    return c.json({ entry: data, messageSent, inboxMessageId, pushSent }, 201);
   });
 
   app.get("/api/admin/orders", async c => {
