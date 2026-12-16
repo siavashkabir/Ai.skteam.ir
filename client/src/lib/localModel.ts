@@ -2,7 +2,7 @@
 import { DEFAULT_LOCAL_MODEL_ID, findModel, safeSourceBase, type LocalErrorCode } from "./localModels";
 import { downloadModel, modelStatus, verifyStoredModel } from "./modelStore";
 
-export { LOCAL_ERROR_FA, LOCAL_MODELS, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase } from "./localModels";
+export { LOCAL_ERROR_FA, LOCAL_MODELS, allLocalModels, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase, readCustomModels, saveCustomModel, removeCustomModel } from "./localModels";
 
 export type LocalSupport = {
   supported: boolean;
@@ -79,21 +79,37 @@ export async function createLocalEngine(modelId: string, onProgress: ProgressCal
   let module: {
     CreateMLCEngine: (model: string, options?: {
       initProgressCallback?: (report: { progress?: number; text?: string }) => void;
-      appConfig?: { useIndexedDBCache?: boolean };
+      appConfig?: { useIndexedDBCache?: boolean; model_list?: Array<{ model: string; model_id: string; model_lib: string }> };
     }) => Promise<{
       chat: { completions: { create: (request: { messages: LocalMessage[]; stream: true; temperature?: number; max_tokens?: number }) => Promise<AsyncIterable<{ choices: Array<{ delta?: { content?: string } }> }>> } };
       unload?: () => Promise<void>;
     }>;
+    prebuiltAppConfig?: { model_list?: Array<{ model_id?: string; model_lib?: string }> };
   };
   try {
     module = await import(/* @vite-ignore */ url) as typeof module;
   } catch {
     throw new Error("MODEL_SOURCE_UNREACHABLE");
   }
-  const load = async (useIndexedDBCache: boolean) => module.CreateMLCEngine(model.id, {
-    appConfig: { useIndexedDBCache },
-    initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال آماده‌سازی مدل…"),
-  });
+  // A repository may hold weights/config only. Use a prebuilt WebLLM wasm library with the same model id.
+  const prebuiltLib = model.sourceBase && !model.modelLib
+    ? module.prebuiltAppConfig?.model_list?.find(entry => entry.model_id === model.id)?.model_lib ?? ""
+    : "";
+  const customLib = model.modelLib || prebuiltLib;
+  if (model.sourceBase && !customLib) throw new Error("MODEL_LIB_MISSING");
+  const load = async (useIndexedDBCache: boolean) => {
+    // A custom GitHub MLC model needs its own model record: weights URL and compiled wasm library.
+    const appConfig = model.sourceBase && customLib
+      ? {
+          useIndexedDBCache,
+          model_list: [{ model: model.sourceBase.replace(/\/+$/, ""), model_id: model.id, model_lib: customLib }],
+        }
+      : { useIndexedDBCache };
+    return module.CreateMLCEngine(model.id, {
+      appConfig,
+      initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال آماده‌سازی مدل…"),
+    });
+  };
 
   onProgress(0, "در حال آماده‌سازی موتور محلی…");
   let engine;

@@ -29,6 +29,8 @@ export interface Env {
   /** Optional GitHub OAuth app. Without both values the member connects with a token instead. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /** Optional server token for public model search/inspect, so shared egress IPs do not hit the anonymous limit. */
+  GITHUB_TOKEN?: string;
   /** Public origin used for OAuth redirects. */
   APP_ORIGIN?: string;
   /** Web Push: the public key is safe to ship; the private key is a Cloudflare secret. */

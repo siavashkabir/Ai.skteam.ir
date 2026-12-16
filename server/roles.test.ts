@@ -31,7 +31,8 @@ describe("role from the database", () => {
     expect(admin.kind).toBe("admin");
     expect(admin.text).toBe("متن پرامپت مدیر.");
     expect(admin.scope).toContain("سلامت جنسی");
-    expect(admin.scope).toContain("بالای ۴۰ سال");
+    // The admin scope never gets the age/audience line; only the owner profile owns that field.
+    expect(admin.scope).not.toContain("بالای ۴۰ سال");
     expect(member.kind).toBe("member");
     expect(member.text).toBe("متن پرامپت عضو.");
     expect(member.scope).not.toContain("سلامت جنسی");

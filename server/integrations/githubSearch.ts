@@ -127,3 +127,164 @@ export async function searchGithubRepos(
   cache.set(key, { at: Date.now(), value });
   return value;
 }
+
+// ---- light model repositories for the "model on this device" card ------------------------------
+
+export type GithubModelRow = {
+  fullName: string;
+  label: string;
+  description: string;
+  stars: number;
+  sizeKb: number;
+  language: string | null;
+  htmlUrl: string;
+  defaultBranch: string;
+  updatedAt: string | null;
+  modelId: string;
+  downloadMb: number;
+  ramGb: number;
+  isMlc: boolean;
+};
+
+type GithubSearchRepoJson = GithubRepoJson & {
+  description?: string | null;
+  stargazers_count?: number;
+  size?: number;
+  updated_at?: string | null;
+};
+
+export function mapModelRepo(row: GithubSearchRepoJson): GithubModelRow | null {
+  const fullName = String(row.full_name ?? "").trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) return null;
+  const name = fullName.split("/")[1] ?? "";
+  const description = typeof row.description === "string" ? row.description.trim().slice(0, 240) : "";
+  const haystack = `${name} ${description}`.toLowerCase();
+  if (!/(mlc|webllm|web-llm|gguf|llm|qwen|llama|phi|gemma|mistral)/.test(haystack)) return null;
+  const sizeKb = Math.max(0, Number(row.size ?? 0) || 0);
+  return {
+    fullName,
+    label: name,
+    description,
+    stars: Math.max(0, Number(row.stargazers_count ?? 0) || 0),
+    sizeKb,
+    language: typeof row.language === "string" && row.language.trim() ? row.language.trim() : null,
+    htmlUrl: String(row.html_url ?? `https://github.com/${fullName}`),
+    defaultBranch: String(row.default_branch ?? "main"),
+    updatedAt: row.updated_at ?? row.pushed_at ?? null,
+    modelId: name,
+    downloadMb: Math.max(1, Math.round(sizeKb / 1024)),
+    ramGb: 4,
+    isMlc: /(mlc|webllm|web-llm)/.test(haystack),
+  };
+}
+
+export type GithubModelSearchResult =
+  | { ok: true; models: GithubModelRow[] }
+  | { ok: false; status: number; message: string };
+
+const modelCache = new Map<string, { at: number; value: GithubModelSearchResult }>();
+
+export function clearModelCache(): void {
+  modelCache.clear();
+}
+
+/** Searches public GitHub repositories for light local-model projects (MLC / WebLLM / small LLMs). */
+export async function searchGithubModels(
+  fetcher: Fetcher,
+  query: string,
+  perPage = 12,
+  token = "",
+): Promise<GithubModelSearchResult> {
+  const clean = query.trim().slice(0, 80);
+  const key = clean.toLowerCase();
+  const hit = modelCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  const q = clean ? `${clean} in:name,description` : "mlc-llm OR web-llm OR MLC model in:name,description";
+  const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${Math.max(5, Math.min(20, perPage))}`;
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Ai.Skteam-LocalModelSearch",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+  } catch {
+    return { ok: false, status: 0, message: "GITHUB_UNREACHABLE" };
+  }
+  if (response.status === 403 || response.status === 429) {
+    return { ok: false, status: response.status, message: "GITHUB_RATE_LIMITED" };
+  }
+  if (!response.ok) return { ok: false, status: response.status, message: `GITHUB_${response.status}` };
+  const payload = (await response.json().catch(() => null)) as { items?: GithubSearchRepoJson[] } | null;
+  if (!payload || !Array.isArray(payload.items)) return { ok: false, status: 502, message: "GITHUB_BAD_ANSWER" };
+  const seen = new Set<string>();
+  const models: GithubModelRow[] = [];
+  for (const item of payload.items) {
+    const row = mapModelRepo(item);
+    if (!row) continue;
+    const keyRow = row.fullName.toLowerCase();
+    if (seen.has(keyRow)) continue;
+    seen.add(keyRow);
+    models.push(row);
+  }
+  // MLC/WebLLM repositories first, then the most starred.
+  models.sort((a, b) => Number(b.isMlc) - Number(a.isMlc) || b.stars - a.stars);
+  const value: GithubModelSearchResult = { ok: true, models: models.slice(0, perPage) };
+  modelCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+export type GithubModelInspect =
+  | { ok: true; fullName: string; branch: string; sourceBase: string; modelLib: string; configPath: string; wasmPath: string }
+  | { ok: false; status: number; message: string };
+
+type GithubTreeJson = { tree?: Array<{ path?: string; type?: string }>; truncated?: boolean };
+
+/**
+ * Reads a repository tree and returns the MLC config folder and wasm library URL.
+ * The files are served through the panel proxy, so they stay reachable from Iran.
+ */
+export async function inspectGithubModel(
+  fetcher: Fetcher,
+  fullName: string,
+  branch: string,
+  origin: string,
+  token = "",
+): Promise<GithubModelInspect> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) return { ok: false, status: 400, message: "INVALID_REPO" };
+  const safeBranch = (branch || "main").trim().slice(0, 80) || "main";
+  let response: Response;
+  try {
+    response = await fetcher(`https://api.github.com/repos/${fullName}/git/trees/${encodeURIComponent(safeBranch)}?recursive=1`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Ai.Skteam-LocalModelSearch",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+  } catch {
+    return { ok: false, status: 0, message: "GITHUB_UNREACHABLE" };
+  }
+  if (!response.ok) return { ok: false, status: response.status, message: `GITHUB_${response.status}` };
+  const payload = (await response.json().catch(() => null)) as GithubTreeJson | null;
+  const paths = (payload?.tree ?? []).map(item => String(item.path ?? "")).filter(Boolean);
+  const configPath = paths.filter(path => path.endsWith("mlc-chat-config.json")).sort((a, b) => a.split("/").length - b.split("/").length)[0];
+  if (!configPath) return { ok: false, status: 422, message: "NOT_MLC_MODEL" };
+  const wasmPath = paths
+    .filter(path => path.endsWith(".wasm"))
+    .sort((a, b) => {
+      const score = (path: string) => (path.includes("webgpu") ? 2 : 0) + (path.toLowerCase().includes("mlc") ? 1 : 0);
+      return score(b) - score(a) || a.length - b.length;
+    })[0] ?? "";
+  const dir = configPath.includes("/") ? configPath.slice(0, configPath.lastIndexOf("/")) : "";
+  const originBase = `${origin.replace(/\/+$/, "")}/api/local-model/gh/${fullName}/resolve/${encodeURIComponent(safeBranch)}`;
+  const base = `${originBase}${dir ? `/${dir}` : ""}/`;
+  // A repository may hold weights/config only; the client then falls back to a prebuilt wasm
+  // library from WebLLM with the same model id.
+  const modelLib = wasmPath ? `${originBase}/${wasmPath}` : "";
+  return { ok: true, fullName, branch: safeBranch, sourceBase: base, modelLib, configPath, wasmPath };
+}

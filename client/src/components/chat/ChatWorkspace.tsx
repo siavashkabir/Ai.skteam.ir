@@ -15,7 +15,8 @@ import LocalModelPanel from "./LocalModelPanel";
 import ShareDialog from "./ShareDialog";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
-import { nextStep, prefersReducedMotion, splitStep } from "@/lib/typewriter";
+import { useTypewriter } from "@/lib/useTypewriter";
+import { useSessionState } from "@/lib/persistentState";
 import { isNearBottom } from "@/lib/scroll";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 
@@ -156,7 +157,8 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const [voiceReady, setVoiceReady] = useState(true);
   const [mountedAt] = useState(() => Date.now());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [draft, setDraft] = useState("");
+  // The half-written message survives leaving the chat for another page or opening the mobile menu.
+  const [draft, setDraft] = useSessionState<string>("sk-chat-draft", "");
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [sending, setSending] = useState(false);
@@ -200,37 +202,12 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   activeIdRef.current = activeId;
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
-  // The typing effect: text arrives in pieces and is shown a few characters at a time.
-  const typeQueueRef = useRef("");
-  const typeTimerRef = useRef<number | null>(null);
-  const stopTyping = useCallback(() => {
-    if (typeTimerRef.current !== null) { window.clearInterval(typeTimerRef.current); typeTimerRef.current = null; }
-  }, []);
+  // One typing queue for the server chat and the local model: whole characters, never a dump.
   const reveal = useCallback((id: string, text: string) => {
     if (!text) return;
     setMessages(current => current.map(row => row.id === id ? { ...row, text: row.text + text } : row));
   }, []);
-  const startTyping = useCallback((id: string) => {
-    if (typeTimerRef.current !== null) return;
-    const reduced = prefersReducedMotion();
-    typeTimerRef.current = window.setInterval(() => {
-      const queue = typeQueueRef.current;
-      if (!queue) { stopTyping(); return; }
-      // Whole characters only, so a letter or an emoji is never split and never repeats.
-      const { step, rest } = splitStep(queue, nextStep(Array.from(queue).length, reduced));
-      if (!step) { stopTyping(); return; }
-      typeQueueRef.current = rest;
-      reveal(id, step);
-      if (!rest) stopTyping();
-    }, reduced ? 16 : 22);
-  }, [reveal, stopTyping]);
-  const flushTyping = useCallback((id: string) => {
-    const rest = typeQueueRef.current;
-    typeQueueRef.current = "";
-    stopTyping();
-    reveal(id, rest);
-  }, [reveal, stopTyping]);
-  useEffect(() => () => { stopTyping(); typeQueueRef.current = ""; }, [stopTyping]);
+  const { push: pushTyping, flush: flushTyping, clear: clearTyping, wait: waitTyping } = useTypewriter(reveal);
 
   const errorText = useCallback((code: string) => CHAT_ERROR_FA[code] ?? CHAT_ERROR_FA.GENERIC, []);
 
@@ -348,8 +325,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const [creatingChat, setCreatingChat] = useState(false);
   const newChat = useCallback(async () => {
     abortRef.current?.abort();
-    typeQueueRef.current = "";
-    stopTyping();
+    clearTyping();
     setModelWarning(false);
     setSidebarOpen(false);
     setMenuOpen(false);
@@ -392,7 +368,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     } finally {
       setCreatingChat(false);
     }
-  }, [creatingChat, stopTyping, t]);
+  }, [clearTyping, creatingChat, t]);
 
   // A global search result can open one conversation, also when the chat page mounts afterwards.
   useEffect(() => {
@@ -460,9 +436,10 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     const controller = new AbortController();
     abortRef.current = controller;
     let answered = false;
+    let finished = false;
+    let finalMessageId: string | null = null;
     const streamingId = `a-${Date.now()}`;
-    typeQueueRef.current = "";
-    stopTyping();
+    clearTyping();
     setSending(true);
     setMessages(current => [...current, { id: streamingId, role: "assistant", text: "" }]);
     try {
@@ -472,24 +449,29 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         signal: controller.signal,
         onEvent: event => {
           if (event.type === "start") { setActiveId(event.conversationId); activeIdRef.current = event.conversationId; }
-          else if (event.type === "delta") { typeQueueRef.current += event.text; startTyping(streamingId); }
+          else if (event.type === "delta") { pushTyping(streamingId, event.text); }
           else if (event.type === "done") {
             answered = true;
-            flushTyping(streamingId);
-            setMessages(current => finishStream(current, streamingId, { messageId: event.messageId }));
+            finished = true;
+            finalMessageId = event.messageId ?? null;
           } else if (event.type === "error") {
-            typeQueueRef.current = "";
-            stopTyping();
+            clearTyping();
             setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(event.error) }));
           }
         },
       });
+      // The stream ended, but the typing queue keeps running until the last character is shown.
+      if (finished) {
+        await waitTyping();
+        setMessages(current => finishStream(current, streamingId, { messageId: finalMessageId }));
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         // The member stopped the answer: keep what arrived and show it as partial, with no error.
         flushTyping(streamingId);
         setMessages(current => current.map(m => m.id === streamingId ? { ...m, partial: true } : m).filter(m => m.text || m.id !== streamingId));
       } else {
+        clearTyping();
         const code = error instanceof ChatApiError ? error.code : "GENERIC";
         setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(code) }));
       }
@@ -500,7 +482,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       void loadBalance();
       if (answered && activeIdRef.current) void checkModelChange(activeIdRef.current);
     }
-  }, [checkModelChange, errorText, flushTyping, loadBalance, loadConversations, startTyping, stopTyping, t]);
+  }, [checkModelChange, clearTyping, errorText, flushTyping, loadBalance, loadConversations, pushTyping, t, waitTyping]);
 
   const send = async () => {
     const text = draft.trim();

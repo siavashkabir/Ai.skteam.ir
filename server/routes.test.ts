@@ -31,6 +31,8 @@ const REQUIRED: Array<[string, string]> = [
   ["POST", "/api/invite/claim"],
   ["GET", "/api/invite/lookup"],
   ["GET", "/api/admin/members/:id/overview"],
+  ["GET", "/api/local-models/github-search"],
+  ["GET", "/api/local-models/github-inspect"],
   ["GET", "/api/usage/summary"],
 ];
 

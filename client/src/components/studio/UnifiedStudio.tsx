@@ -4,9 +4,10 @@ import { Clock3 } from "lucide-react";
 import { studioModes, labelFor } from "./studioRegistry";
 import type { StudioModeKey } from "@/types/studio";
 import { type Language } from "@/lib/i18n";
+import { useSessionState } from "@/lib/persistentState";
 
 export default function UnifiedStudio({ language, initialMode }: { language: Language; initialMode?: StudioModeKey }) {
-  const [active, setActive] = useState<StudioModeKey>(initialMode ?? "chat");
+  const [active, setActive] = useSessionState<StudioModeKey>("sk-studio-mode", initialMode ?? "chat");
   // Media modes ask the server what is really connected; no static "needs a provider" line.
   const [media, setMedia] = useState<{ ready: boolean; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
   const mediaKind = active === "image" ? "image" : active === "video" ? "video" : active === "music" ? "music" : null;

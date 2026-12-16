@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { useScrollMemory } from "@/lib/persistentState";
 import { formatShortTime, shortAction } from "@/lib/shortTime";
 
 type Event = { id: string; action: string; created_at: string };
@@ -12,6 +13,7 @@ export default function EventsView() {
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [done, setDone] = useState(false);
+  const listRef = useScrollMemory<HTMLDivElement>("events-list");
 
   const load = useCallback(async (offset: number) => {
     setLoading(true);
@@ -39,7 +41,7 @@ export default function EventsView() {
         {events.length === 0 && !loading && !failed ? (
           <div className="empty-audit"><Activity size={24} /><strong>رویدادی ثبت نشده است.</strong></div>
         ) : (
-          <div className="audit-events-list is-full" role="list">
+          <div className="audit-events-list is-full" role="list" ref={listRef}>
             {events.map(event => (
               <div className="audit-event-row" role="listitem" key={event.id}>
                 <span className="audit-event-time">{formatShortTime(event.created_at)}</span>

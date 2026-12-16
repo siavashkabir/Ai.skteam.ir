@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { profileFields, readProfileFields, temperatureLimit } from "./lib/profileFields";
 
 describe("admin profile fields", () => {
-  it("saves and reads back the audience and the openness of the admin", () => {
-    const saved = profileFields("admin", { audience: "  مخاطب من بالای ۴۰ سال است  ", openness: "clinical" });
-    expect(saved).toEqual({ audience: "مخاطب من بالای ۴۰ سال است", openness: "clinical" });
-    expect(readProfileFields(saved)).toEqual(saved);
+  it("clears the age/audience field for the admin and keeps it for the owner", () => {
+    const admin = profileFields("admin", { audience: "  مخاطب من بالای ۴۰ سال است  ", openness: "clinical" });
+    expect(admin).toEqual({ audience: "", openness: "clinical" });
+    expect(readProfileFields(admin)).toEqual(admin);
+    const owner = profileFields("owner", { audience: "  مخاطب من بالای ۴۰ سال است  ", openness: "free" });
+    expect(owner).toEqual({ audience: "مخاطب من بالای ۴۰ سال است", openness: "free" });
   });
 
   it("falls back to the conservative level for an unknown value", () => {
@@ -30,8 +32,8 @@ describe("admin profile fields", () => {
     expect(temperatureLimit("member")).toBe(1.2);
   });
 
-  it("cuts a very long audience text to a safe length", () => {
-    const saved = profileFields("admin", { audience: "ا".repeat(500), openness: "open" });
+  it("cuts a very long owner audience text to a safe length", () => {
+    const saved = profileFields("owner", { audience: "ا".repeat(500), openness: "free" });
     expect(saved.audience).toHaveLength(300);
   });
 });

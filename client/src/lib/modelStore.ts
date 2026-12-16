@@ -9,7 +9,7 @@
  * Every chunk is checked by its exact byte length before it is stored, and the whole model is
  * verified again before the engine starts. A file that still lacks a byte is never reported done.
  */
-import { bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, missingChunks, modelBaseUrl, sourceCandidates } from "./localModels";
+import { bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, findModel, missingChunks, modelBaseUrlFor, sourceCandidates } from "./localModels";
 
 export const MODEL_CACHE = "sk-local-model-files-v1";
 export const MANIFEST_PREFIX = "/__sk_model__/meta/";
@@ -22,7 +22,7 @@ export type ModelStatus = { modelId: string; bytes: number; total: number; files
 export const manifestKey = (modelId: string): string => `${MANIFEST_PREFIX}${encodeURIComponent(modelId)}`;
 export const chunkKey = (modelId: string, path: string, index: number): string => `${CHUNK_PREFIX}${encodeURIComponent(modelId)}/${encodeURIComponent(path)}/${index}`;
 /** The base URL the service worker must look at for this model. */
-export const servedBase = (modelId: string, base?: string): string => modelBaseUrl(modelId, base);
+export const servedBase = (modelId: string, base?: string): string => modelBaseUrlFor(findModel(modelId), base);
 
 export async function readManifest(modelId: string): Promise<ModelManifest | null> {
   if (typeof caches === "undefined") return null;
@@ -104,7 +104,9 @@ type Progress = (info: { downloaded: number; total: number; percent: number; fil
 export async function downloadModel(modelId: string, base: string, onProgress: Progress, signal?: AbortSignal): Promise<ModelManifest> {
   if (typeof caches === "undefined") throw new Error("CACHE_STORAGE_UNAVAILABLE");
   const cache = await caches.open(MODEL_CACHE);
-  const sources = sourceCandidates(base);
+  const model = findModel(modelId);
+  // A model added from GitHub has one fixed source; a built-in model tries the proxy, then mirrors.
+  const sources = model.sourceBase ? [model.sourceBase.replace(/\/+$/, "")] : sourceCandidates(base);
   // The source that answered last; every later request tries it first.
   let active = sources[0];
 
@@ -114,7 +116,7 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
     let lastError = "MODEL_SOURCE_UNREACHABLE";
     for (const source of order) {
       try {
-        const response = await fetch(`${modelBaseUrl(modelId, source)}${path}`, {
+        const response = await fetch(`${modelBaseUrlFor(model, source)}${path}`, {
           headers: range ? { Range: `bytes=${range.start}-${range.end}` } : undefined,
           signal,
         });
@@ -163,7 +165,13 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
     // A Range probe gives the exact size; the stored bytes stay untouched.
     const probe = await fetchFromSources(file.path, { start: 0, end: 0 });
     const range = probe.response.headers.get("content-range");
-    const size = range ? Number(range.split("/")[1]) : Number(probe.response.headers.get("content-length") ?? 0);
+    const linked = Number(probe.response.headers.get("x-linked-size") ?? 0);
+    // A 206 without Content-Range gives only the length of the one-byte slice, not the file size.
+    const size = range
+      ? Number(range.split("/")[1])
+      : probe.response.status === 206
+        ? linked
+        : Number(probe.response.headers.get("content-length") ?? 0);
     if (!Number.isFinite(size) || size <= 0) throw new Error("MODEL_SIZE_UNKNOWN");
     file.total = size;
     // Drop indices that no longer fit the probed size (a bad earlier manifest must not fake completeness).
@@ -176,11 +184,18 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
 
     // Every missing chunk is verified by exact byte length before it is stored.
     const ranges = missingChunks(size, file.chunksDone, CHUNK_BYTES);
+    if (ranges.length === 0 && !bytesComplete(size, file.chunksDone)) throw new Error("MODEL_INCOMPLETE");
     for (const index of ranges) {
       const chunk = chunkRange(index, size, CHUNK_BYTES);
       if (!chunk) continue;
       const { response } = await fetchFromSources(file.path, { start: chunk.start, end: chunk.end });
       const bytes = await response.arrayBuffer();
+      // A 206 must start at the asked byte and cover the asked range; never store a shifted slice.
+      if (response.status === 206) {
+        const header = response.headers.get("content-range") ?? "";
+        const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(header);
+        if (match && (Number(match[1]) !== chunk.start || Number(match[2]) !== chunk.end)) throw new Error("MODEL_RANGE_MISMATCH");
+      }
       // A mirror that ignores Range answers 200 with the whole file: cut the wanted slice out of it.
       const piece = response.status === 200 ? bytes.slice(chunk.start, chunk.end + 1) : bytes;
       if (piece.byteLength !== chunk.length) throw new Error("MODEL_INCOMPLETE");

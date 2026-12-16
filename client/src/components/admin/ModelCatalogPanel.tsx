@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Loader2, Music2, Plus, RefreshCw, Save, Star, TriangleAlert } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { useScrollMemory, useSessionState } from "@/lib/persistentState";
 import { canTranscribe } from "@/lib/voiceTranscription";
 
 type Language = "fa" | "en" | "tr";
@@ -59,9 +60,10 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
   const [models, setModels] = useState<ModelRow[]>([]);
   const [usage, setUsage] = useState<{ configured: boolean; rows: UsageRow[]; today: TodayRow[] }>({ configured: false, rows: [], today: [] });
   const [music, setMusic] = useState<{ music: MusicRow[]; unsupported: Array<{ name: string; note: string; docsUrl: string }> }>({ music: [], unsupported: [] });
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<Category | "all">("all");
-  const [price, setPrice] = useState<"free" | "paid" | "all">("free");
+  const [search, setSearch] = useSessionState<string>("sk-model-catalog-search", "");
+  const [filter, setFilter] = useSessionState<Category | "all">("sk-model-catalog-filter", "all");
+  const [price, setPrice] = useSessionState<"free" | "paid" | "all">("sk-model-catalog-price", "free");
+  const catalogScrollRef = useScrollMemory<HTMLDivElement>("admin-model-catalog");
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +207,7 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
           })}
         </div>
 
-        <div className="catalog-table" role="table" aria-label={text("کاتالوگ مدل‌ها", "Model catalog", "Model kataloğu")}>
+        <div className="catalog-table" role="table" aria-label={text("کاتالوگ مدل‌ها", "Model catalog", "Model kataloğu")} ref={catalogScrollRef}>
           {filtered.map(model => (
             <div className="catalog-row" role="row" key={model.id}>
               <div className="catalog-row-main">

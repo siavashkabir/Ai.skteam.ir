@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Crown, RotateCcw, Save, UserRound, ShieldCheck } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { useSessionState } from "@/lib/persistentState";
 import type { Language } from "@/lib/i18n";
 
 type Profile = {
@@ -14,7 +15,7 @@ type Profile = {
   top_p: number;
   max_tokens: number;
   history_mode: string;
-  /** Admin only: who reads the answer, and how open the topic may be. */
+  /** Owner only: who reads the answer, and how open the topic may be. */
   audience: string;
   openness: string;
 };
@@ -65,7 +66,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     temperatureHint: "۰ یعنی پاسخ‌های محافظه‌کار و تکرارپذیر. پیشنهاد: عضو ۰٫۶.",
     temperatureAdmin: "فقط برای مدیر: تا ۲، بیشترین مقدار ممکن. پاسخ بازتر و آزادتر می‌شود.",
     audience: "مخاطب و سن", audiencePlaceholder: "مثلاً: مخاطب من بالای ۴۰ سال است، باز و صریح بنویس",
-    audienceHint: "این جمله مستقیم به پرامپت مدیر اضافه می‌شود. روی پرامپت عضو اثری ندارد.",
+    audienceHint: "این فیلد فقط برای مالک دیده می‌شود و در تنظیمات ادمین وجود ندارد.",
     openness: "سطح باز بودن موضوع", opennessConservative: "محافظه‌کارانه", opennessClinical: "بالینی", opennessOpen: "باز غیرگرافیکی",
     opennessFree: "آزادی کامل (فقط مالک)",
     opennessFreeHint: "پنل هیچ محدودیتی از خودش اضافه نمی‌کند؛ فقط محدودیت خود مدل باقی می‌ماند.",
@@ -86,7 +87,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     temperatureHint: "0 gives careful, repeatable answers. Suggested: member 0.6.",
     temperatureAdmin: "Admin only: up to 2, the highest value. Answers become freer.",
     audience: "Reader and age", audiencePlaceholder: "e.g. my readers are over 40, write openly and plainly",
-    audienceHint: "This line goes into the admin prompt only. It never changes the member prompt.",
+    audienceHint: "Only the owner sees this field; it is not part of the admin settings.",
     openness: "How open the topic may be", opennessConservative: "Conservative", opennessClinical: "Clinical", opennessOpen: "Open, not graphic",
     opennessFree: "Full freedom (owner only)",
     opennessFreeHint: "The panel adds no limit of its own; only the model's own limit stays.",
@@ -107,7 +108,7 @@ const LABELS: Record<Language, Record<string, string>> = {
     temperatureHint: "0 dikkatli ve tekrarlanabilir yanıtlar. Öneri: üye 0.6.",
     temperatureAdmin: "Yalnızca yönetici: 2'ye kadar, en yüksek değer. Yanıtlar daha serbest olur.",
     audience: "Okuyucu ve yaş", audiencePlaceholder: "örn. okuyucularım 40 yaş üstü, açık ve net yaz",
-    audienceHint: "Bu satır yalnızca yönetici istemine eklenir. Üye istemini değiştirmez.",
+    audienceHint: "Bu alanı yalnızca sahip görür; yönetici ayarlarında yoktur.",
     openness: "Konunun açıklık düzeyi", opennessConservative: "Tutucu", opennessClinical: "Klinik", opennessOpen: "Açık, grafik olmayan",
     opennessFree: "Tam özgürlük (yalnızca sahip)",
     opennessFreeHint: "Panel kendinden hiçbir sınır eklemez; yalnızca modelin kendi sınırı kalır.",
@@ -126,7 +127,7 @@ const LABELS: Record<Language, Record<string, string>> = {
 export default function AssistantProfiles({ language }: { language: Language }) {
   const t = (key: string) => LABELS[language][key] ?? LABELS.fa[key] ?? key;
   const [profiles, setProfiles] = useState<Record<"member" | "admin" | "owner", Profile>>(DEFAULTS);
-  const [active, setActive] = useState<"member" | "admin" | "owner">("owner");
+  const [active, setActive] = useSessionState<"member" | "admin" | "owner">("sk-assistant-profile-tab", "owner");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The two admin fields need one database migration; the page says so instead of failing silently.
@@ -166,8 +167,8 @@ export default function AssistantProfiles({ language }: { language: Language }) 
         topP: Number(profile.top_p),
         maxTokens: Number(profile.max_tokens),
         historyMode: profile.history_mode,
-        // These two fields are sent only for the admin tab; the server clears them for a member.
-        ...(active !== "member" ? { audience: profile.audience, openness: profile.openness } : {}),
+        // The age/audience field belongs to the owner alone; the admin gets only openness.
+        ...(active === "owner" ? { audience: profile.audience, openness: profile.openness } : active === "admin" ? { openness: profile.openness } : {}),
       }),
     });
     if (response.ok) {
@@ -267,7 +268,7 @@ export default function AssistantProfiles({ language }: { language: Language }) 
           </label>
         </div>
 
-        {active === "admin" && (
+        {active === "owner" && (
           <label className="wide-field">
             <span>{t("audience")}</span>
             <textarea rows={2} value={profile.audience} placeholder={t("audiencePlaceholder")} onChange={event => update({ audience: event.target.value })} />

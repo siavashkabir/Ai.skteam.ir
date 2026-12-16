@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, Inbox, Loader2, RefreshCw, Send } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { useScrollMemory, useSessionState } from "@/lib/persistentState";
 import type { Language } from "@/lib/i18n";
 
 type Ticket = { id: string; subject?: string; body?: string; status?: string; created_at?: string; owner_id?: string; member_name?: string | null };
@@ -50,10 +51,11 @@ export default function AdminInbox({ language }: { language: Language }) {
   const [draft, setDraft] = useState({ title: "", body: "" });
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useSessionState<string | null>("sk-admin-inbox-open", null);
   const [thread, setThread] = useState<{ ticket: Ticket; messages: ThreadMessage[] } | null>(null);
   const [threadState, setThreadState] = useState<"idle" | "loading" | "error">("idle");
-  const [reply, setReply] = useState("");
+  const [reply, setReply] = useSessionState<string>("sk-admin-inbox-reply", "");
+  const listScrollRef = useScrollMemory<HTMLDivElement>("admin-inbox-list");
   const [replyBusy, setReplyBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -77,7 +79,10 @@ export default function AdminInbox({ language }: { language: Language }) {
     if (!response.ok) { setThreadState("error"); return; }
     setThread((await response.json()) as { ticket: Ticket; messages: ThreadMessage[] });
     setThreadState("idle");
-  }, []);
+  }, [setOpenId]);
+
+  // Returning to the inbox reopens the ticket that was open, instead of dropping to the list.
+  useEffect(() => { if (openId) void openTicket(openId); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
 
   const setStatus = async (id: string, status: "open" | "answered" | "closed") => {
     const response = await authenticatedFetch(`/api/admin/inbox/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
@@ -194,7 +199,7 @@ export default function AdminInbox({ language }: { language: Language }) {
         {state === "ready" && tickets.length === 0 && messages.length === 0 && <div className="sk-empty">{t("empty")}</div>}
 
         {state === "ready" && tickets.length > 0 && (
-          <div className="inbox-list" style={{ marginTop: 12 }}>
+          <div className="inbox-list" style={{ marginTop: 12 }} ref={listScrollRef}>
             {tickets.map(ticket => (
               <button className="inbox-item inbox-item-button" key={ticket.id} onClick={() => void openTicket(ticket.id)}>
                 <div className="inbox-item-top">

@@ -84,7 +84,6 @@ export function pickContentScope(
   admin?: { audience?: string | null; openness?: string | null },
 ): string {
   if (kind === "member") return CONTENT_SCOPE_MEMBER;
-  const audience = typeof admin?.audience === "string" ? admin.audience.trim().slice(0, 300) : "";
   const requested = typeof admin?.openness === "string" ? admin.openness : "";
   const known = Object.hasOwn(OPENNESS, requested) ? requested : "conservative";
   // The free level belongs to the owner alone. An admin row that asks for it gets "open".
@@ -92,8 +91,8 @@ export function pickContentScope(
   // Owner: no topic filter, no age/audience line and no tone softening from the panel at all.
   // Only the owner's own prompt and the fixed identity rule reach the model.
   if (kind === "owner") return "";
+  // The admin prompt never gets an age/audience line; that field belongs to the owner profile only.
   const parts = [CONTENT_SCOPE_ADMIN, OPENNESS[openness]];
-  if (audience) parts.push(`مخاطب و سن: ${audience}`);
   return parts.join("\n");
 }
 

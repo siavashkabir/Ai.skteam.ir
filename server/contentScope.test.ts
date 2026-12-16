@@ -19,9 +19,10 @@ describe("content scope per role", () => {
     expect(CONTENT_SCOPE_MEMBER).not.toContain("مجاز است");
   });
 
-  it("adds the admin audience text and openness level", () => {
+  it("never adds the age/audience field to the admin scope, but keeps the openness level", () => {
     const scope = pickContentScope("admin", { audience: "مخاطب من بالای ۴۰ سال است، باز و صریح بنویس", openness: "clinical" });
-    expect(scope).toContain("مخاطب من بالای ۴۰ سال است، باز و صریح بنویس");
+    expect(scope).not.toContain("مخاطب من بالای ۴۰ سال است");
+    expect(scope).not.toContain("مخاطب و سن");
     expect(scope).toContain("سطح باز بودن: بالینی");
   });
 

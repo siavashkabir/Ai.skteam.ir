@@ -1,5 +1,6 @@
 import { useViewerRole } from "@/hooks/useViewerRole";
 import { menuVisible, safeAdminTab, type PanelRole } from "@/lib/viewerRole";
+import { useScrollMemory, useSessionState } from "@/lib/persistentState";
 import AdminOrders from "@/components/admin/AdminOrders";
 import AdminCredit from "@/components/admin/AdminCredit";
 import { Button } from "@/components/ui/button";
@@ -156,7 +157,7 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
 
 const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
 
-const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events"];
+const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events", "localModels"];
 
 // Persian is the default for this panel. Only a valid saved choice changes it.
 function initialLanguage(): Language {
@@ -655,7 +656,8 @@ function AdminMembers() {
   const [total, setTotal] = useState<number | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [quotaMemberId, setQuotaMemberId] = useState<string | null>(null);
+  const [quotaMemberId, setQuotaMemberId] = useSessionState<string | null>("sk-admin-members-quota", null);
+  const membersScrollRef = useScrollMemory<HTMLDivElement>("admin-members-list");
   const PAGE = 25;
   const loadMembers = async (offset = 0) => {
     if (offset > 0) setLoadingMore(true);
@@ -676,7 +678,7 @@ function AdminMembers() {
   const number = (value: number | undefined) => (value === undefined ? "…" : value.toLocaleString("fa-IR"));
   const quotaText = summary === null ? "در حال خواندن…" : summary.quotas.configured === 0 ? "سقف تعیین نشده است" : `${number(summary.quotas.configured)} عضو سقف دارد`;
   return <div className="admin-grid single-wide">
-    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{failed ? "خواندن اعضا انجام نشد؛ دوباره تلاش کن." : tr("noMembers", language)}</strong><p>{failed ? "اتصال به سرور برقرار نشد." : "هنوز پروفایلی در این پنل ثبت نشده است."}</p></div> : <div className="rule-list is-scroll">{members.map((member) => <Fragment key={member.id}><div className="member-row is-clickable" role="button" tabIndex={0} onClick={() => window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id }))} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id })); } }}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button type="button" variant="outline" size="sm" data-quota-open={member.id} aria-expanded={quotaMemberId === member.id} onClick={(event) => { event.stopPropagation(); setQuotaMemberId(current => openQuota(current, member.id)); }}>سهمیه</Button><Button type="button" variant="outline" size="sm" onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id })); }}>پیش‌نمایش</Button></div>{quotaMemberId === member.id && <MemberQuotaPanel memberId={member.id} language={language} onClose={() => setQuotaMemberId(closeQuota())} onSaved={() => void loadMembers()} />}</Fragment>)}</div>}{members.length > 0 && (<div className="list-footer"><span>{total === null ? `${members.length.toLocaleString("fa-IR")} عضو` : `${members.length.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")} عضو`}</span>{hasMore ? <Button variant="outline" size="sm" onClick={() => void loadMembers(members.length)} disabled={loadingMore}>{loadingMore ? "در حال بارگذاری…" : "نمایش بیشتر"}</Button> : <em>پایان لیست</em>}</div>)}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>اعضای فعال</span><strong>{summary === null ? "…" : `${number(summary.activeMembers)} از ${number(summary.members)}`}</strong><span>سقف توکن</span><strong>{quotaText}</strong><span>مصرف امروز</span><strong>{summary === null ? "…" : !summary.usage.configured ? "لاگ مصرف وصل نیست" : summary.usage.requests === 0 ? "هنوز مصرفی ثبت نشده" : `${number(summary.usage.requests)} درخواست`}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
+    <div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مدیریت اعضا</span><h2>{tr("membersQuota", language)}</h2></div><div className="search-box compact"><Search size={15} /><input placeholder="جست‌وجوی عضو" /></div></div>{members.length === 0 ? <div className="member-empty"><div className="empty-avatar"><Users size={22} /></div><strong>{failed ? "خواندن اعضا انجام نشد؛ دوباره تلاش کن." : tr("noMembers", language)}</strong><p>{failed ? "اتصال به سرور برقرار نشد." : "هنوز پروفایلی در این پنل ثبت نشده است."}</p></div> : <div className="rule-list is-scroll" ref={membersScrollRef}>{members.map((member) => <Fragment key={member.id}><div className="member-row is-clickable" role="button" tabIndex={0} onClick={() => window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id }))} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id })); } }}><Users size={14} /><strong>{member.display_name || "بدون نام"}</strong><span>{member.role} · {member.suspended_at ? "تعلیق‌شده" : member.email_verified_at ? "تأییدشده" : "در انتظار تأیید"}</span><ProfileAvatar language="fa" name={member.display_name ?? null} fileId={null} userId={member.id} onSaved={() => void loadMembers()} compact /><Button type="button" variant="outline" size="sm" data-quota-open={member.id} aria-expanded={quotaMemberId === member.id} onClick={(event) => { event.stopPropagation(); setQuotaMemberId(current => openQuota(current, member.id)); }}>سهمیه</Button><Button type="button" variant="outline" size="sm" onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: member.id })); }}>پیش‌نمایش</Button></div>{quotaMemberId === member.id && <MemberQuotaPanel memberId={member.id} language={language} onClose={() => setQuotaMemberId(closeQuota())} onSaved={() => void loadMembers()} />}</Fragment>)}</div>}{members.length > 0 && (<div className="list-footer"><span>{total === null ? `${members.length.toLocaleString("fa-IR")} عضو` : `${members.length.toLocaleString("fa-IR")} از ${total.toLocaleString("fa-IR")} عضو`}</span>{hasMore ? <Button variant="outline" size="sm" onClick={() => void loadMembers(members.length)} disabled={loadingMore}>{loadingMore ? "در حال بارگذاری…" : "نمایش بیشتر"}</Button> : <em>پایان لیست</em>}</div>)}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">policy</span><h2>{tr("defaultQuota", language)}</h2></div><Settings2 size={18} /></div><div className="policy-placeholder"><span>اعضای فعال</span><strong>{summary === null ? "…" : `${number(summary.activeMembers)} از ${number(summary.members)}`}</strong><span>سقف توکن</span><strong>{quotaText}</strong><span>مصرف امروز</span><strong>{summary === null ? "…" : !summary.usage.configured ? "لاگ مصرف وصل نیست" : summary.usage.requests === 0 ? "هنوز مصرفی ثبت نشده" : `${number(summary.usage.requests)} درخواست`}</strong></div><p className="panel-lead">شارژ دستی از API مدیر فقط با مقدار صحیح و دلیل اجباری انجام می‌شود و در ledger/audit ثبت می‌گردد.</p></div></div>;
 }
 
 function AdminSecurity() {
@@ -793,14 +795,20 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   useEffect(() => { void refreshUnread(); }, [activeView, refreshUnread]);
 
   // Save the scroll of each page and put it back when the member returns.
-  const rememberScroll = (view: ViewKey) => {
+  const rememberScroll = useCallback((view: ViewKey) => {
     const node = pageContentRef.current;
     if (!node) return;
     scrollByView.current[view] = node.scrollTop;
     try { sessionStorage.setItem(scrollKeyOf(view), String(node.scrollTop)); } catch { /* private mode */ }
-  };
+  }, []);
+  const previousViewRef = useRef<ViewKey>(activeView);
 
   useEffect(() => {
+    // Save the page we just left, also when the view changed by hash, search or back button.
+    if (previousViewRef.current !== activeView) {
+      rememberScroll(previousViewRef.current);
+      previousViewRef.current = activeView;
+    }
     const node = pageContentRef.current;
     if (!node) return;
     let saved = scrollByView.current[activeView];
@@ -810,11 +818,22 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
         saved = Number.isFinite(raw) && raw > 0 ? raw : 0;
       } catch { saved = 0; }
     }
-    const frame = window.requestAnimationFrame(() => {
-      if (pageContentRef.current) pageContentRef.current.scrollTop = saved ?? 0;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeView]);
+    // Async lists (events, members, catalog) grow after mount: retry briefly until the height fits.
+    let cancelled = false;
+    let attempts = 0;
+    const apply = () => {
+      const current = pageContentRef.current;
+      if (cancelled || !current) return;
+      const target = saved ?? 0;
+      current.scrollTop = target;
+      attempts += 1;
+      if (target > 0 && Math.abs(current.scrollTop - target) > 2 && attempts < 20) {
+        window.setTimeout(apply, 100);
+      }
+    };
+    const frame = window.requestAnimationFrame(apply);
+    return () => { cancelled = true; window.cancelAnimationFrame(frame); };
+  }, [activeView, rememberScroll]);
 
   // Browser/hash back keeps the page in sync instead of jumping to chat.
   useEffect(() => {

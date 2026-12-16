@@ -19,9 +19,11 @@ describe("local model catalog", () => {
     }
   });
 
-  it("never lets a file pass through the panel upload path", () => {
+  it("uses the public model proxy, never the private upload path", () => {
     expect(modelBaseUrl("m")).toMatch(/^https:\/\//);
-    expect(modelBaseUrl("m")).not.toContain("/api/");
+    expect(modelBaseUrl("m")).toContain("/api/local-model/");
+    expect(modelBaseUrl("m")).not.toContain("/api/v1/files");
+    expect(modelBaseUrl("m")).not.toContain("/upload");
   });
 });
 
@@ -40,9 +42,9 @@ describe("chunk plan", () => {
 });
 
 describe("download source", () => {
-  it("uses the mirror by default and accepts a custom https base", () => {
-    expect(safeSourceBase("")).toBe("https://hf-mirror.com");
-    expect(safeSourceBase("http://insecure.example.com")).toBe("https://hf-mirror.com");
+  it("uses the Iran-reachable proxy by default and accepts a custom https base", () => {
+    expect(safeSourceBase("")).toBe("https://ai.skteam.ir/api/local-model");
+    expect(safeSourceBase("http://insecure.example.com")).toBe("https://ai.skteam.ir/api/local-model");
     expect(safeSourceBase("https://models.example.com/")).toBe("https://models.example.com");
   });
 });
@@ -58,10 +60,10 @@ describe("local errors", () => {
     for (const sentence of Object.values(LOCAL_ERROR_FA)) expect(sentence).toMatch(/[\u0600-\u06FF]/);
   });
 
-  it("tries the custom source first, then the mirror, then huggingface", () => {
-    expect(sourceCandidates("https://my-mirror.test")).toEqual(["https://my-mirror.test", "https://hf-mirror.com", "https://huggingface.co"]);
-    expect(sourceCandidates("http://bad.test")).toEqual(["https://hf-mirror.com", "https://huggingface.co"]);
-    expect(sourceCandidates(null)[0]).toBe("https://hf-mirror.com");
+  it("tries the custom source first, then the proxy, the old mirror and huggingface", () => {
+    expect(sourceCandidates("https://my-mirror.test")).toEqual(["https://my-mirror.test", "https://ai.skteam.ir/api/local-model", "https://hf-mirror.com", "https://huggingface.co"]);
+    expect(sourceCandidates("http://bad.test")).toEqual(["https://ai.skteam.ir/api/local-model", "https://hf-mirror.com", "https://huggingface.co"]);
+    expect(sourceCandidates(null)[0]).toBe("https://ai.skteam.ir/api/local-model");
   });
 
   it("calls a file complete only when every byte is stored", () => {

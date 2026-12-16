@@ -72,3 +72,87 @@ describe("github repository search", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
+
+import { inspectGithubModel, mapModelRepo, searchGithubModels, clearModelCache } from "./githubSearch";
+
+describe("github light model search", () => {
+  beforeEach(() => clearModelCache());
+
+  it("maps a repository into a model row with size and MLC flag", () => {
+    const row = mapModelRepo({
+      full_name: "Kaneki-x/Qwen2-0.5B-Instruct-q4f16_0-MLC",
+      description: "A small MLC model",
+      stargazers_count: 12,
+      size: 3682,
+      language: "Python",
+      html_url: "https://github.com/Kaneki-x/Qwen2-0.5B-Instruct-q4f16_0-MLC",
+      default_branch: "main",
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+    expect(row?.modelId).toBe("Qwen2-0.5B-Instruct-q4f16_0-MLC");
+    expect(row?.downloadMb).toBe(4);
+    expect(row?.ramGb).toBe(4);
+    expect(row?.isMlc).toBe(true);
+  });
+
+  it("drops repositories that are unrelated to models", () => {
+    expect(mapModelRepo({ full_name: "someone/website", description: "My portfolio" })).toBeNull();
+  });
+
+  it("sorts MLC repositories first and rejects rate-limit errors honestly", async () => {
+    const fetcher = fakeFetch({
+      items: [
+        { full_name: "a/llama-tool", description: "llama helper", stargazers_count: 500, size: 10, default_branch: "main" },
+        { full_name: "b/Qwen-0.5B-MLC", description: "small MLC model", stargazers_count: 3, size: 100, default_branch: "main" },
+      ],
+    });
+    const result = await searchGithubModels(fetcher as unknown as typeof fetch, "");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.models[0].fullName).toBe("b/Qwen-0.5B-MLC");
+    expect(String(fetcher.mock.calls[0][0])).toContain("/search/repositories?q=");
+
+    const limited = await searchGithubModels(fakeFetch({ message: "rate limit" }, { status: 403 }) as unknown as typeof fetch, "q");
+    expect(limited.ok).toBe(false);
+    if (!limited.ok) expect(limited.message).toBe("GITHUB_RATE_LIMITED");
+  });
+
+  it("inspects a repository and returns proxy URLs for the config folder and wasm", async () => {
+    const fetcher = fakeFetch({
+      tree: [
+        { path: "mlc-chat-config.json" },
+        { path: "ndarray-cache.json" },
+        { path: "params_shard_0.bin" },
+        { path: "libs/qwen-webgpu.wasm" },
+      ],
+    });
+    const result = await inspectGithubModel(fetcher as unknown as typeof fetch, "b/Qwen-0.5B-MLC", "main", "https://ai.skteam.ir");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sourceBase).toBe("https://ai.skteam.ir/api/local-model/gh/b/Qwen-0.5B-MLC/resolve/main/");
+    expect(result.modelLib).toBe("https://ai.skteam.ir/api/local-model/gh/b/Qwen-0.5B-MLC/resolve/main/libs/qwen-webgpu.wasm");
+  });
+
+  it("sends the server GitHub token when one is configured", async () => {
+    const fetcher = fakeFetch({ items: [] });
+    await searchGithubModels(fetcher as unknown as typeof fetch, "qwen", 5, "test-token");
+    const init = fetcher.mock.calls[0][1] as { headers?: Record<string, string> } | undefined;
+    expect(init?.headers?.Authorization).toBe("Bearer test-token");
+  });
+
+  it("refuses a repository without mlc-chat-config.json", async () => {
+    const fetcher = fakeFetch({ tree: [{ path: "README.md" }] });
+    const result = await inspectGithubModel(fetcher as unknown as typeof fetch, "b/not-a-model", "main", "https://ai.skteam.ir");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toBe("NOT_MLC_MODEL");
+  });
+
+  it("accepts a config-only repository so the client can use a prebuilt wasm library", async () => {
+    const fetcher = fakeFetch({ tree: [{ path: "mlc-chat-config.json" }, { path: "params_shard_0.bin" }] });
+    const result = await inspectGithubModel(fetcher as unknown as typeof fetch, "b/Qwen2-0.5B-Instruct-q4f16_1-MLC", "main", "https://ai.skteam.ir");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sourceBase).toBe("https://ai.skteam.ir/api/local-model/gh/b/Qwen2-0.5B-Instruct-q4f16_1-MLC/resolve/main/");
+    expect(result.modelLib).toBe("");
+  });
+});

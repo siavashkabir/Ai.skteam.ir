@@ -1,9 +1,10 @@
 /**
  * The local models the panel offers, and the small helpers around them.
  *
- * The files never pass through the panel server: Cloudflare limits a request body to 5 MB, so the
- * browser downloads the model straight from a public source. `hf-mirror.com` is the default source,
- * because it is reachable from Iran without a VPN; the owner can set another base URL.
+ * Model files are downloaded by the browser. The default source is the panel's own public proxy
+ * (`/api/local-model`), because `hf-mirror.com` now redirects to `huggingface.co`, which is not
+ * reachable from Iran. The proxy streams the public HuggingFace files with Range support; a custom
+ * https base is still accepted for an owner who has another mirror.
  */
 
 export type LocalModelInfo = {
@@ -15,6 +16,14 @@ export type LocalModelInfo = {
   ramGb: number;
   /** True for the light default. */
   recommended?: boolean;
+  /** HuggingFace org for a built-in model; defaults to mlc-ai. */
+  repo?: string;
+  /** Fixed base URL for a model added from GitHub (already ends with a slash). */
+  sourceBase?: string;
+  /** WebAssembly model library URL for a custom MLC model. */
+  modelLib?: string;
+  /** True for a model the owner added from GitHub search. */
+  custom?: boolean;
 };
 
 export const LOCAL_MODELS: LocalModelInfo[] = [
@@ -25,15 +34,52 @@ export const LOCAL_MODELS: LocalModelInfo[] = [
 
 export const DEFAULT_LOCAL_MODEL_ID = LOCAL_MODELS[0].id;
 export const LOCAL_MODEL_SOURCE_KEY = "sk.local-model.source";
-export const DEFAULT_MODEL_SOURCE = "https://hf-mirror.com";
-/** Tried in order: the Iran-friendly mirror first, then the world source. */
-export const MODEL_SOURCES = ["https://hf-mirror.com", "https://huggingface.co"] as const;
+export const CUSTOM_MODELS_KEY = "sk.local-model.custom";
+export const DEFAULT_MODEL_SOURCE = "https://ai.skteam.ir/api/local-model";
+/** Tried in order: the panel proxy first, then the old mirror and the world source. */
+export const MODEL_SOURCES = [DEFAULT_MODEL_SOURCE, "https://hf-mirror.com", "https://huggingface.co"] as const;
 export const MODEL_ORG = "mlc-ai";
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 
 /** The artifact list of one MLC model: a config plus the weight shards named in it. */
-export function modelBaseUrl(modelId: string, base = DEFAULT_MODEL_SOURCE): string {
-  return `${base.replace(/\/+$/, "")}/${MODEL_ORG}/${modelId}/resolve/main/`;
+export function modelBaseUrl(modelId: string, base = DEFAULT_MODEL_SOURCE, repo = MODEL_ORG): string {
+  return `${base.replace(/\/+$/, "")}/${repo}/${modelId}/resolve/main/`;
+}
+
+/** The base URL for one model: a fixed GitHub source wins, otherwise the chosen mirror. */
+export function modelBaseUrlFor(model: LocalModelInfo, base = DEFAULT_MODEL_SOURCE): string {
+  if (model.sourceBase) return `${model.sourceBase.replace(/\/+$/, "")}/`;
+  return modelBaseUrl(model.id, base, model.repo ?? MODEL_ORG);
+}
+
+/** Models the owner added from GitHub search, stored in this browser only. */
+export function readCustomModels(): LocalModelInfo[] {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(CUSTOM_MODELS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((row): row is LocalModelInfo => Boolean(row && typeof row === "object" && typeof (row as LocalModelInfo).id === "string" && typeof (row as LocalModelInfo).label === "string"));
+  } catch { return []; }
+}
+
+export function saveCustomModel(model: LocalModelInfo): void {
+  const rows = readCustomModels().filter(row => row.id !== model.id);
+  rows.push({ ...model, custom: true });
+  try { localStorage.setItem(CUSTOM_MODELS_KEY, JSON.stringify(rows)); } catch { /* private mode */ }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("sk-local-models-changed"));
+}
+
+export function removeCustomModel(modelId: string): void {
+  const rows = readCustomModels().filter(row => row.id !== modelId);
+  try { localStorage.setItem(CUSTOM_MODELS_KEY, JSON.stringify(rows)); } catch { /* private mode */ }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("sk-local-models-changed"));
+}
+
+/** Built-in models first, then the custom ones added from GitHub. */
+export function allLocalModels(): LocalModelInfo[] {
+  const custom = readCustomModels().filter(row => !LOCAL_MODELS.some(model => model.id === row.id));
+  return [...LOCAL_MODELS, ...custom];
 }
 
 /** A safe base URL: only https, no credentials, no trailing slash. Falls back to the default. */
@@ -69,7 +115,8 @@ export function bytesComplete(totalBytes: number, doneChunks: number[], chunkSiz
 }
 
 export function findModel(modelId: string | null | undefined): LocalModelInfo {
-  return LOCAL_MODELS.find(model => model.id === modelId) ?? LOCAL_MODELS[0];
+  const models = allLocalModels();
+  return models.find(model => model.id === modelId) ?? LOCAL_MODELS[0];
 }
 
 /** How many chunks a file of this size needs. */
@@ -104,7 +151,7 @@ export function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(0)} مگابایت`;
 }
 
-export type LocalErrorCode = "low-memory" | "no-webgpu" | "unsupported" | "offline" | "incomplete" | "source" | "shader" | "quota" | "unknown";
+export type LocalErrorCode = "low-memory" | "no-webgpu" | "unsupported" | "offline" | "incomplete" | "source" | "model-lib" | "shader" | "quota" | "unknown";
 
 /** A Persian sentence for every failure the member can hit. */
 export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
@@ -113,7 +160,8 @@ export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
   unsupported: "این دستگاه مدل محلی را پشتیبانی نمی‌کند؛ از مدل سرور استفاده کن.",
   offline: "اینترنت قطع شد. فایل‌های دانلودشده ذخیره شده‌اند؛ با «ادامهٔ دانلود» از همان جا ادامه بده.",
   incomplete: "فایل مدل ناقص است. «ادامهٔ دانلود» را بزن تا بقیه بیاید؛ اگر باز نشد، «از نو» را بزن.",
-  source: "منبع دانلود در دسترس نیست یا فایل مدل را نمی‌دهد. منبع دیگری در کادر «منبع دانلود» بنویس (مثل https://hf-mirror.com) یا بعداً دوباره امتحان کن.",
+  source: "منبع دانلود در دسترس نیست یا فایل مدل را نمی‌دهد. منبع دیگری در کادر «منبع دانلود» بنویس یا بعداً دوباره امتحان کن.",
+  "model-lib": "کتابخانهٔ اجرای این مدل (فایل wasm) در مخزن نبود و مدل آماده‌ای با همین نام پیدا نشد؛ مخزن دیگری را امتحان کن.",
   shader: "کامپایل شیدر GPU شکست خورد. مدل دانلودشده پاک نشد؛ یک بار دیگر امتحان کن یا مرورگر را به‌روز کن.",
   quota: "فضای ذخیره‌سازی مرورگر پر است. یک مدل را حذف کن و دوباره امتحان کن.",
   unknown: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن یا از مدل سرور استفاده کن.",
@@ -123,11 +171,12 @@ export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
 export function classifyLoadError(message: string, online = true): LocalErrorCode {
   const text = message.toLowerCase();
   if (!online) return "offline";
+  if (text.includes("model_lib_missing")) return "model-lib";
   if (text.includes("shader")) return "shader";
   if (text.includes("out of memory") || text.includes("oom") || text.includes("memory")) return "low-memory";
   if (text.includes("quota") || text.includes("storage")) return "quota";
   if (text.includes("webgpu") || text.includes("adapter")) return "no-webgpu";
-  if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("size_unknown") || text.includes("invalid chunk")) return "incomplete";
-  if (text.includes("model_source") || text.includes("model_no_range") || text.includes("model_range") || text.includes("http_") || text.includes("failed to fetch") || text.includes("dynamically imported") || text.includes("network")) return "source";
+  if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("invalid chunk")) return "incomplete";
+  if (text.includes("model_source") || text.includes("model_no_range") || text.includes("model_range") || text.includes("model_size") || text.includes("http_") || text.includes("failed to fetch") || text.includes("dynamically imported") || text.includes("network")) return "source";
   return "unknown";
 }

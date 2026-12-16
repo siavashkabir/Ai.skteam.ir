@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Cpu, Loader2, Send, Trash2 } from "lucide-react";
 import {
-  createLocalEngine, detectLocalSupport, LOCAL_ERROR_FA, LOCAL_MODELS, LOCAL_MODEL_SOURCE_STORAGE,
+  allLocalModels, createLocalEngine, detectLocalSupport, LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE,
   LOCAL_SELECTED_MODEL_KEY, safeSourceBase, selectedModelId, type LocalEngine, type LocalMessage,
 } from "@/lib/localModel";
 import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
 import { deleteModel, modelStatus } from "@/lib/modelStore";
+import { useTypewriter } from "@/lib/useTypewriter";
+import { useSessionState } from "@/lib/persistentState";
+import GithubModelSearch from "./GithubModelSearch";
 
 type Language = "fa" | "en" | "tr";
 
@@ -17,7 +20,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "یک پرسش کوتاه بنویسید…", send: "پرسش از مدل محلی", loading: "در حال آماده‌سازی",
     hidden: "این دستگاه پشتیبانی نمی‌شود:", size: "حجم دانلود", memory: "حافظهٔ لازم",
     failed: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن.", installed: "نصب‌شده", incomplete: "ناقص",
-    source: "منبع دانلود", sourceHint: "پیش‌فرض hf-mirror.com است که از داخل ایران در دسترس است. آدرس https دلخواه هم می‌پذیرد.",
+    source: "منبع دانلود", sourceHint: "پیش‌فرض پروکسی عمومی خود پنل است که از داخل ایران در دسترس است. آدرس https دلخواه هم می‌پذیرد.",
     useServer: "ادامه با مدل سرور", fallbackNote: "اگر مدل محلی بارگذاری نشد، پرسش‌ها را با مدل سرور ادامه بده؛ نیازی به تلاش دوباره نیست.",
   },
   en: {
@@ -26,7 +29,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Ask a short question…", send: "Ask the local model", loading: "Preparing",
     hidden: "This device is not supported:", size: "Download", memory: "Memory",
     failed: "The local model did not load. Try again.", installed: "Installed", incomplete: "Incomplete",
-    source: "Download source", sourceHint: "The default is hf-mirror.com; any https address also works.",
+    source: "Download source", sourceHint: "The default is the panel's public proxy, reachable from Iran; any https address also works.",
     useServer: "Continue with the server model", fallbackNote: "If the local model does not load, keep chatting with the server model.",
   },
   tr: {
@@ -35,7 +38,7 @@ const strings: Record<Language, Record<string, string>> = {
     placeholder: "Kısa bir soru yazın…", send: "Yerel modele sor", loading: "Hazırlanıyor",
     hidden: "Bu cihaz desteklenmiyor:", size: "İndirme", memory: "Bellek",
     failed: "Yerel model yüklenemedi. Yeniden deneyin.", installed: "Kurulu", incomplete: "Eksik",
-    source: "İndirme kaynağı", sourceHint: "Varsayılan hf-mirror.com'dur; herhangi bir https adresi de olur.",
+    source: "İndirme kaynağı", sourceHint: "Varsayılan, panelin İran'dan erişilebilen genel proxy'sidir; herhangi bir https adresi de olur.",
     useServer: "Sunucu modeliyle devam et", fallbackNote: "Yerel model yüklenmezse sunucu modeliyle sohbete devam edin.",
   },
 };
@@ -51,8 +54,9 @@ const reasonText = (language: Language, reason: string): string => {
 export default function LocalModelPanel({ language, onUseServer }: { language: Language; onUseServer?: (message: string) => void }) {
   const t = strings[language];
   const support = detectLocalSupport();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useSessionState<boolean>("sk-local-model-open", false);
   const [modelId, setModelId] = useState(() => selectedModelId());
+  const [models, setModels] = useState(() => allLocalModels());
   const [installed, setInstalled] = useState<{ bytes: number; complete: boolean } | null>(null);
   const [engine, setEngine] = useState<LocalEngine | null>(null);
   const [progress, setProgress] = useState<{ percent: number; text: string } | null>(null);
@@ -63,16 +67,30 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_MODEL_SOURCE_STORAGE);
     return safeSourceBase(saved);
   });
-  const [input, setInput] = useState("");
-  const [turns, setTurns] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
+  const [input, setInput] = useSessionState<string>("sk-local-model-input", "");
+  const [turns, setTurns] = useSessionState<Array<{ role: "user" | "assistant"; text: string }>>("sk-local-model-turns", []);
   const [busy, setBusy] = useState(false);
-  const model = LOCAL_MODELS.find(item => item.id === modelId) ?? LOCAL_MODELS[0];
+  const model = models.find(item => item.id === modelId) ?? models[0];
+  const reveal = useCallback((_id: string, text: string) => {
+    if (!text) return;
+    setTurns(current => {
+      const last = current[current.length - 1];
+      if (last?.role === "assistant") return [...current.slice(0, -1), { role: "assistant", text: last.text + text }];
+      return [...current, { role: "assistant", text }];
+    });
+  }, []);
+  const typewriter = useTypewriter(reveal);
 
   const refresh = async () => {
     const status = await modelStatus(modelId).catch(() => null);
     setInstalled(status ? { bytes: status.bytes, complete: status.complete } : null);
   };
   useEffect(() => { void refresh(); }, [modelId]);
+  useEffect(() => {
+    const sync = () => setModels(allLocalModels());
+    window.addEventListener("sk-local-models-changed", sync);
+    return () => window.removeEventListener("sk-local-models-changed", sync);
+  }, []);
 
   const fallbackToServer = (code: LocalErrorCode | null) => {
     const reason = code ? LOCAL_ERROR_FA[code] : LOCAL_ERROR_FA.unsupported;
@@ -156,13 +174,11 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       let answer = "";
       await engine.ask(messages, piece => {
         answer += piece;
-        setTurns(current => {
-          const last = current[current.length - 1];
-          if (last?.role === "assistant") return [...current.slice(0, -1), { role: "assistant", text: answer }];
-          return [...current, { role: "assistant", text: answer }];
-        });
+        typewriter.push("local", piece);
       });
+      await typewriter.wait();
     } catch (caught) {
+      typewriter.clear();
       const code = classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine);
       setError(code);
       setNeedsFallback(true);
@@ -188,7 +204,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
           <label className="local-model-field">
             <span>مدل</span>
             <select value={modelId} onChange={event => choose(event.target.value)} disabled={busy || Boolean(engine)}>
-              {LOCAL_MODELS.map(item => (
+              {models.map(item => (
                 <option key={item.id} value={item.id}>
                   {item.label} · {item.downloadMb.toLocaleString("fa-IR")} MB · {item.ramGb.toLocaleString("fa-IR")} GB RAM
                 </option>
@@ -203,6 +219,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
             <input value={source} dir="ltr" placeholder={DEFAULT_MODEL_SOURCE} onChange={event => saveSource(event.target.value)} onBlur={() => setSource(safeSourceBase(source))} />
           </label>
           <p className="local-model-size">{t.sourceHint}</p>
+          <GithubModelSearch language={language} />
           {!engine && !progress && (
             <div className="local-model-row">
               <button type="button" className="local-model-start" onClick={() => void start()} disabled={busy}>

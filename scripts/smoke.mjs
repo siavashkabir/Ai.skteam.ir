@@ -455,6 +455,63 @@ async function main() {
   });
   await run("ارسال واقعی Web Push به مرورگر", async () => ({ skipped: true, reason: "نیاز به مرورگر واقعی با اجازهٔ اعلان دارد؛ تست خودکار فقط می‌تواند کلید و صندوق را بسنجد." }));
 
+  // ---- local model source, GitHub search and profile age field ---------------------------------
+  await run("پروکسی مدل محلی از ایران (بایت واقعی)", async () => {
+    const path = "/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/ndarray-cache.json";
+    const response = await fetch(`${BASE}${path}`, {
+      headers: { "User-Agent": BROWSER_UA, Range: "bytes=0-1023" },
+      signal: timeoutSignal(60000),
+    });
+    const type = String(response.headers.get("content-type") ?? "");
+    const range = String(response.headers.get("content-range") ?? "");
+    const bytes = response.ok ? (await response.arrayBuffer()).byteLength : 0;
+    const ok = (response.status === 206 || response.status === 200) && !type.includes("text/html") && bytes === 1024 && /\/(\d+)$/.test(range || "bytes 0-1023/1");
+    return { ok, persisted: ok, reason: ok
+      ? `پروکسی پیش‌فرض بدون ریدایرکت مسدودکننده جواب داد (HTTP ${response.status}، ${bytes} بایت، ${type || "بدون نوع"}).`
+      : `پروکسی مدل جواب درست نداد (HTTP ${response.status}، ${bytes} بایت، نوع ${type || "نامشخص"}، range ${range || "ندارد"}).` };
+  });
+
+  await run("جستجوی خودکار مدل سبک در گیت‌هاب", async () => {
+    if (!memberToken) return { ok: false, reason: "نشست عضو نیست." };
+    const result = await api("/api/local-models/github-search?q=Qwen%20MLC", { token: memberToken, timeoutMs: 60000 });
+    const models = Array.isArray(result.json?.models) ? result.json.models : [];
+    const ok = result.status === 200 && models.length > 0 && models.every(row => row && typeof row.fullName === "string");
+    return { ok, reason: ok
+      ? `${models.length} مخزن از گیت‌هاب برگشت؛ اولی ${models[0].fullName}.`
+      : `جستجوی مدل گیت‌هاب ناموفق بود (${result.status} ${result.json?.detail ?? result.json?.error ?? ""}).` };
+  });
+
+  await run("بررسی مخزن گیت‌هاب برای افزودن به مدل روی دستگاه", async () => {
+    if (!memberToken) return { ok: false, reason: "نشست عضو نیست." };
+    const repo = "Kaneki-x/Qwen2-0.5B-Instruct-q4f16_0-MLC";
+    const inspected = await api(`/api/local-models/github-inspect?repo=${encodeURIComponent(repo)}&branch=main`, { token: memberToken, timeoutMs: 60000 });
+    const model = inspected.json?.model;
+    const ok = inspected.status === 200 && Boolean(model?.sourceBase);
+    return { ok, reason: ok
+      ? `مخزن ${repo} فایل mlc-chat-config.json داشت و آمادهٔ افزودن است${model.modelLib ? " (wasm در مخزن بود)" : " (wasm در مخزن نبود؛ از کتابخانهٔ آماده استفاده می‌شود)"}.`
+      : `مخزن ${repo} قابل افزودن نبود (${inspected.status} ${inspected.json?.detail ?? inspected.json?.error ?? ""}).` };
+  });
+
+  await run("حذف فیلد سن از تنظیمات ادمین در سرور", async () => {
+    const before = await api("/api/admin/assistant-profiles", { token: ownerToken });
+    const admin = (before.json?.profiles ?? []).find(p => p.kind === "admin");
+    if (!admin) throw new Error("پروفایل ادمین پیدا نشد.");
+    const put = await api("/api/admin/assistant-profiles/admin", { token: ownerToken, method: "PUT", body: {
+      displayName: admin.display_name, systemPrompt: admin.system_prompt, tone: admin.tone, responseStyle: admin.response_style,
+      languagePolicy: admin.language_policy, temperature: admin.temperature, topP: admin.top_p, maxTokens: admin.max_tokens,
+      historyMode: admin.history_mode, openness: admin.openness, audience: "مخاطب آزمایشی اسموک",
+    } });
+    const after = await api("/api/admin/assistant-profiles", { token: ownerToken });
+    const saved = (after.json?.profiles ?? []).find(p => p.kind === "admin");
+    const ok = put.status === 200 && saved?.audience === "";
+    return { ok, persisted: ok, reason: ok ? "ذخیرهٔ ادمین فیلد سن/مخاطب را نگه نداشت و خالی برگشت." : `فیلد سن برای ادمین ذخیره شد یا ذخیره ناموفق بود (${put.status}، audience=${JSON.stringify(saved?.audience)}).` };
+  });
+
+  await run("ثبات پنل (مسیر، تب، اسکرول و درفت چت) در سه نقش", async () => ({ skipped: true, reason: "نیاز به مرورگر واقعی و تعامل منو/تب دارد؛ در اسموک API قابل سنجش نیست." }));
+  await run("مخفی بودن فیلد سن در تنظیمات ادمین از دید مدیر", async () => ({ skipped: true, reason: "رندر شرطی UI است و با API سنجیده نمی‌شود؛ فقط پاک‌شدن سرور تست شد." }));
+  await run("تایپ حرف‌به‌حرف یکسان چت و مدل محلی", async () => ({ skipped: true, reason: "افکت تایپ در مرورگر است و در اسموک API دیده نمی‌شود." }));
+  await run("وجود فیلد پیام شارژ اعتبار در UI", async () => ({ skipped: true, reason: "وجود فیلد در فرم UI با API سنجیده نمی‌شود؛ ارسال واقعی پیام شارژ در تست نوتیفیکیشن سبز شد." }));
+
   // ---- chat actions: member, admin and owner ----------------------------------------------------
   let conversationId = "";
   await run("چت عضو، تولید دوباره", async () => {

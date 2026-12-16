@@ -20,6 +20,7 @@ import { registerModelCatalogRoutes } from "./modelCatalog";
 import { registerAdminHealthRoutes } from "./healthRoutes";
 import { registerSmokeRoutes } from "./smokeRoutes";
 import { registerGithubRoutes } from "./integrations/githubRoutes";
+import { registerLocalModelRoutes } from "./localModelRoutes";
 import { registerCodingRoutes } from "./coding/codingRoutes";
 import { registerCodingAgentRoutes } from "./coding/agentRoutes";
 import { registerTursoRoutes } from "./coding/tursoRoutes";
@@ -119,6 +120,7 @@ app.get("/api/health", async c => {
 registerAccountRoutes(app);
 registerSmokeRoutes(app);
 registerGithubRoutes(app);
+registerLocalModelRoutes(app);
 registerCodingRoutes(app);
 registerCodingAgentRoutes(app);
 registerTursoRoutes(app);

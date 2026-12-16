@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Coins, Save, XCircle } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { useScrollMemory, useSessionState } from "@/lib/persistentState";
 
 type Member = { id: string; display_name: string | null; role: string };
 
 /** Credit charge for the admin role: pick one member, write an integer amount and a reason. */
 export default function AdminCredit() {
   const [members, setMembers] = useState<Member[]>([]);
-  const [memberId, setMemberId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [message, setMessage] = useState("");
+  const [memberId, setMemberId] = useSessionState<string>("sk-admin-credit-member", "");
+  const [amount, setAmount] = useSessionState<string>("sk-admin-credit-amount", "");
+  const [note, setNote] = useSessionState<string>("sk-admin-credit-note", "");
+  const [message, setMessage] = useSessionState<string>("sk-admin-credit-message", "");
+  const listScrollRef = useScrollMemory<HTMLDivElement>("admin-credit-members");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -99,7 +101,7 @@ export default function AdminCredit() {
       <div className="admin-panel">
         <div className="card-title-row"><div><span className="eyebrow">اعضا</span><h2>فهرست اعضا</h2></div><Coins size={19} /></div>
         {members.length === 0 ? <div className="empty-note"><span>{loading ? "در حال خواندن اعضا…" : "عضوی برای نمایش وجود ندارد."}</span></div> : (
-          <div className="rule-list is-scroll">
+          <div className="rule-list is-scroll" ref={listScrollRef}>
             {members.map(member => (
               <div key={member.id} className="member-row">
                 <strong>{member.display_name || "بدون نام"}</strong>
