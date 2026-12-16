@@ -666,12 +666,32 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const ownerId = typeof reqBody?.ownerId === "string" ? reqBody.ownerId : "";
     const amount = Number(reqBody?.amount);
     const note = typeof reqBody?.note === "string" ? reqBody.note.trim() : "";
-    if (!ownerId || !Number.isSafeInteger(amount) || amount === 0 || !note) return c.json({ error: "INVALID_CREDIT_ADJUSTMENT" }, 400);
+    // Optional message to the member. Empty is allowed: the member then gets no inbox message.
+    const message = typeof reqBody?.message === "string" ? reqBody.message.trim().slice(0, 1000) : "";
+    if (!ownerId || !isUuid(ownerId) || !Number.isSafeInteger(amount) || amount === 0 || !note) return c.json({ error: "INVALID_CREDIT_ADJUSTMENT" }, 400);
     const idempotencyKey = `admin-adjustment:${auth.user.id}:${ownerId}:${crypto.randomUUID()}`;
-    const { data, error } = await auth.client.from("credits_ledger").insert({ owner_id: ownerId, kind: "admin_adjustment", amount, idempotency_key: idempotencyKey, note, created_by: auth.user.id }).select("id,owner_id,amount,note,created_at").limit(1).single();
+    // The ledger note keeps both the reason and the message, so the history shows what the member was told.
+    const ledgerNote = message ? `${note} | پیام به عضو: ${message}` : note;
+    const { data, error } = await auth.client.from("credits_ledger").insert({ owner_id: ownerId, kind: "admin_adjustment", amount, idempotency_key: idempotencyKey, note: ledgerNote, created_by: auth.user.id }).select("id,owner_id,amount,note,created_at").limit(1).single();
     if (error || !data) return c.json({ error: "CREDIT_ADJUSTMENT_FAILED" }, 502);
-    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: ownerId, action: "admin.credits.adjust", metadata: { ledger_id: data.id, amount } });
-    return c.json({ entry: data }, 201);
+    let inboxMessageId: string | null = null;
+    let messageSent = true;
+    if (message) {
+      const title = amount > 0 ? "شارژ اعتبار" : "کسر اعتبار";
+      const body = `مبلغ: ${amount > 0 ? "+" : "−"}${Math.abs(amount).toLocaleString("fa-IR")} اعتبار\n\n${message}`;
+      const svc = createServiceRoleClient();
+      const writer = svc ?? auth.client;
+      const { data: inboxRow, error: inboxError } = await writer
+        .from("inbox_messages")
+        .insert({ recipient_id: ownerId, sender_id: auth.user.id, sender_kind: "admin", title, body })
+        .select("id")
+        .limit(1)
+        .single();
+      if (inboxError || !inboxRow) messageSent = false;
+      else inboxMessageId = inboxRow.id as string;
+    }
+    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: ownerId, action: "admin.credits.adjust", metadata: { ledger_id: data.id, amount, message: message || null, inbox_message_id: inboxMessageId } });
+    return c.json({ entry: data, messageSent, inboxMessageId }, 201);
   });
 
   app.get("/api/admin/orders", async c => {

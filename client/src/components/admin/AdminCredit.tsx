@@ -10,6 +10,7 @@ export default function AdminCredit() {
   const [memberId, setMemberId] = useState("");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -39,14 +40,17 @@ export default function AdminCredit() {
     setNotice(null);
     const response = await authenticatedFetch("/api/admin/credits", {
       method: "POST",
-      body: JSON.stringify({ ownerId: memberId, amount: value, note: note.trim() }),
+      body: JSON.stringify({ ownerId: memberId, amount: value, note: note.trim(), message: message.trim() }),
     });
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; messageSent?: boolean };
     if (response.ok) {
       const member = members.find(row => row.id === memberId);
-      setNotice({ ok: true, text: `${value > 0 ? "شارژ" : "کسر"} ${Math.abs(value).toLocaleString("fa-IR")} اعتبار برای ${member?.display_name || "عضو"} ثبت شد.` });
+      const sent = message.trim();
+      const delivery = sent ? (payload.messageSent === false ? " ولی پیام در صندوق عضو ثبت نشد." : " و پیام به صندوق عضو فرستاده شد.") : "";
+      setNotice({ ok: payload.messageSent !== false, text: `${value > 0 ? "شارژ" : "کسر"} ${Math.abs(value).toLocaleString("fa-IR")} اعتبار برای ${member?.display_name || "عضو"} ثبت شد${delivery}` });
       setAmount("");
       setNote("");
+      setMessage("");
     } else {
       setNotice({ ok: false, text: payload.error === "INVALID_CREDIT_ADJUSTMENT" ? "مقدار و دلیل شارژ را کامل کن." : "ثبت اعتبار انجام نشد." });
     }
@@ -79,6 +83,10 @@ export default function AdminCredit() {
           <label className="provider-wizard-field">
             <span>دلیل شارژ</span>
             <input placeholder="مثلاً شارژ دستی پس از واریز" value={note} onChange={event => setNote(event.target.value)} />
+          </label>
+          <label className="provider-wizard-field">
+            <span>پیام به عضو (اختیاری)</span>
+            <textarea rows={2} placeholder="این پیام همراه مبلغ شارژ در صندوق پیام عضو دیده می‌شود. خالی گذاشتن هم اشکالی ندارد." value={message} onChange={event => setMessage(event.target.value)} />
           </label>
         </div>
         <div className="provider-wizard-actions">
