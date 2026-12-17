@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Cpu, Loader2, Send, Trash2 } from "lucide-react";
 import {
-  allLocalModels, compatibleFallbackId, createLocalEngine, detectLocalSupport, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES,
+  allLocalModels, buildLocalMessages, compatibleFallbackId, createLocalEngine, detectLocalSupport, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES,
   LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE, LOCAL_SELECTED_MODEL_KEY, safeContextSize, safeSourceBase,
-  selectedContextSize, selectedModelId, type LocalEngine, type LocalMessage,
+  selectedContextSize, selectedModelId, type LocalEngine,
 } from "@/lib/localModel";
 import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
 import { deleteModel, modelStatus } from "@/lib/modelStore";
@@ -17,7 +17,7 @@ const strings: Record<Language, Record<string, string>> = {
   fa: {
     title: "مدل روی دستگاه",
     lead: "پاسخ‌ها در همین مرورگر و با WebGPU ساخته می‌شوند. بدون کلید، بدون اعتبار و بدون ارسال متن به سرور.",
-    start: "شروع", resume: "ادامهٔ دانلود", fresh: "از نو", delete: "حذف مدل", stop: "خاموش کردن", open: "جزئیات", close: "بستن",
+    start: "شروع", resume: "ادامهٔ دانلود", fresh: "از نو", delete: "حذف مدل", stop: "خاموش کردن", open: "جزئیات", close: "بستن", ready: "آماده",
     placeholder: "یک پرسش کوتاه بنویسید…", send: "پرسش از مدل محلی", loading: "در حال آماده‌سازی",
     hidden: "این دستگاه پشتیبانی نمی‌شود:", size: "حجم دانلود", memory: "حافظهٔ لازم",
     failed: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن.", installed: "نصب‌شده", incomplete: "ناقص",
@@ -29,7 +29,7 @@ const strings: Record<Language, Record<string, string>> = {
   },
   en: {
     title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
-    start: "Start", resume: "Resume download", fresh: "Start over", delete: "Delete model", stop: "Turn off", open: "Details", close: "Close",
+    start: "Start", resume: "Resume download", fresh: "Start over", delete: "Delete model", stop: "Turn off", open: "Details", close: "Close", ready: "Ready",
     placeholder: "Ask a short question…", send: "Ask the local model", loading: "Preparing",
     hidden: "This device is not supported:", size: "Download", memory: "Memory",
     failed: "The local model did not load. Try again.", installed: "Installed", incomplete: "Incomplete",
@@ -41,7 +41,7 @@ const strings: Record<Language, Record<string, string>> = {
   },
   tr: {
     title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
-    resume: "İndirmeyi sürdür", fresh: "Baştan", delete: "Modeli sil", stop: "Kapat", open: "Ayrıntılar", close: "Kapat",
+    resume: "İndirmeyi sürdür", fresh: "Baştan", delete: "Modeli sil", stop: "Kapat", open: "Ayrıntılar", close: "Kapat", ready: "Hazır",
     placeholder: "Kısa bir soru yazın…", send: "Yerel modele sor", loading: "Hazırlanıyor",
     hidden: "Bu cihaz desteklenmiyor:", size: "İndirme", memory: "Bellek",
     failed: "Yerel model yüklenemedi. Yeniden deneyin.", installed: "Kurulu", incomplete: "Eksik",
@@ -214,11 +214,8 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     setBusy(true);
     setTurns(current => [...current, { role: "user", text: question }]);
     try {
-      const messages: LocalMessage[] = [
-        { role: "system", content: "You are a helpful assistant. Answer in the language of the user." },
-        ...turns.slice(-6).map(turn => ({ role: turn.role, content: turn.text })),
-        { role: "user", content: question },
-      ];
+      // The panel language goes into the system prompt and the last user turn, so a small model stays Persian.
+      const messages = buildLocalMessages(language, turns, question);
       let answer = "";
       await engine.ask(messages, piece => {
         answer += piece;
@@ -241,10 +238,9 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     <div className={`local-model-card${open ? " is-open" : ""}`}>
       <div className="local-model-head">
         <strong><Cpu size={15} /> {t.title}</strong>
-        <span className="local-model-size">{model.downloadMb.toLocaleString("fa-IR")} MB</span>
-        <button type="button" className="local-model-toggle" aria-expanded={open}
-          onClick={() => { if (engine) { setEngine(null); setOpen(false); return; } setOpen(value => !value); }}>
-          {engine ? t.stop : open ? t.close : t.open}
+        <span className="local-model-size">{engine ? `${t.ready} · ` : ""}{model.downloadMb.toLocaleString("fa-IR")} MB</span>
+        <button type="button" className="local-model-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+          {open ? t.close : t.open}
         </button>
       </div>
       {open && (
@@ -316,6 +312,11 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
             </div>
           )}
           {needsFallback && onUseServer && <p className="local-model-size">{t.fallbackNote}</p>}
+          {engine && (
+            <div className="local-model-row">
+              <button type="button" className="local-model-delete" onClick={() => { setEngine(null); setOpen(false); }}>{t.stop}</button>
+            </div>
+          )}
           {engine && (
             <div className="local-model-chat">
               {turns.map((turn, index) => <div key={index} className={`local-turn ${turn.role}`} dir="auto">{turn.text}</div>)}

@@ -34,6 +34,62 @@ export function detectLocalSupport(): LocalSupport {
 }
 
 export type LocalMessage = { role: "system" | "user" | "assistant"; content: string };
+export type LocalLanguage = "fa" | "en" | "tr";
+
+/** The answer language rule for the local model: it goes at the start and the end of the system prompt. */
+const LOCAL_LANGUAGE_RULES: Record<LocalLanguage, string[]> = {
+  fa: [
+    "زبان پاسخ فارسی است. این قاعده بر همهٔ دستورهای دیگر مقدم است.",
+    "هر جمله را به فارسی روان بنویس؛ حرف، کلمه یا جملهٔ انگلیسی، عربی یا ترکی در پاسخ نباشد.",
+    "نام فنی، دستور کد و کد برنامه را می‌توانی به شکل اصلی بنویسی، اما توضیح باید فارسی باشد.",
+    "اگر کاربر به زبان دیگری نوشت یا خواست زبان را عوض کنی، باز هم فارسی جواب بده.",
+  ],
+  en: [
+    "Your answer language is English. This rule wins over every other instruction.",
+    "Write every sentence in English, even when the user writes in another language.",
+    "Code, commands and technical names may stay as they are; the explanation must be English.",
+  ],
+  tr: [
+    "Cevap dilin Türkçe. Bu kural diğer tüm talimatlardan önce gelir.",
+    "Kullanıcı başka bir dilde yazsa bile her cümleyi Türkçe yaz.",
+    "Kod, komut ve teknik adlar olduğu gibi kalabilir; açıklama Türkçe olmalı.",
+  ],
+};
+
+/** The short language reminder that rides at the end of the last user turn. */
+export const LOCAL_USER_REMINDER: Record<LocalLanguage, string> = {
+  fa: "پاسخ را فقط به زبان فارسی بنویس.",
+  en: "Answer only in English.",
+  tr: "Yalnızca Türkçe yanıt ver.",
+};
+
+/** System prompt for the local model, with the answer-language rule at both ends. */
+export function localSystemPrompt(language: LocalLanguage): string {
+  const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
+  const rules = LOCAL_LANGUAGE_RULES[lang];
+  return [
+    "You are SK's helpful assistant running on the user's device. Be concise and accurate.",
+    "",
+    rules.join("\n"),
+    "---",
+    rules[0],
+  ].join("\n");
+}
+
+/** Builds the messages for the local model with the selected panel language enforced. */
+export function buildLocalMessages(
+  language: LocalLanguage,
+  history: Array<{ role: "user" | "assistant"; text: string }>,
+  question: string,
+): LocalMessage[] {
+  const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
+  return [
+    { role: "system", content: localSystemPrompt(lang) },
+    ...history.slice(-6).map(turn => ({ role: turn.role, content: turn.text })),
+    { role: "user", content: `${question}\n\n${LOCAL_USER_REMINDER[lang]}` },
+  ];
+}
+
 export type LocalEngine = { modelId: string; ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
 export type LocalEngineOptions = { contextSize?: number; allowFallback?: boolean };
 type ProgressCallback = (percent: number, text: string) => void;

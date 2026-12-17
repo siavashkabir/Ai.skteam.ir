@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, classifyLoadError, compatibleFallbackId, DEFAULT_CONTEXT_SIZE,
@@ -54,6 +56,21 @@ describe("compatibility fallbacks and context", () => {
     expect(modelBaseUrl("m")).toContain("/api/local-model/");
     expect(modelBaseUrl("m")).not.toContain("/api/v1/files");
     expect(modelBaseUrl("m")).not.toContain("/upload");
+  });
+});
+
+describe("local model panel layout", () => {
+  it("scrolls the open panel body inside a bounded card so the chat composer stays reachable", () => {
+    const css = readFileSync(path.resolve(import.meta.dirname, "../index.css"), "utf8");
+    const bodyRule = /\.local-model-body \{([^}]*)\}/u.exec(css)?.[1] ?? "";
+    expect(bodyRule).toContain("max-height:");
+    expect(bodyRule).toContain("overflow-y: auto");
+    expect(bodyRule).toContain("overscroll-behavior: contain");
+    const cardRule = /\.local-model-card \{([^}]*)\}/u.exec(css)?.[1] ?? "";
+    expect(cardRule).toContain("flex-direction: column");
+    expect(cardRule).toContain("min-height: 0");
+    // The phone rule keeps a smaller ceiling so messages and the composer still fit.
+    expect(css).toMatch(/@media \(max-width: 850px\)[\s\S]*?\.local-model-body \{[^}]*max-height:/u);
   });
 });
 

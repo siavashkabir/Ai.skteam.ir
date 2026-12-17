@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findModel } from "./localModels";
-import { buildModelAppConfig, createLocalEngine, isShaderFailure, type WebLlmModule } from "./localModel";
+import { buildLocalMessages, buildModelAppConfig, createLocalEngine, isShaderFailure, localSystemPrompt, LOCAL_USER_REMINDER, type WebLlmModule } from "./localModel";
 
 const prebuilt = {
   useIndexedDBCache: false,
@@ -63,6 +63,42 @@ describe("WebLLM appConfig", () => {
       .toThrow("MODEL_LIB_MISSING");
     expect(() => buildModelAppConfig(findModel("Qwen2.5-0.5B-Instruct-q4f16_1-MLC"), undefined, true))
       .toThrow("MODEL_LIB_MISSING");
+  });
+});
+
+describe("local model answer language", () => {
+  it("puts the Persian language rule at the start and end of the system prompt", () => {
+    const prompt = localSystemPrompt("fa");
+    const lines = prompt.split("\n").filter(Boolean);
+    expect(lines[0]).toBe("You are SK's helpful assistant running on the user's device. Be concise and accurate.");
+    expect(prompt).toContain("زبان پاسخ فارسی است");
+    expect(prompt).toContain("فارسی جواب بده");
+    // The rule appears twice: once in the rule block and once as the final line.
+    expect(prompt.match(/زبان پاسخ فارسی است/g)?.length).toBe(2);
+    expect(lines[lines.length - 1]).toContain("زبان پاسخ فارسی است");
+  });
+
+  it("builds messages with a system prompt, last six turns and a Persian reminder on the question", () => {
+    const history = Array.from({ length: 8 }, (_, index) => ({
+      role: index % 2 === 0 ? "user" as const : "assistant" as const,
+      text: `turn ${index}`,
+    }));
+    const messages = buildLocalMessages("fa", history, "لهجهٔ لوانتین چیست؟");
+    expect(messages[0].role).toBe("system");
+    expect(messages[0].content).toContain("فارسی");
+    expect(messages).toHaveLength(8);
+    expect(messages[1].content).toBe("turn 2");
+    expect(messages[messages.length - 1]).toEqual({
+      role: "user",
+      content: `لهجهٔ لوانتین چیست؟\n\n${LOCAL_USER_REMINDER.fa}`,
+    });
+  });
+
+  it("uses English and Turkish rules for the other panel languages", () => {
+    expect(localSystemPrompt("en")).toContain("Your answer language is English");
+    expect(localSystemPrompt("tr")).toContain("Cevap dilin Türkçe");
+    expect(buildLocalMessages("en", [], "hi").at(-1)?.content).toBe("hi\n\nAnswer only in English.");
+    expect(buildLocalMessages("tr", [], "merhaba").at(-1)?.content).toBe("merhaba\n\nYalnızca Türkçe yanıt ver.");
   });
 });
 
