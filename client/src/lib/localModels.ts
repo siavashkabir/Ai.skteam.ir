@@ -28,9 +28,44 @@ export type LocalModelInfo = {
 
 export const LOCAL_MODELS: LocalModelInfo[] = [
   { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 · 0.5B (سبک)", downloadMb: 350, ramGb: 4, recommended: true },
+  { id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC", label: "Qwen 2.5 · 0.5B (سازگار q4f32)", downloadMb: 350, ramGb: 4 },
+  { id: "SmolLM2-360M-Instruct-q4f32_1-MLC", label: "SmolLM2 · 360M (سازگار و کم‌حجم)", downloadMb: 220, ramGb: 3 },
+  { id: "SmolLM2-360M-Instruct-q4f16_1-MLC", label: "SmolLM2 · 360M (کم‌حجم)", downloadMb: 220, ramGb: 3 },
   { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 · 1B", downloadMb: 880, ramGb: 6 },
+  { id: "Llama-3.2-1B-Instruct-q4f32_1-MLC", label: "Llama 3.2 · 1B (سازگار q4f32)", downloadMb: 880, ramGb: 6 },
   { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 · 1.5B", downloadMb: 1100, ramGb: 8 },
+  { id: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC", label: "Qwen 2.5 · 1.5B (سازگار q4f32)", downloadMb: 1100, ramGb: 8 },
 ];
+
+/** The next built-in model to try when the GPU driver rejects a shader pipeline. */
+const MODEL_FALLBACKS: Record<string, string> = {
+  "Qwen2.5-0.5B-Instruct-q4f16_1-MLC": "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+  "Qwen2.5-0.5B-Instruct-q4f32_1-MLC": "SmolLM2-360M-Instruct-q4f32_1-MLC",
+  "SmolLM2-360M-Instruct-q4f16_1-MLC": "SmolLM2-360M-Instruct-q4f32_1-MLC",
+  "SmolLM2-360M-Instruct-q4f32_1-MLC": "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+  "Llama-3.2-1B-Instruct-q4f16_1-MLC": "Llama-3.2-1B-Instruct-q4f32_1-MLC",
+  "Llama-3.2-1B-Instruct-q4f32_1-MLC": "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC": "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f32_1-MLC": "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+};
+
+/** A compatible built-in model for a shader failure, or null when there is none. */
+export function compatibleFallbackId(modelId: string): string | null {
+  const next = MODEL_FALLBACKS[modelId];
+  if (!next || next === modelId) return null;
+  return LOCAL_MODELS.some(model => model.id === next) ? next : null;
+}
+
+/** Context sizes the UI offers; a smaller context needs less GPU memory. */
+export const LOCAL_CONTEXT_SIZES = [4096, 2048, 1024] as const;
+export const DEFAULT_CONTEXT_SIZE = 4096;
+export const LOCAL_CONTEXT_KEY = "sk.local-model.context";
+
+/** Keeps only an offered context size, so a bad saved value falls back to 4096. */
+export function safeContextSize(value: number | string | null | undefined): number {
+  const size = Number(value);
+  return (LOCAL_CONTEXT_SIZES as readonly number[]).includes(size) ? size : DEFAULT_CONTEXT_SIZE;
+}
 
 export const DEFAULT_LOCAL_MODEL_ID = LOCAL_MODELS[0].id;
 export const LOCAL_MODEL_SOURCE_KEY = "sk.local-model.source";
@@ -163,17 +198,22 @@ export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
   "not-found": "فایل مدل در منبع پیدا نشد (۴۰۴). نام مدل یا آدرس منبع را بررسی کن.",
   denied: "منبع دانلود این فایل را نداد (۴۰۳) یا آدرس آن مجاز نیست.",
   "model-lib": "کتابخانهٔ اجرای این مدل (فایل wasm) در مخزن نبود و مدل آماده‌ای با همین نام پیدا نشد؛ مخزن دیگری را امتحان کن.",
-  shader: "کامپایل شیدر GPU شکست خورد. مدل دانلودشده پاک نشد؛ یک بار دیگر امتحان کن یا مرورگر را به‌روز کن.",
+  shader: "ساخت پایپ‌لاین شیدرهای GPU روی این درایور شکست خورد (خطای Vulkan/WebGPU). مدل دانلودشده پاک نشد؛ «نسخهٔ سازگار q4f32» یا مدل کم‌حجم‌تر را امتحان کن، کانتکست را کمتر کن یا از مدل سرور استفاده کن.",
   quota: "فضای ذخیره‌سازی مرورگر پر است. یک مدل را حذف کن و دوباره امتحان کن.",
   unknown: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن یا از مدل سرور استفاده کن.",
 };
+
+/** Detects a GPU shader/pipeline failure, including the Vulkan error Chrome reports on Android. */
+export function isShaderPipelineError(message: string): boolean {
+  return /shader|createcomputepipelines|compute\s*pipeline|vk_error|vulkan|initializespecialization|gpu\s*device.*lost|device\s*lost|devicelost/i.test(message);
+}
 
 /** Maps a thrown error to a code, so the panel shows a clear Persian sentence. */
 export function classifyLoadError(message: string, online = true): LocalErrorCode {
   const text = message.toLowerCase();
   if (!online) return "offline";
   if (text.includes("model_lib_missing")) return "model-lib";
-  if (text.includes("shader")) return "shader";
+  if (isShaderPipelineError(message)) return "shader";
   if (text.includes("out of memory") || text.includes("oom") || text.includes("memory")) return "low-memory";
   if (text.includes("quota") || text.includes("storage")) return "quota";
   if (text.includes("webgpu") || text.includes("adapter")) return "no-webgpu";

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Cpu, Loader2, Send, Trash2 } from "lucide-react";
 import {
-  allLocalModels, createLocalEngine, detectLocalSupport, LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE,
-  LOCAL_SELECTED_MODEL_KEY, safeSourceBase, selectedModelId, type LocalEngine, type LocalMessage,
+  allLocalModels, compatibleFallbackId, createLocalEngine, detectLocalSupport, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES,
+  LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE, LOCAL_SELECTED_MODEL_KEY, safeContextSize, safeSourceBase,
+  selectedContextSize, selectedModelId, type LocalEngine, type LocalMessage,
 } from "@/lib/localModel";
 import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
 import { deleteModel, modelStatus } from "@/lib/modelStore";
@@ -23,6 +24,8 @@ const strings: Record<Language, Record<string, string>> = {
     source: "منبع دانلود", sourceHint: "پیش‌فرض پروکسی عمومی خود پنل است که از داخل ایران در دسترس است. آدرس https دلخواه هم می‌پذیرد.",
     useServer: "ادامه با مدل سرور", fallbackNote: "اگر مدل محلی بارگذاری نشد، پرسش‌ها را با مدل سرور ادامه بده؛ نیازی به تلاش دوباره نیست.",
     fallbackNotice: "مدل محلی خاموش شد. پرسش‌ها را با مدل سرور ادامه بده.",
+    context: "اندازهٔ کانتکست", contextHint: "کانتکست کمتر حافظهٔ GPU کمتری می‌خواهد و ممکن است روی درایور گوشی پایدارتر باشد.",
+    tryCompat: "امتحان نسخهٔ سازگار", autoFallback: "مدل سازگار روی این دستگاه فعال شد:",
   },
   en: {
     title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
@@ -33,6 +36,8 @@ const strings: Record<Language, Record<string, string>> = {
     source: "Download source", sourceHint: "The default is the panel's public proxy, reachable from Iran; any https address also works.",
     useServer: "Continue with the server model", fallbackNote: "If the local model does not load, keep chatting with the server model.",
     fallbackNotice: "The local model is off. Keep chatting with the server model.",
+    context: "Context size", contextHint: "A smaller context needs less GPU memory and can be more stable on a phone driver.",
+    tryCompat: "Try the compatible version", autoFallback: "A compatible model is now active on this device:",
   },
   tr: {
     title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
@@ -43,6 +48,8 @@ const strings: Record<Language, Record<string, string>> = {
     source: "İndirme kaynağı", sourceHint: "Varsayılan, panelin İran'dan erişilebilen genel proxy'sidir; herhangi bir https adresi de olur.",
     useServer: "Sunucu modeliyle devam et", fallbackNote: "Yerel model yüklenmezse sunucu modeliyle sohbete devam edin.",
     fallbackNotice: "Yerel model kapatıldı. Sunucu modeliyle sohbete devam edin.",
+    context: "Bağlam boyutu", contextHint: "Daha küçük bağlam daha az GPU belleği ister ve telefon sürücüsünde daha kararlı olabilir.",
+    tryCompat: "Uyumlu sürümü dene", autoFallback: "Uyumlu model bu cihazda etkinleştirildi:",
   },
 };
 
@@ -66,6 +73,9 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const [error, setError] = useState<LocalErrorCode | null>(null);
   // The real machine error (for example MODEL_FILE_NOT_FOUND or HTTP_403), shown beside the sentence.
   const [errorDetail, setErrorDetail] = useState("");
+  const [failedModelId, setFailedModelId] = useState("");
+  const [fallbackModelNote, setFallbackModelNote] = useState("");
+  const [contextSize, setContextSize] = useState(() => selectedContextSize());
   const [needsFallback, setNeedsFallback] = useState(false);
   // The box is never empty: without a saved choice it shows the reachable default source.
   const [source, setSource] = useState(() => {
@@ -86,11 +96,11 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   }, []);
   const typewriter = useTypewriter(reveal);
 
-  const refresh = async () => {
-    const status = await modelStatus(modelId).catch(() => null);
+  const refresh = async (id = modelId) => {
+    const status = await modelStatus(id).catch(() => null);
     setInstalled(status ? { bytes: status.bytes, complete: status.complete } : null);
   };
-  useEffect(() => { void refresh(); }, [modelId]);
+  useEffect(() => { void refresh(modelId); }, [modelId]);
   useEffect(() => {
     const sync = () => setModels(allLocalModels());
     window.addEventListener("sk-local-models-changed", sync);
@@ -105,22 +115,39 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     onUseServer?.(t.fallbackNotice);
   };
 
-  const start = async () => {
+  const start = async (overrideId?: string) => {
+    const targetId = overrideId ?? modelId;
     setError(null);
     setErrorDetail("");
+    setFailedModelId("");
+    setFallbackModelNote("");
     setNeedsFallback(false);
     setBusy(true);
     setProgress({ percent: 0, text: t.loading });
     try {
-      setEngine(await createLocalEngine(modelId, (percent, text) => setProgress({ percent, text })));
+      const nextEngine = await createLocalEngine(targetId, (percent, text) => setProgress({ percent, text }), {
+        contextSize,
+        allowFallback: true,
+      });
+      setEngine(nextEngine);
+      if (nextEngine.modelId !== targetId) {
+        setModelId(nextEngine.modelId);
+        localStorage.setItem(LOCAL_SELECTED_MODEL_KEY, nextEngine.modelId);
+        const label = models.find(item => item.id === nextEngine.modelId)?.label ?? nextEngine.modelId;
+        setFallbackModelNote(`${t.autoFallback} ${label}`);
+      }
       setProgress(null);
-      await refresh();
+      await refresh(nextEngine.modelId);
     } catch (caught) {
       setProgress(null);
       const message = caught instanceof Error ? caught.message : String(caught);
       const code = classifyLoadError(message, navigator.onLine);
+      const failed = caught && typeof caught === "object" && typeof (caught as { modelId?: unknown }).modelId === "string"
+        ? String((caught as { modelId?: string }).modelId)
+        : targetId;
       setError(code);
       setErrorDetail(message);
+      setFailedModelId(failed);
       setNeedsFallback(true);
     } finally {
       setBusy(false);
@@ -148,6 +175,14 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     setEngine(null);
     setError(null);
     setErrorDetail("");
+    setFailedModelId("");
+    setFallbackModelNote("");
+  };
+
+  const chooseContext = (value: string) => {
+    const next = safeContextSize(value);
+    setContextSize(next);
+    localStorage.setItem(LOCAL_CONTEXT_KEY, String(next));
   };
 
   const saveSource = (value: string) => {
@@ -155,6 +190,9 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     setSource(value);
     localStorage.setItem(LOCAL_MODEL_SOURCE_STORAGE, clean);
   };
+
+  const suggestedFallback = error === "shader" ? compatibleFallbackId(failedModelId || modelId) : null;
+  const suggestedModel = suggestedFallback ? models.find(item => item.id === suggestedFallback) ?? null : null;
 
   // Unsupported device: say why in plain Persian and offer the server model, never hide the card.
   if (!support.supported) {
@@ -226,6 +264,16 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
             {installed?.complete ? ` · ${t.installed}` : installed && installed.bytes > 0 ? ` · ${t.incomplete}` : ""}
           </p>
           <label className="local-model-field">
+            <span>{t.context}</span>
+            <select value={contextSize} onChange={event => chooseContext(event.target.value)} disabled={busy || Boolean(engine)}>
+              {LOCAL_CONTEXT_SIZES.map(size => (
+                <option key={size} value={size}>{size.toLocaleString(language === "fa" ? "fa-IR" : "en-US")} {language === "fa" ? "توکن" : "tokens"}</option>
+              ))}
+            </select>
+          </label>
+          <p className="local-model-size">{t.contextHint}</p>
+          {fallbackModelNote && <p className="local-model-size">{fallbackModelNote}</p>}
+          <label className="local-model-field">
             <span>{t.source}</span>
             <input value={source} dir="ltr" placeholder={DEFAULT_MODEL_SOURCE} onChange={event => saveSource(event.target.value)} onBlur={() => setSource(safeSourceBase(source))} />
           </label>
@@ -254,6 +302,16 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
             <div className="local-model-error" role="alert">
               <p>{LOCAL_ERROR_TEXT[error]}</p>
               {errorDetail && <code dir="ltr">{errorDetail}</code>}
+              {suggestedModel && (
+                <button
+                  type="button"
+                  className="local-model-start"
+                  disabled={busy}
+                  onClick={() => { choose(suggestedModel.id); void start(suggestedModel.id); }}
+                >
+                  {t.tryCompat}: {suggestedModel.label}
+                </button>
+              )}
               <button type="button" className="local-model-start" onClick={() => fallbackToServer(error)}>{t.useServer}</button>
             </div>
           )}

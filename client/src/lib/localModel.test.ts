@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findModel } from "./localModels";
-import { buildModelAppConfig } from "./localModel";
+import { buildModelAppConfig, createLocalEngine, isShaderFailure, type WebLlmModule } from "./localModel";
 
 const prebuilt = {
   useIndexedDBCache: false,
@@ -9,9 +9,18 @@ const prebuilt = {
       model: "https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
       model_id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
       model_lib: "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_48/Qwen2-0.5B-Instruct-q4f16_1-ctx4k_cs1k-webgpu.wasm",
+      overrides: { context_window_size: 4096 },
+    },
+    {
+      model: "https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+      model_id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+      model_lib: "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_48/Qwen2-0.5B-Instruct-q4f32_1-ctx4k_cs1k-webgpu.wasm",
+      overrides: { context_window_size: 4096 },
     },
   ],
 };
+
+const VULKAN_ERROR = "CreateComputePipelines failed with VK_ERROR_UNKNOWN - While initializing [ComputePipeline (unlabeled)] at InitializeSpecialization";
 
 describe("WebLLM appConfig", () => {
   it("always passes a model_list for a built-in model", () => {
@@ -21,6 +30,15 @@ describe("WebLLM appConfig", () => {
     expect(config.model_list).toHaveLength(1);
     expect(config.model_list[0].model_id).toBe("Qwen2.5-0.5B-Instruct-q4f16_1-MLC");
     expect(config.model_list[0].model_lib).toContain("Qwen2-0.5B-Instruct-q4f16_1");
+  });
+
+  it("uses the q4f32 wasm library and applies the chosen context size", () => {
+    const config = buildModelAppConfig(findModel("Qwen2.5-0.5B-Instruct-q4f32_1-MLC"), prebuilt, true, 1024);
+    expect(config.model_list[0].model_id).toBe("Qwen2.5-0.5B-Instruct-q4f32_1-MLC");
+    expect(config.model_list[0].model_lib).toContain("Qwen2-0.5B-Instruct-q4f32_1");
+    expect(config.model_list[0].overrides).toMatchObject({ context_window_size: 1024 });
+    const defaultContext = buildModelAppConfig(findModel("Qwen2.5-0.5B-Instruct-q4f16_1-MLC"), prebuilt, true, 99999);
+    expect(defaultContext.model_list[0].overrides).toMatchObject({ context_window_size: 4096 });
   });
 
   it("uses the custom GitHub source and its wasm library", () => {
@@ -36,6 +54,7 @@ describe("WebLLM appConfig", () => {
       model: "https://ai.skteam.ir/api/local-model/gh/owner/repo/resolve/main",
       model_id: "My-Custom-MLC",
       model_lib: "https://ai.skteam.ir/api/local-model/gh/owner/repo/resolve/main/lib.wasm",
+      overrides: { context_window_size: 4096 },
     });
   });
 
@@ -44,5 +63,78 @@ describe("WebLLM appConfig", () => {
       .toThrow("MODEL_LIB_MISSING");
     expect(() => buildModelAppConfig(findModel("Qwen2.5-0.5B-Instruct-q4f16_1-MLC"), undefined, true))
       .toThrow("MODEL_LIB_MISSING");
+  });
+});
+
+describe("GPU pipeline failure detection", () => {
+  it("recognizes the Chrome Android Vulkan compute pipeline error", () => {
+    expect(isShaderFailure(VULKAN_ERROR)).toBe(true);
+    expect(isShaderFailure("Loading GPU shader modules[69/73]: 94% completed")).toBe(true);
+    expect(isShaderFailure("GPUDevice lost")).toBe(true);
+    expect(isShaderFailure("MODEL_FILE_NOT_FOUND")).toBe(false);
+    expect(isShaderFailure("MODEL_DOWNLOAD_ABORTED")).toBe(false);
+  });
+});
+
+const fakePrebuilt = {
+  model_list: [
+    { model: "https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC", model_id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", model_lib: "qwen16.wasm" },
+    { model: "https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f32_1-MLC", model_id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC", model_lib: "qwen32.wasm" },
+  ],
+};
+const fakeEngine = { chat: { completions: { create: async () => (async function* () { /* empty */ })() } } };
+
+function fakeModule(behaviour: (modelId: string) => "ok" | "shader" | "network"): { module: WebLlmModule; calls: string[]; configs: Array<Record<string, unknown>> } {
+  const calls: string[] = [];
+  const configs: Array<Record<string, unknown>> = [];
+  const module: WebLlmModule = {
+    prebuiltAppConfig: fakePrebuilt,
+    CreateMLCEngine: async (modelId, options) => {
+      calls.push(modelId);
+      configs.push((options?.appConfig?.model_list?.[0] ?? {}) as Record<string, unknown>);
+      const mode = behaviour(modelId);
+      if (mode === "shader") throw new Error(VULKAN_ERROR);
+      if (mode === "network") throw new Error("MODEL_SOURCE_UNREACHABLE");
+      return fakeEngine;
+    },
+  };
+  return { module, calls, configs };
+}
+
+describe("createLocalEngine recovery", () => {
+  it("retries once with a fresh engine, then falls back to q4f32 and applies context", async () => {
+    const { module, calls, configs } = fakeModule(id => (id.includes("q4f16") ? "shader" : "ok"));
+    const ready: string[] = [];
+    const progress: string[] = [];
+    const engine = await createLocalEngine(
+      "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+      (_percent, text) => progress.push(text),
+      { contextSize: 1024, allowFallback: true },
+      { loadModule: async () => module, ensureReady: async model => { ready.push(model.id); } },
+    );
+    expect(engine.modelId).toBe("Qwen2.5-0.5B-Instruct-q4f32_1-MLC");
+    // Two attempts on q4f16 (fresh device retry), then one on the compatible q4f32 model.
+    expect(calls).toEqual([
+      "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+      "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+      "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+    ]);
+    expect(ready).toEqual(["Qwen2.5-0.5B-Instruct-q4f16_1-MLC", "Qwen2.5-0.5B-Instruct-q4f32_1-MLC"]);
+    expect(configs[2]).toMatchObject({ model_id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC", model_lib: "qwen32.wasm", overrides: { context_window_size: 1024 } });
+    expect(progress.some(text => text.includes("device تازه"))).toBe(true);
+    expect(progress.some(text => text.includes("سازگار"))).toBe(true);
+  });
+
+  it("does not retry or switch models on a network error", async () => {
+    const { module, calls } = fakeModule(() => "network");
+    const ready: string[] = [];
+    await expect(createLocalEngine(
+      "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+      () => {},
+      { allowFallback: true },
+      { loadModule: async () => module, ensureReady: async model => { ready.push(model.id); } },
+    )).rejects.toThrow("MODEL_SOURCE_UNREACHABLE");
+    expect(calls).toEqual(["Qwen2.5-0.5B-Instruct-q4f16_1-MLC"]);
+    expect(ready).toEqual(["Qwen2.5-0.5B-Instruct-q4f16_1-MLC"]);
   });
 });

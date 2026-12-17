@@ -1,8 +1,15 @@
 /** Browser-local model: runs in the tab with WebGPU, needs no key and no credits. */
-import { DEFAULT_LOCAL_MODEL_ID, findModel, safeSourceBase, type LocalErrorCode, type LocalModelInfo } from "./localModels";
+import {
+  compatibleFallbackId, DEFAULT_CONTEXT_SIZE, DEFAULT_LOCAL_MODEL_ID, findModel, isShaderPipelineError,
+  LOCAL_CONTEXT_KEY, safeContextSize, safeSourceBase, type LocalErrorCode, type LocalModelInfo,
+} from "./localModels";
 import { downloadModel, modelStatus, verifyStoredModel } from "./modelStore";
 
-export { LOCAL_ERROR_FA, LOCAL_MODELS, allLocalModels, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase, readCustomModels, saveCustomModel, removeCustomModel } from "./localModels";
+export {
+  LOCAL_ERROR_FA, LOCAL_MODELS, allLocalModels, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase,
+  readCustomModels, saveCustomModel, removeCustomModel, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES,
+  DEFAULT_CONTEXT_SIZE, safeContextSize, compatibleFallbackId, isShaderPipelineError,
+} from "./localModels";
 
 export type LocalSupport = {
   supported: boolean;
@@ -27,7 +34,8 @@ export function detectLocalSupport(): LocalSupport {
 }
 
 export type LocalMessage = { role: "system" | "user" | "assistant"; content: string };
-export type LocalEngine = { ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
+export type LocalEngine = { modelId: string; ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
+export type LocalEngineOptions = { contextSize?: number; allowFallback?: boolean };
 type ProgressCallback = (percent: number, text: string) => void;
 
 /** Registers the worker that serves the saved chunks to WebLLM and waits until it controls the page. */
@@ -48,12 +56,29 @@ export function selectedModelId(): string {
   return findModel(stored).id;
 }
 
-function isShaderFailure(message: string): boolean {
-  return /shader/i.test(message);
+export function selectedContextSize(): number {
+  const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_CONTEXT_KEY);
+  return safeContextSize(stored);
 }
 
-export type WebLlmModelRecord = { model?: string; model_id?: string; model_lib?: string; [key: string]: unknown };
+/** True for a GPU shader/pipeline error, including Chrome Android's Vulkan VK_ERROR_UNKNOWN. */
+export function isShaderFailure(message: string): boolean {
+  return isShaderPipelineError(message);
+}
+
+export type WebLlmModelRecord = { model?: string; model_id?: string; model_lib?: string; overrides?: Record<string, unknown>; [key: string]: unknown };
 export type WebLlmAppConfigInput = { useIndexedDBCache?: boolean; model_list?: WebLlmModelRecord[]; [key: string]: unknown };
+export type WebLlmEngine = {
+  chat: { completions: { create: (request: { messages: LocalMessage[]; stream: true; temperature?: number; max_tokens?: number }) => Promise<AsyncIterable<{ choices: Array<{ delta?: { content?: string } }> }>> } };
+  unload?: () => Promise<void>;
+};
+export type WebLlmModule = {
+  CreateMLCEngine: (model: string, options?: {
+    initProgressCallback?: (report: { progress?: number; text?: string }) => void;
+    appConfig?: WebLlmAppConfigInput;
+  }) => Promise<WebLlmEngine>;
+  prebuiltAppConfig?: WebLlmAppConfigInput;
+};
 
 /**
  * Builds the WebLLM appConfig with a real model_list. WebLLM 0.2.79 reads
@@ -63,96 +88,152 @@ export function buildModelAppConfig(
   model: LocalModelInfo,
   prebuilt: WebLlmAppConfigInput | undefined,
   useIndexedDBCache: boolean,
+  contextSize: number = DEFAULT_CONTEXT_SIZE,
 ): WebLlmAppConfigInput & { model_list: WebLlmModelRecord[] } {
   const list = Array.isArray(prebuilt?.model_list) ? prebuilt.model_list : [];
   const entry = list.find(row => row && row.model_id === model.id);
+  const context = safeContextSize(contextSize);
   let record: WebLlmModelRecord;
   if (model.sourceBase) {
     // A custom GitHub model keeps its own weight URL and wasm library.
     const lib = model.modelLib || entry?.model_lib || "";
     if (!lib) throw new Error("MODEL_LIB_MISSING");
-    record = { model: model.sourceBase.replace(/\/+$/, ""), model_id: model.id, model_lib: lib };
+    record = {
+      model: model.sourceBase.replace(/\/+$/, ""),
+      model_id: model.id,
+      model_lib: lib,
+      overrides: { context_window_size: context },
+    };
   } else if (entry && entry.model_lib && entry.model) {
-    record = { ...entry, model: entry.model, model_id: model.id, model_lib: entry.model_lib };
+    const existing = entry.overrides && typeof entry.overrides === "object" ? entry.overrides : {};
+    record = {
+      ...entry,
+      model: entry.model,
+      model_id: model.id,
+      model_lib: entry.model_lib,
+      overrides: { ...existing, context_window_size: context },
+    };
   } else {
     throw new Error("MODEL_LIB_MISSING");
   }
   return { ...(prebuilt ?? {}), useIndexedDBCache, model_list: [record] };
 }
 
-/**
- * Downloads the missing chunks first, then loads WebLLM. The chunks live apart from the GPU shader
- * cache, so a shader crash never deletes the downloaded model: the next try resumes from what is on
- * the device, and the second load reuses the compiled shaders.
- */
-export async function createLocalEngine(modelId: string, onProgress: ProgressCallback): Promise<LocalEngine> {
-  const model = findModel(modelId);
-  const preferred = (typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_MODEL_SOURCE_STORAGE)) || null;
-  const base = safeSourceBase(preferred);
-  await registerModelCacheWorker();
-
-  const status = await modelStatus(model.id).catch(() => null);
-  const stored = status?.complete ? await verifyStoredModel(model.id).catch(() => false) : false;
-  if (!stored) {
-    onProgress(0, `در حال دانلود ${model.label}…`);
-    await downloadModel(model.id, base, info => {
-      onProgress(info.percent, info.resumed
-        ? `ادامهٔ دانلود از ${Math.round(info.downloaded / (1024 * 1024))} مگابایت…`
-        : `دانلود ${Math.round(info.downloaded / (1024 * 1024))} از ${Math.round(info.total / (1024 * 1024))} مگابایت…`);
-    });
-    if (!(await verifyStoredModel(model.id).catch(() => false))) throw new Error("MODEL_INCOMPLETE");
-  }
-
+async function loadWebLlmModule(): Promise<WebLlmModule> {
   const url = "https://esm.run/@mlc-ai/web-llm@0.2.79";
-  let module: {
-    CreateMLCEngine: (model: string, options?: {
-      initProgressCallback?: (report: { progress?: number; text?: string }) => void;
-      appConfig?: WebLlmAppConfigInput;
-    }) => Promise<{
-      chat: { completions: { create: (request: { messages: LocalMessage[]; stream: true; temperature?: number; max_tokens?: number }) => Promise<AsyncIterable<{ choices: Array<{ delta?: { content?: string } }> }>> } };
-      unload?: () => Promise<void>;
-    }>;
-    prebuiltAppConfig?: WebLlmAppConfigInput;
-  };
   try {
-    module = await import(/* @vite-ignore */ url) as typeof module;
+    return await import(/* @vite-ignore */ url) as WebLlmModule;
   } catch {
     throw new Error("MODEL_SOURCE_UNREACHABLE");
   }
+}
+
+async function ensureModelReady(model: LocalModelInfo, base: string, onProgress: ProgressCallback): Promise<void> {
+  const status = await modelStatus(model.id).catch(() => null);
+  const stored = status?.complete ? await verifyStoredModel(model.id).catch(() => false) : false;
+  if (stored) return;
+  onProgress(0, `در حال دانلود ${model.label}…`);
+  await downloadModel(model.id, base, info => {
+    onProgress(info.percent, info.resumed
+      ? `ادامهٔ دانلود از ${Math.round(info.downloaded / (1024 * 1024))} مگابایت…`
+      : `دانلود ${Math.round(info.downloaded / (1024 * 1024))} از ${Math.round(info.total / (1024 * 1024))} مگابایت…`);
+  });
+  if (!(await verifyStoredModel(model.id).catch(() => false))) throw new Error("MODEL_INCOMPLETE");
+}
+
+async function startEngine(
+  module: WebLlmModule,
+  model: LocalModelInfo,
+  contextSize: number,
+  onProgress: ProgressCallback,
+): Promise<WebLlmEngine> {
   const load = async (useIndexedDBCache: boolean) => {
     // Both built-in and custom models need a model_list; WebLLM calls appConfig.model_list.find.
-    const appConfig = buildModelAppConfig(model, module.prebuiltAppConfig, useIndexedDBCache);
+    const appConfig = buildModelAppConfig(model, module.prebuiltAppConfig, useIndexedDBCache, contextSize);
     return module.CreateMLCEngine(model.id, {
       appConfig,
       initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال آماده‌سازی مدل…"),
     });
   };
-
   onProgress(0, "در حال آماده‌سازی موتور محلی…");
-  let engine;
   try {
-    engine = await load(true);
+    return await load(true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // A shader failure is not a download failure: retry once, keep every stored chunk.
     if (!isShaderFailure(message)) throw error;
-    onProgress(0, "شیدر GPU یک بار دیگر کامپایل می‌شود…");
-    engine = await load(false);
+    // A driver failure can poison the first GPU device. Try once more with a fresh engine/device.
+    onProgress(0, "ساخت پایپ‌لاین GPU خطا داد؛ با device تازه یک بار دیگر امتحان می‌شود…");
+    await new Promise(resolve => setTimeout(resolve, 500));
+    return load(true);
   }
+}
 
-  return {
-    async ask(messages, onDelta) {
-      const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 1024 });
-      let text = "";
-      for await (const chunk of stream) {
-        const piece = chunk.choices?.[0]?.delta?.content ?? "";
-        if (!piece) continue;
-        text += piece;
-        onDelta(piece);
-      }
-      return text;
-    },
-  };
+function withModelId(error: unknown, modelId: string): Error {
+  const wrapped = error instanceof Error ? error : new Error(String(error));
+  (wrapped as Error & { modelId?: string }).modelId = modelId;
+  return wrapped;
+}
+
+/**
+ * Downloads the missing chunks first, then loads WebLLM. On a shader/pipeline error it retries
+ * once with a fresh engine/device, then once with the compatible built-in model (q4f32 or a
+ * smaller model). Every stored chunk stays in place across retries and fallbacks.
+ */
+export type LocalEngineDeps = {
+  loadModule?: () => Promise<WebLlmModule>;
+  ensureReady?: (model: LocalModelInfo, base: string, onProgress: ProgressCallback) => Promise<void>;
+};
+
+export async function createLocalEngine(
+  modelId: string,
+  onProgress: ProgressCallback,
+  options: LocalEngineOptions = {},
+  deps: LocalEngineDeps = {},
+): Promise<LocalEngine> {
+  const contextSize = safeContextSize(options.contextSize);
+  const allowFallback = options.allowFallback !== false;
+  const loadModule = deps.loadModule ?? loadWebLlmModule;
+  const prepare = deps.ensureReady ?? ensureModelReady;
+  const preferred = (typeof localStorage === "undefined" ? null : localStorage.getItem(LOCAL_MODEL_SOURCE_STORAGE)) || null;
+  const base = safeSourceBase(preferred);
+  await registerModelCacheWorker();
+
+  let current = findModel(modelId);
+  const tried = new Set<string>();
+  let module: WebLlmModule | null = null;
+  let autoFallbacks = 0;
+
+  while (true) {
+    tried.add(current.id);
+    try {
+      await prepare(current, base, onProgress);
+      if (!module) module = await loadModule();
+      const engine = await startEngine(module, current, contextSize, onProgress);
+      const activeModelId = current.id;
+      return {
+        modelId: activeModelId,
+        async ask(messages, onDelta) {
+          const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 1024 });
+          let text = "";
+          for await (const chunk of stream) {
+            const piece = chunk.choices?.[0]?.delta?.content ?? "";
+            if (!piece) continue;
+            text += piece;
+            onDelta(piece);
+          }
+          return text;
+        },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const nextId = allowFallback && autoFallbacks < 1 && isShaderFailure(message) ? compatibleFallbackId(current.id) : null;
+      if (!nextId || tried.has(nextId)) throw withModelId(error, current.id);
+      autoFallbacks += 1;
+      const next = findModel(nextId);
+      onProgress(0, `این مدل روی درایور GPU خطا داد؛ «${next.label}» امتحان می‌شود…`);
+      current = next;
+    }
+  }
 }
 
 export type { LocalErrorCode };

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, classifyLoadError, DEFAULT_LOCAL_MODEL_ID, findModel,
-  LOCAL_ERROR_FA, LOCAL_MODELS, missingChunks, modelBaseUrl, safeSourceBase, sourceCandidates,
+  bytesComplete, CHUNK_BYTES, chunkCount, chunkRange, classifyLoadError, compatibleFallbackId, DEFAULT_CONTEXT_SIZE,
+  DEFAULT_LOCAL_MODEL_ID, findModel, isShaderPipelineError, LOCAL_CONTEXT_SIZES, LOCAL_ERROR_FA, LOCAL_MODELS,
+  missingChunks, modelBaseUrl, safeContextSize, safeSourceBase, sourceCandidates,
 } from "./localModels";
 
 describe("local model catalog", () => {
@@ -17,6 +18,35 @@ describe("local model catalog", () => {
       expect(model.downloadMb).toBeGreaterThan(0);
       expect(model.ramGb).toBeGreaterThan(0);
     }
+  });
+
+  it("offers q4f32 and a smaller model for Android driver compatibility", () => {
+    const ids = LOCAL_MODELS.map(model => model.id);
+    expect(ids).toContain("Qwen2.5-0.5B-Instruct-q4f32_1-MLC");
+    expect(ids).toContain("SmolLM2-360M-Instruct-q4f32_1-MLC");
+    expect(ids).toContain("Llama-3.2-1B-Instruct-q4f32_1-MLC");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("compatibility fallbacks and context", () => {
+  it("maps a q4f16 failure to the same model in q4f32, then to a smaller model", () => {
+    expect(compatibleFallbackId("Qwen2.5-0.5B-Instruct-q4f16_1-MLC")).toBe("Qwen2.5-0.5B-Instruct-q4f32_1-MLC");
+    expect(compatibleFallbackId("Qwen2.5-0.5B-Instruct-q4f32_1-MLC")).toBe("SmolLM2-360M-Instruct-q4f32_1-MLC");
+    expect(compatibleFallbackId("Llama-3.2-1B-Instruct-q4f16_1-MLC")).toBe("Llama-3.2-1B-Instruct-q4f32_1-MLC");
+    expect(compatibleFallbackId("not-a-model")).toBeNull();
+    for (const model of LOCAL_MODELS) {
+      const next = compatibleFallbackId(model.id);
+      if (next) expect(LOCAL_MODELS.some(item => item.id === next)).toBe(true);
+    }
+  });
+
+  it("keeps context sizes useful and rejects bad saved values", () => {
+    expect(LOCAL_CONTEXT_SIZES).toContain(1024);
+    expect(safeContextSize("2048")).toBe(2048);
+    expect(safeContextSize(1024)).toBe(1024);
+    expect(safeContextSize("99999")).toBe(DEFAULT_CONTEXT_SIZE);
+    expect(safeContextSize(null)).toBe(DEFAULT_CONTEXT_SIZE);
   });
 
   it("uses the public model proxy, never the private upload path", () => {
@@ -57,6 +87,11 @@ describe("local errors", () => {
   it("maps failures to a Persian sentence", () => {
     expect(classifyLoadError("out of memory")).toBe("low-memory");
     expect(classifyLoadError("Loading GPU shader modules failed")).toBe("shader");
+    expect(classifyLoadError("CreateComputePipelines failed with VK_ERROR_UNKNOWN - While initializing [ComputePipeline (unlabeled)] at InitializeSpecialization")).toBe("shader");
+    expect(isShaderPipelineError("CreateComputePipelines failed with VK_ERROR_UNKNOWN")).toBe(true);
+    expect(isShaderPipelineError("MODEL_FILE_NOT_FOUND")).toBe(false);
+    expect(LOCAL_ERROR_FA.shader).toContain("q4f32");
+    expect(LOCAL_ERROR_FA.shader).toContain("مدل سرور");
     expect(classifyLoadError("x", false)).toBe("offline");
     expect(classifyLoadError("MODEL_INCOMPLETE")).toBe("incomplete");
     expect(classifyLoadError("MODEL_SOURCE_UNREACHABLE")).toBe("source");

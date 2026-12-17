@@ -15,6 +15,10 @@ describe("local model proxy target", () => {
       .toBe("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json");
     expect(localModelTarget("Llama-3.2-1B-Instruct-q4f16_1-MLC/resolve/main/tokenizer.json"))
       .toBe("https://huggingface.co/mlc-ai/Llama-3.2-1B-Instruct-q4f16_1-MLC/resolve/main/tokenizer.json");
+    expect(localModelTarget("Qwen2.5-0.5B-Instruct-q4f32_1-MLC/resolve/main/ndarray-cache.json"))
+      .toBe("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f32_1-MLC/resolve/main/ndarray-cache.json");
+    expect(localModelTarget("SmolLM2-360M-Instruct-q4f32_1-MLC/resolve/main/ndarray-cache.json"))
+      .toBe("https://huggingface.co/mlc-ai/SmolLM2-360M-Instruct-q4f32_1-MLC/resolve/main/ndarray-cache.json");
   });
 
   it("accepts an allowed ?url= for Qwen base config and mlc-ai model files", () => {
