@@ -177,7 +177,7 @@ export function classifyLoadError(message: string, online = true): LocalErrorCod
   if (text.includes("out of memory") || text.includes("oom") || text.includes("memory")) return "low-memory";
   if (text.includes("quota") || text.includes("storage")) return "quota";
   if (text.includes("webgpu") || text.includes("adapter")) return "no-webgpu";
-  if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("invalid chunk")) return "incomplete";
+  if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("invalid chunk") || text.includes("model_download_aborted") || text.includes("manifest")) return "incomplete";
   if (text.includes("model_file_not_found") || text.includes("http_404")) return "not-found";
   if (text.includes("model_source_denied") || text.includes("model_path_not_allowed") || text.includes("model_path_required") || text.includes("http_401") || text.includes("http_403")) return "denied";
   if (text.includes("model_size")) return "size";

@@ -1,5 +1,5 @@
 /** Browser-local model: runs in the tab with WebGPU, needs no key and no credits. */
-import { DEFAULT_LOCAL_MODEL_ID, findModel, safeSourceBase, type LocalErrorCode } from "./localModels";
+import { DEFAULT_LOCAL_MODEL_ID, findModel, safeSourceBase, type LocalErrorCode, type LocalModelInfo } from "./localModels";
 import { downloadModel, modelStatus, verifyStoredModel } from "./modelStore";
 
 export { LOCAL_ERROR_FA, LOCAL_MODELS, allLocalModels, findModel, DEFAULT_LOCAL_MODEL_ID, safeSourceBase, readCustomModels, saveCustomModel, removeCustomModel } from "./localModels";
@@ -52,6 +52,34 @@ function isShaderFailure(message: string): boolean {
   return /shader/i.test(message);
 }
 
+export type WebLlmModelRecord = { model?: string; model_id?: string; model_lib?: string; [key: string]: unknown };
+export type WebLlmAppConfigInput = { useIndexedDBCache?: boolean; model_list?: WebLlmModelRecord[]; [key: string]: unknown };
+
+/**
+ * Builds the WebLLM appConfig with a real model_list. WebLLM 0.2.79 reads
+ * `appConfig.model_list.find(...)`; an appConfig without that array crashes every load.
+ */
+export function buildModelAppConfig(
+  model: LocalModelInfo,
+  prebuilt: WebLlmAppConfigInput | undefined,
+  useIndexedDBCache: boolean,
+): WebLlmAppConfigInput & { model_list: WebLlmModelRecord[] } {
+  const list = Array.isArray(prebuilt?.model_list) ? prebuilt.model_list : [];
+  const entry = list.find(row => row && row.model_id === model.id);
+  let record: WebLlmModelRecord;
+  if (model.sourceBase) {
+    // A custom GitHub model keeps its own weight URL and wasm library.
+    const lib = model.modelLib || entry?.model_lib || "";
+    if (!lib) throw new Error("MODEL_LIB_MISSING");
+    record = { model: model.sourceBase.replace(/\/+$/, ""), model_id: model.id, model_lib: lib };
+  } else if (entry && entry.model_lib && entry.model) {
+    record = { ...entry, model: entry.model, model_id: model.id, model_lib: entry.model_lib };
+  } else {
+    throw new Error("MODEL_LIB_MISSING");
+  }
+  return { ...(prebuilt ?? {}), useIndexedDBCache, model_list: [record] };
+}
+
 /**
  * Downloads the missing chunks first, then loads WebLLM. The chunks live apart from the GPU shader
  * cache, so a shader crash never deletes the downloaded model: the next try resumes from what is on
@@ -79,32 +107,21 @@ export async function createLocalEngine(modelId: string, onProgress: ProgressCal
   let module: {
     CreateMLCEngine: (model: string, options?: {
       initProgressCallback?: (report: { progress?: number; text?: string }) => void;
-      appConfig?: { useIndexedDBCache?: boolean; model_list?: Array<{ model: string; model_id: string; model_lib: string }> };
+      appConfig?: WebLlmAppConfigInput;
     }) => Promise<{
       chat: { completions: { create: (request: { messages: LocalMessage[]; stream: true; temperature?: number; max_tokens?: number }) => Promise<AsyncIterable<{ choices: Array<{ delta?: { content?: string } }> }>> } };
       unload?: () => Promise<void>;
     }>;
-    prebuiltAppConfig?: { model_list?: Array<{ model_id?: string; model_lib?: string }> };
+    prebuiltAppConfig?: WebLlmAppConfigInput;
   };
   try {
     module = await import(/* @vite-ignore */ url) as typeof module;
   } catch {
     throw new Error("MODEL_SOURCE_UNREACHABLE");
   }
-  // A repository may hold weights/config only. Use a prebuilt WebLLM wasm library with the same model id.
-  const prebuiltLib = model.sourceBase && !model.modelLib
-    ? module.prebuiltAppConfig?.model_list?.find(entry => entry.model_id === model.id)?.model_lib ?? ""
-    : "";
-  const customLib = model.modelLib || prebuiltLib;
-  if (model.sourceBase && !customLib) throw new Error("MODEL_LIB_MISSING");
   const load = async (useIndexedDBCache: boolean) => {
-    // A custom GitHub MLC model needs its own model record: weights URL and compiled wasm library.
-    const appConfig = model.sourceBase && customLib
-      ? {
-          useIndexedDBCache,
-          model_list: [{ model: model.sourceBase.replace(/\/+$/, ""), model_id: model.id, model_lib: customLib }],
-        }
-      : { useIndexedDBCache };
+    // Both built-in and custom models need a model_list; WebLLM calls appConfig.model_list.find.
+    const appConfig = buildModelAppConfig(model, module.prebuiltAppConfig, useIndexedDBCache);
     return module.CreateMLCEngine(model.id, {
       appConfig,
       initProgressCallback: report => onProgress(Math.round((report.progress ?? 0) * 100), report.text ?? "در حال آماده‌سازی مدل…"),

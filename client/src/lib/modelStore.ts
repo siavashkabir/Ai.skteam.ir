@@ -24,12 +24,34 @@ export const chunkKey = (modelId: string, path: string, index: number): string =
 /** The base URL the service worker must look at for this model. */
 export const servedBase = (modelId: string, base?: string): string => modelBaseUrlFor(findModel(modelId), base);
 
+/** Checks one stored file record, so a partial or old manifest can never crash a resume. */
+function validFileManifest(value: unknown): value is FileManifest {
+  if (!value || typeof value !== "object") return false;
+  const file = value as Partial<FileManifest>;
+  return typeof file.path === "string" && file.path.length > 0
+    && typeof file.total === "number" && Number.isFinite(file.total) && file.total >= 0
+    && Array.isArray(file.chunksDone) && file.chunksDone.every(index => Number.isInteger(index) && index >= 0);
+}
+
+/** Returns a clean manifest or null when the stored JSON is missing a required array. */
+export function validManifest(value: unknown): ModelManifest | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<ModelManifest>;
+  if (typeof raw.modelId !== "string" || !Array.isArray(raw.files) || !raw.files.every(validFileManifest)) return null;
+  return {
+    modelId: raw.modelId,
+    base: typeof raw.base === "string" ? raw.base : "",
+    files: raw.files.map(file => ({ path: file.path, total: file.total, chunksDone: Array.from(new Set(file.chunksDone)).sort((a, b) => a - b) })),
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
 export async function readManifest(modelId: string): Promise<ModelManifest | null> {
   if (typeof caches === "undefined") return null;
   const cache = await caches.open(MODEL_CACHE);
   const response = await cache.match(manifestKey(modelId));
   if (!response) return null;
-  try { return await response.json() as ModelManifest; } catch { return null; }
+  try { return validManifest(await response.json()); } catch { return null; }
 }
 
 async function writeManifest(manifest: ModelManifest): Promise<void> {
@@ -62,23 +84,29 @@ export async function modelStatus(modelId: string): Promise<ModelStatus> {
 export async function verifyStoredModel(modelId: string): Promise<boolean> {
   if (typeof caches === "undefined") return false;
   const manifest = await readManifest(modelId);
-  if (!manifest || manifest.files.length === 0) return false;
-  const cache = await caches.open(MODEL_CACHE);
-  for (const file of manifest.files) {
-    if (!Number.isFinite(file.total) || file.total <= 0) return false;
-    if (!bytesComplete(file.total, file.chunksDone, CHUNK_BYTES)) return false;
-    const expectedChunks = chunkCount(file.total, CHUNK_BYTES);
-    if (file.chunksDone.length !== expectedChunks) return false;
-    for (let index = 0; index < expectedChunks; index += 1) {
-      const range = chunkRange(index, file.total, CHUNK_BYTES);
-      if (!range) return false;
-      const response = await cache.match(chunkKey(modelId, file.path, index));
-      if (!response) return false;
-      const buffer = await response.arrayBuffer();
-      if (buffer.byteLength !== range.length) return false;
+  // Missing or broken arrays mean the stored model is not valid; never throw a raw TypeError.
+  if (!manifest || !Array.isArray(manifest.files) || manifest.files.length === 0) return false;
+  try {
+    const cache = await caches.open(MODEL_CACHE);
+    for (const file of manifest.files) {
+      if (!file || !Array.isArray(file.chunksDone)) return false;
+      if (!Number.isFinite(file.total) || file.total <= 0) return false;
+      if (!bytesComplete(file.total, file.chunksDone, CHUNK_BYTES)) return false;
+      const expectedChunks = chunkCount(file.total, CHUNK_BYTES);
+      if (file.chunksDone.length !== expectedChunks) return false;
+      for (let index = 0; index < expectedChunks; index += 1) {
+        const range = chunkRange(index, file.total, CHUNK_BYTES);
+        if (!range) return false;
+        const response = await cache.match(chunkKey(modelId, file.path, index));
+        if (!response) return false;
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength !== range.length) return false;
+      }
     }
+    return true;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 export async function deleteModel(modelId: string): Promise<void> {
@@ -127,6 +155,7 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
     // A real answer from the server (404 missing file, 403 denied) beats a later network failure.
     let definite = "";
     for (const source of order) {
+      if (signal?.aborted) throw new Error("MODEL_DOWNLOAD_ABORTED");
       try {
         const response = await fetch(`${modelBaseUrlFor(model, source)}${path}`, {
           headers: range ? { Range: `bytes=${range.start}-${range.end}` } : undefined,
@@ -156,6 +185,7 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
         active = source;
         return { response, source };
       } catch {
+        if (signal?.aborted) throw new Error("MODEL_DOWNLOAD_ABORTED");
         lastError = "MODEL_SOURCE_UNREACHABLE";
       }
     }
@@ -163,6 +193,8 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   };
 
   const previous = await readManifest(modelId);
+  // A corrupt manifest or orphan chunks from an old run are removed before a clean start.
+  if (!previous) await deleteModel(modelId).catch(() => {});
   // Finished chunks are source-independent, so the same manifest is kept for every source.
   const manifest: ModelManifest = previous ?? { modelId, base: active, files: [], updatedAt: new Date().toISOString() };
   const resumed = Boolean(previous && previous.files.some(file => file.chunksDone.length > 0));
@@ -206,6 +238,7 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   let done = 0;
   const emit = (file: string) => onProgress({ downloaded: done, total, percent: total > 0 ? Math.round((done / total) * 100) : 0, file, resumed });
 
+  // First pass: resolve every size and keep only chunks that are really stored with the right length.
   for (const file of manifest.files) {
     // A Range probe gives the exact size; the stored bytes stay untouched.
     const probe = await fetchFromSources(file.path, { start: 0, end: 0 });
@@ -222,19 +255,44 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
     file.total = size;
     // Drop indices that no longer fit the probed size (a bad earlier manifest must not fake completeness).
     const maxChunk = chunkCount(size, CHUNK_BYTES);
-    file.chunksDone = file.chunksDone.filter(index => index >= 0 && index < maxChunk);
+    const kept: number[] = [];
+    for (const index of file.chunksDone) {
+      if (index < 0 || index >= maxChunk) continue;
+      const range = chunkRange(index, size, CHUNK_BYTES);
+      if (!range) continue;
+      // An evicted or short chunk is not a finished chunk: remove it and download it again.
+      const stored = await cache.match(chunkKey(modelId, file.path, index)).catch(() => null);
+      const saved = stored ? await stored.arrayBuffer().catch(() => null) : null;
+      if (!saved || saved.byteLength !== range.length) {
+        await cache.delete(chunkKey(modelId, file.path, index)).catch(() => {});
+        continue;
+      }
+      kept.push(index);
+    }
+    file.chunksDone = kept.sort((a, b) => a - b);
     total += size;
     done += file.chunksDone.reduce((sum, index) => sum + (chunkRange(index, size, CHUNK_BYTES)?.length ?? 0), 0);
-    emit(file.path);
+  }
+  manifest.updatedAt = new Date().toISOString();
+  await writeManifest(manifest);
+  emit(manifest.files[0]?.path ?? "prepare");
 
-    // Every missing chunk is verified by exact byte length before it is stored.
+  // Second pass: download every missing chunk; each chunk is verified by exact byte length.
+  for (const file of manifest.files) {
+    const size = file.total;
     const ranges = missingChunks(size, file.chunksDone, CHUNK_BYTES);
     if (ranges.length === 0 && !bytesComplete(size, file.chunksDone)) throw new Error("MODEL_INCOMPLETE");
     for (const index of ranges) {
       const chunk = chunkRange(index, size, CHUNK_BYTES);
       if (!chunk) continue;
       const { response } = await fetchFromSources(file.path, { start: chunk.start, end: chunk.end });
-      const bytes = await response.arrayBuffer();
+      let bytes: ArrayBuffer;
+      try {
+        bytes = await response.arrayBuffer();
+      } catch {
+        if (signal?.aborted) throw new Error("MODEL_DOWNLOAD_ABORTED");
+        throw new Error("MODEL_SOURCE_UNREACHABLE");
+      }
       // A 206 must start at the asked byte and cover the asked range; never store a shifted slice.
       if (response.status === 206) {
         const header = response.headers.get("content-range") ?? "";

@@ -57,7 +57,9 @@ async function fileBytes(cache, modelId, file, start, end) {
 
 async function serve(cache, modelId, path, request) {
   const manifest = await readManifest(cache, modelId);
-  const file = manifest && manifest.files.find(item => item.path === path);
+  // A broken or old manifest without a files array must fall through to the network.
+  const files = Array.isArray(manifest?.files) ? manifest.files : [];
+  const file = files.find(item => item && item.path === path);
   if (!file) return null;
   const total = file.total;
   // A file whose size is not known yet (a manifest from a stopped run) must go to the network.
