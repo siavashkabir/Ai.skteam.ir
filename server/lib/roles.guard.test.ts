@@ -25,6 +25,7 @@ const OWNER_ONLY = [
   "/api/admin/health",
   "/api/admin/unrestricted-models",
   "/api/admin/unrestricted-models/check",
+  "/api/admin/unrestricted-models/select",
 ];
 
 /** The small set a plain admin keeps. */

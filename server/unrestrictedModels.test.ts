@@ -126,5 +126,11 @@ describe("unrestricted model API access", () => {
       body: JSON.stringify({ modelIds: [] }),
     });
     expect(check.status).toBe(401);
+    const select = await app.request("/api/admin/unrestricted-models/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId: null }),
+    });
+    expect(select.status).toBe(401);
   });
 });

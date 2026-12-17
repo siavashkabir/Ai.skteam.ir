@@ -7,6 +7,7 @@ import {
 } from "@/lib/localModel";
 import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
 import { deleteModel, modelStatus } from "@/lib/modelStore";
+import { authenticatedFetch } from "@/lib/api";
 import { useTypewriter } from "@/lib/useTypewriter";
 import { useSessionState } from "@/lib/persistentState";
 import GithubModelSearch from "./GithubModelSearch";
@@ -15,8 +16,9 @@ type Language = "fa" | "en" | "tr";
 
 const strings: Record<Language, Record<string, string>> = {
   fa: {
-    title: "مدل روی دستگاه",
-    lead: "پاسخ‌ها در همین مرورگر و با WebGPU ساخته می‌شوند. بدون کلید، بدون اعتبار و بدون ارسال متن به سرور.",
+    title: "مدل روی دستگاه (فقط گفت‌وگوی متنی)",
+    lead: "پاسخ‌ها در همین مرورگر و با WebGPU ساخته می‌شوند. بدون کلید، بدون اعتبار و بدون ارسال متن به سرور. این مدل کوچک ابزار ساخت عکس، ویدیو، موسیقی یا کدنویسی ندارد؛ برای آن‌ها از چت اصلی و بخش‌های پنل استفاده کن.",
+    textOnly: "این مدل کوچک فقط متن می‌نویسد. ساخت عکس، ویدیو، موسیقی و کدنویسی در چت اصلی و بخش‌های پنل انجام می‌شود.",
     start: "شروع", resume: "ادامهٔ دانلود", fresh: "از نو", delete: "حذف مدل", stop: "خاموش کردن", open: "جزئیات", close: "بستن", ready: "آماده",
     placeholder: "یک پرسش کوتاه بنویسید…", send: "پرسش از مدل محلی", loading: "در حال آماده‌سازی",
     hidden: "این دستگاه پشتیبانی نمی‌شود:", size: "حجم دانلود", memory: "حافظهٔ لازم",
@@ -30,7 +32,9 @@ const strings: Record<Language, Record<string, string>> = {
     languageFailed: "مدل محلی نتوانست به فارسی پاسخ دهد. یک بار دیگر بپرس، یا از مدل سرور استفاده کن.",
   },
   en: {
-    title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
+    title: "Model on this device (text chat only)",
+    lead: "Answers run in this browser with WebGPU. No key, no credits. This small model has no image, video, music or coding tools; use the main chat and panel sections for those.",
+    textOnly: "This small model only writes text. Image, video, music and coding run in the main chat and panel sections.",
     start: "Start", resume: "Resume download", fresh: "Start over", delete: "Delete model", stop: "Turn off", open: "Details", close: "Close", ready: "Ready",
     placeholder: "Ask a short question…", send: "Ask the local model", loading: "Preparing",
     hidden: "This device is not supported:", size: "Download", memory: "Memory",
@@ -44,7 +48,8 @@ const strings: Record<Language, Record<string, string>> = {
     languageFailed: "The local model could not answer in English. Ask again, or use the server model.",
   },
   tr: {
-    title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
+    title: "Cihazdaki model (yalnızca metin sohbeti)", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir. Bu küçük modelin görsel, video, müzik veya kodlama aracı yoktur; bunlar için ana sohbeti ve panel bölümlerini kullan.",
+    textOnly: "Bu küçük model yalnızca metin yazar. Görsel, video, müzik ve kodlama ana sohbette ve panel bölümlerinde yapılır.", start: "Başlat",
     resume: "İndirmeyi sürdür", fresh: "Baştan", delete: "Modeli sil", stop: "Kapat", open: "Ayrıntılar", close: "Kapat", ready: "Hazır",
     placeholder: "Kısa bir soru yazın…", send: "Yerel modele sor", loading: "Hazırlanıyor",
     hidden: "Bu cihaz desteklenmiyor:", size: "İndirme", memory: "Bellek",
@@ -93,6 +98,19 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const [busy, setBusy] = useState(false);
   // One line under the turns: writing status, retry status, or a clear message when Persian fails.
   const [answerNote, setAnswerNote] = useState("");
+  // The server sends the role prompt (owner persona, admin or member prompt) for this device chat.
+  // Without it the small model would answer with a fixed generic identity and no owner persona.
+  const [persona, setPersona] = useState("");
+  useEffect(() => {
+    let alive = true;
+    void authenticatedFetch("/api/v1/chat/profile")
+      .then(response => response.ok ? response.json() : null)
+      .then((data: { systemPrompt?: unknown } | null) => {
+        if (alive && data && typeof data.systemPrompt === "string") setPersona(data.systemPrompt);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const model = models.find(item => item.id === modelId) ?? models[0];
   const reveal = useCallback((_id: string, text: string) => {
     if (!text) return;
@@ -280,6 +298,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       // The answer is checked for language. A non-Persian answer is asked again once with a stronger rule.
       const result = await askLocalModel(engine, language, history, question, {
         onRetry: () => setAnswerNote(t.retrying),
+        persona,
       });
       if (!result.ok) {
         setAnswerNote(t.languageFailed);
@@ -386,6 +405,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
           )}
           {engine && (
             <div className="local-model-chat">
+              <p className="local-model-textonly">{t.textOnly}</p>
               {turns.map((turn, index) => <div key={index} className={`local-turn ${turn.role}`} dir="auto">{turn.text}</div>)}
               {answerNote && <div className="local-turn notice" role="alert" dir="auto">{answerNote}</div>}
               <div className="local-model-composer">

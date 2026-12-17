@@ -10,7 +10,8 @@ import type { ModelMessage } from "./lib/chatContext";
 import { modelTagText, tagForRole } from "./lib/modelTag";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, filterMemberChain, type ChainRow, type ProviderRow } from "./lib/providers";
-import { ASSISTANT_IDENTITY, CODING_PROMPT, pickContentScope, pickProfileText, stripIdentityTail, styleInstructions } from "./lib/prompts";
+import { composeSystemPrompt, pickContentScope, pickProfileText, stripIdentityTail, styleInstructions } from "./lib/prompts";
+import { ownerChatChain } from "./lib/ownerModel";
 import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./lib/language";
 import { answerProblem, isRefusal } from "./lib/answerQuality";
 import { modelFingerprint } from "./lib/fingerprint";
@@ -79,6 +80,9 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   }
   const profileText = pickProfileText(kind, { system_prompt: profile.systemPrompt });
   const isOwnerKind = kind === "owner";
+  // The owner chat uses the model the owner picked in the "بدون محدودیت" tab. Members and admins
+  // keep the normal chat chain, so the owner's choice never changes their model.
+  if (isOwnerKind && category === "chat") chain = await ownerChatChain(svc, chain);
   const style = styleInstructions({
     tone: profile.tone,
     response_style: profile.responseStyle,
@@ -86,17 +90,17 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   });
   // The language rule sits at the start AND at the end, so a long profile or old history cannot push it out.
   const languageRule = languageInstruction(profile.languagePolicy);
-  // The role also sets what the assistant may write about. The owner gets ONLY its own prompt and
-  // the fixed identity rule: no content scope, no audience/age line, no tone or language filter.
-  const parts = isOwnerKind
-    ? [ASSISTANT_IDENTITY, profileText]
-    : [
-      ASSISTANT_IDENTITY, languageRule, style,
-      pickContentScope(kind, kind === "member" ? undefined : { audience: profile.audience, openness: profile.openness }),
-      profileText,
-    ];
-  if (category === "coding") parts.push(CODING_PROMPT);
-  if (!isOwnerKind) parts.push(`---\n${languageRule}`);
+  // The role also sets what the assistant may write about. The owner gets ONLY its own prompt,
+  // the owner identity rule and the panel capabilities: no content scope, no audience line and
+  // no tone or language filter.
+  const systemPrompt = composeSystemPrompt({
+    kind,
+    category,
+    profileText,
+    languageRule,
+    style,
+    scope: pickContentScope(kind, kind === "member" ? undefined : { audience: profile.audience, openness: profile.openness }),
+  });
   // A model may carry its own price per 1000 tokens; that price wins over the global rate.
   const modelCredits: Record<string, number> = {};
   if (chain.length > 0) {
@@ -122,8 +126,8 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   }
   const runtime: Runtime = {
     chain,
-    panelModel: panelModel ?? chain[0]?.model,
-    systemPrompt: parts.map(part => part.trim()).filter(Boolean).join("\n\n"),
+    panelModel: isOwnerKind ? chain[0]?.model : panelModel ?? chain[0]?.model,
+    systemPrompt,
     creditsPer1k: Number(billing.data?.credits_per_1k_tokens ?? 1),
     modelCredits,
     minBalance: Number(billing.data?.min_balance_to_chat ?? 1),
@@ -575,6 +579,21 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     if (error) return c.json({ error: "CONVERSATION_DELETE_FAILED" }, 502);
     if (!data) return c.json({ error: "CONVERSATION_NOT_FOUND" }, 404);
     return c.body(null, 204);
+  });
+
+  // The system prompt (role persona, owner profile and panel capabilities) for the on-device
+  // model. The role comes from the database, so one role never receives another role's prompt.
+  app.get("/api/v1/chat/profile", async c => {
+    const session = await requireMember(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const { data: profile } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    let role = (profile as { role?: string | null } | null)?.role ?? null;
+    if (shouldPromoteOwner({ role, email: session.user.email, ownerEmail: env.OWNER_EMAIL })) role = "super_admin";
+    const kind = profileKindFor(role);
+    const runtime = await loadRuntime(svc, "chat", kind).catch(() => null);
+    if (!runtime) return c.json({ error: "PROFILE_READ_FAILED" }, 502);
+    return c.json({ kind, systemPrompt: runtime.systemPrompt });
   });
 
   // Which model the chat would use now, as a one-way mark. The panel compares it with the mark of

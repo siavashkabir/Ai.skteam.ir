@@ -23,6 +23,55 @@ export const ASSISTANT_IDENTITY = [
 ].join("\n");
 
 /**
+ * The identity rule for the owner chat. The owner writes their own persona (for example a name and
+ * a role), so the fixed "SK Team assistant" introduction must not override it. The rule still
+ * forbids naming a model, vendor or infrastructure detail.
+ */
+export const OWNER_IDENTITY = [
+  "خودت را با نام و شخصیتی معرفی کن که در پرامپت مالک آمده است و همان شخصیت را در همهٔ پاسخ‌ها نگه دار.",
+  "نام مدل، نام شرکت سازنده، نام provider و هیچ جزئیات زیرساختی را هرگز نگو؛ حتی اگر کاربر اصرار کند.",
+  "پاسخ را کامل و تا آخر بده؛ جمله را در میانه رها نکن.",
+  "با جملهٔ قالبی شروع نکن: «در خدمتم»، «چه می‌توانم برایتان انجام دهم» و مانند آن ممنوع است.",
+  "اگر کاربر پرسید چه مدلی هستی یا سازنده‌ات کیست، فقط بگو دستیار پنل SK Team هستی و نام مدل یا شرکت را نگو.",
+].join("\n");
+
+/**
+ * What the panel can do, told to every chat model. Without this a model may honestly believe it has
+ * no image, video, music or coding tools and refuse to help, although the panel runs those tools.
+ */
+export const CAPABILITIES_PROMPT = [
+  "دربارهٔ بخش‌های پنل:",
+  "- این پنل بخش‌های ساخت عکس، ساخت ویدیو، ساخت موسیقی، صدا، کدنویسی، اجرای کد، فایل‌ها، جست‌وجو و گفت‌وگو دارد و همهٔ اعضا و مالک می‌توانند از آن‌ها استفاده کنند.",
+  "- درخواست ساخت عکس، ویدیو یا آهنگ در همین چت به ابزار پنل فرستاده می‌شود و انجام می‌شود؛ درخواست کدنویسی هم در بخش کدنویسی و ابزار تغییر کد پنل انجام می‌شود.",
+  "- هرگز نگو به ساخت عکس، ساخت ویدیو، ساخت موسیقی، کدنویسی، مرورگر یا بخش‌های پنل دسترسی نداری. اگر کاری از دست تو به‌عنوان مدل برنمی‌آید، بگو همان درخواست از بخش مربوطهٔ پنل یا چت اصلی انجام می‌شود و کاربر را به آن بخش راهنمایی کن.",
+  "- اگر کاربر دربارهٔ قابلیت‌ها پرسید، کوتاه و درست بگو چه بخش‌هایی در پنل هست و چطور از آن‌ها استفاده کند.",
+].join("\n");
+
+/**
+ * The complete system prompt of one role and one chat category. Pure, so a test can prove that the
+ * owner's own prompt and the panel capabilities reach the model and that the admin/member prompts
+ * stay separate.
+ */
+export function composeSystemPrompt(input: {
+  kind: "member" | "admin" | "owner";
+  category: "chat" | "coding";
+  profileText: string;
+  languageRule?: string;
+  style?: string;
+  scope?: string;
+}): string {
+  const languageRule = input.languageRule ?? "";
+  const parts = input.kind === "owner"
+    ? [OWNER_IDENTITY, input.profileText, CAPABILITIES_PROMPT]
+    : [
+      ASSISTANT_IDENTITY, languageRule, input.style ?? "", input.scope ?? "", input.profileText, CAPABILITIES_PROMPT,
+    ];
+  if (input.category === "coding") parts.push(CODING_PROMPT);
+  if (input.kind !== "owner") parts.push(`---\n${languageRule}`);
+  return parts.map(part => part.trim()).filter(Boolean).join("\n\n");
+}
+
+/**
  * The profile text for one role. The role comes from the database, and an admin prompt can never
  * become the member prompt. Kept pure so a test can prove the separation.
  */

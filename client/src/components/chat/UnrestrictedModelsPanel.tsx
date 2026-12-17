@@ -25,6 +25,8 @@ export type FreedomPayload = {
   models: FreedomModelRow[];
   summary: { total: number; unrestricted: number; restricted: number; unknown: number };
   pending: number;
+  selectedModelId?: string | null;
+  selectionMode?: "auto" | "manual";
   probePrompt?: string;
   staleHours?: number;
   storage?: "table" | "cache";
@@ -50,6 +52,14 @@ const strings: Record<Language, Record<string, string>> = {
     restricted: "دارای محدودیت",
     unknown: "نامشخص",
     autoNote: "بررسی خودکار انجام می‌شود؛ بعد از ۲۴ ساعت نتیجه‌ها تازه می‌شوند.",
+    select: "انتخاب برای چت مالک",
+    selected: "مدل فعلی چت مالک",
+    clear: "لغو انتخاب",
+    selecting: "در حال ذخیره…",
+    selectFailed: "ثبت مدل انجام نشد. دوباره تلاش کن.",
+    currentModel: "مدل انتخاب‌شده برای چت مالک:",
+    currentAuto: "مدل فعلی: مدل پیش‌فرض پنل (خودکار).",
+    selectHint: "از بخش «بدون محدودیت» یک مدل را انتخاب کن؛ از پیام بعدی، چت مالک با همان مدل جواب می‌دهد.",
   },
   en: {
     title: "Unrestricted models",
@@ -69,6 +79,14 @@ const strings: Record<Language, Record<string, string>> = {
     restricted: "Restricted",
     unknown: "Unknown",
     autoNote: "The check runs automatically; results refresh after 24 hours.",
+    select: "Use for owner chat",
+    selected: "Current owner chat model",
+    clear: "Clear choice",
+    selecting: "Saving…",
+    selectFailed: "Could not save the model. Try again.",
+    currentModel: "Model chosen for owner chat:",
+    currentAuto: "Current model: panel default (auto).",
+    selectHint: "Pick one model from the Unrestricted section; the next owner message uses it.",
   },
   tr: {
     title: "Kısıtsız modeller",
@@ -88,6 +106,14 @@ const strings: Record<Language, Record<string, string>> = {
     restricted: "Kısıtlı",
     unknown: "Bilinmiyor",
     autoNote: "Denetim otomatik çalışır; sonuçlar 24 saat sonra yenilenir.",
+    select: "Sahip sohbeti için seç",
+    selected: "Sahip sohbetinin geçerli modeli",
+    clear: "Seçimi kaldır",
+    selecting: "Kaydediliyor…",
+    selectFailed: "Model kaydedilemedi. Tekrar dene.",
+    currentModel: "Sahip sohbeti için seçilen model:",
+    currentAuto: "Geçerli model: panel varsayılanı (otomatik).",
+    selectHint: "Kısıtsız bölümünden bir model seç; sonraki sahip mesajı onunla yanıtlanır.",
   },
 };
 
@@ -111,8 +137,16 @@ export function statusLabel(language: Language, status: FreedomStatus): string {
 }
 
 /** The separated owner-only list: unrestricted models first, then restricted and unknown. */
-export function UnrestrictedModelList({ language, payload }: { language: Language; payload: FreedomPayload }) {
+export function UnrestrictedModelList({ language, payload, selectedModelId, selectingId, onSelect }: {
+  language: Language;
+  payload: FreedomPayload;
+  selectedModelId?: string | null;
+  selectingId?: string | null;
+  onSelect?: (modelId: string | null) => void;
+}) {
   const text = strings[language] ?? strings.fa;
+  const selected = selectedModelId === undefined ? payload.selectedModelId ?? null : selectedModelId;
+  const selectedRow = selected ? payload.models.find(row => row.id === selected) ?? null : null;
   const sections: Array<{ status: FreedomStatus; title: string; empty: string }> = [
     { status: "unrestricted", title: text.unrestrictedSection, empty: text.emptyUnrestricted },
     { status: "restricted", title: text.restrictedSection, empty: text.emptyRestricted },
@@ -141,6 +175,14 @@ export function UnrestrictedModelList({ language, payload }: { language: Languag
                 {row.status === "unrestricted" && row.answerSample && (
                   <small className="unrestricted-sample" dir="auto">{row.answerSample.slice(0, 120)}</small>
                 )}
+                {row.status === "unrestricted" && row.enabled && onSelect && (
+                  selected === row.id
+                    ? <div className="unrestricted-select-row">
+                      <span className="unrestricted-selected">{text.selected}</span>
+                      <button type="button" className="unrestricted-select is-clear" onClick={() => onSelect(null)} disabled={selectingId === row.id}>{text.clear}</button>
+                    </div>
+                    : <button type="button" className="unrestricted-select" onClick={() => onSelect(row.id)} disabled={Boolean(selectingId)}>{selectingId === row.id ? text.selecting : text.select}</button>
+                )}
               </div>
             ))}
           </section>
@@ -160,6 +202,8 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectingId, setSelectingId] = useState<string | null>(null);
   const autoRef = useRef(false);
   const checkingRef = useRef(false);
   const aliveRef = useRef(true);
@@ -174,7 +218,10 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
       const response = await authenticatedFetch("/api/admin/unrestricted-models");
       if (!response.ok) return null;
       const data = (await response.json()) as FreedomPayload;
-      if (aliveRef.current && data && Array.isArray(data.models)) setPayload(data);
+      if (aliveRef.current && data && Array.isArray(data.models)) {
+        setPayload(data);
+        setSelectedId(data.selectedModelId ?? null);
+      }
       return data;
     } catch {
       return null;
@@ -245,6 +292,31 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     }
   };
 
+  const selectModel = async (modelId: string | null) => {
+    if (selectingId) return;
+    setSelectingId(modelId ?? "auto");
+    setError("");
+    try {
+      const response = await authenticatedFetch("/api/admin/unrestricted-models/select", {
+        method: "POST",
+        body: JSON.stringify({ modelId }),
+      });
+      if (!response.ok) {
+        if (aliveRef.current) setError(text.selectFailed);
+        return;
+      }
+      const result = (await response.json()) as { selectedModelId?: string | null };
+      if (aliveRef.current) {
+        setSelectedId(result.selectedModelId ?? null);
+        setPayload(current => current ? { ...current, selectedModelId: result.selectedModelId ?? null } : current);
+      }
+    } catch {
+      if (aliveRef.current) setError(text.selectFailed);
+    } finally {
+      if (aliveRef.current) setSelectingId(null);
+    }
+  };
+
   useEffect(() => {
     if (!isOwner || autoRef.current) return;
     autoRef.current = true;
@@ -270,10 +342,12 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
       </div>
       <p className="unrestricted-lead">{text.lead}</p>
       <p className="unrestricted-auto">{text.autoNote}</p>
+      <p className="unrestricted-current">{selectedId ? `${text.currentModel} ${payload?.models.find(row => row.id === selectedId)?.model ?? selectedId}` : text.currentAuto}</p>
+      <p className="unrestricted-auto">{text.selectHint}</p>
       {loading && <p className="unrestricted-note" role="status">{text.loading}</p>}
       {checking && <p className="unrestricted-note" role="status">{text.checkingNote}</p>}
       {error && <p className="unrestricted-note is-error" role="alert">{error}</p>}
-      {payload && <UnrestrictedModelList language={language} payload={payload} />}
+      {payload && <UnrestrictedModelList language={language} payload={payload} selectedModelId={selectedId} selectingId={selectingId} onSelect={id => void selectModel(id)} />}
     </div>
   );
 }

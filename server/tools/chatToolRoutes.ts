@@ -36,9 +36,9 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
     const role = panelRole((actor as { role?: string | null } | null)?.role);
     const allowAllProviders = role !== "member";
 
-    // A code change is the owner's tool only. A member gets a clear 403, never a silent no-op.
+    // Code changes are a panel capability for every role. Without a connected GitHub repo the
+    // member gets one clear sentence below, never a silent no-op.
     if (decision.tool === "code") {
-      if (role !== "owner") return c.json({ error: "OWNER_ONLY", detailFa: "اجرای کد روی مخزن فقط برای مالک پنل باز است." }, 403);
       // The code turn belongs to a conversation, like every other chat turn.
       let codeConversation = typeof body?.conversationId === "string" && isUuid(body.conversationId) ? body.conversationId : null;
       if (codeConversation) {

@@ -1,0 +1,116 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Target } from "./providers";
+
+/**
+ * The model the owner chose for the owner chat. It is stored in `ai_routing_policies` under its own
+ * category, so it never changes the model a member or an admin gets.
+ */
+export const OWNER_CHAT_CATEGORY = "owner_chat";
+
+export type OwnerChoiceRow = {
+  selection_mode?: string | null;
+  selected_model_id?: string | null;
+  fallback_model_id?: string | null;
+};
+
+export type OwnerModelChoice = { selectedModelId: string | null; fallbackModelId: string | null };
+
+const targetKey = (target: Target) => `${target.providerId}|${target.model}`;
+
+function place(list: Target[], target: Target, index: number): Target[] {
+  const rest = list.filter(item => targetKey(item) !== targetKey(target));
+  rest.splice(Math.min(Math.max(index, 0), rest.length), 0, target);
+  return rest;
+}
+
+/**
+ * Puts the owner's chosen model first and its fallback second. A chosen model that is not in the
+ * normal chat chain is added at the head, so a coding or coding-marked chat model can still answer
+ * the owner. Without a manual choice the chain stays untouched.
+ */
+export function applyOwnerChoice(
+  chain: Target[],
+  choice: OwnerModelChoice | null | undefined,
+  targets: { selected?: Target | null; fallback?: Target | null } = {},
+): Target[] {
+  if (!choice || (!choice.selectedModelId && !choice.fallbackModelId)) return [...chain];
+  let out = [...chain];
+  let placedSelected = false;
+  if (choice.selectedModelId && targets.selected) {
+    out = place(out, targets.selected, 0);
+    placedSelected = true;
+  }
+  if (choice.fallbackModelId && targets.fallback) {
+    out = place(out, targets.fallback, placedSelected ? 1 : 0);
+  }
+  return out;
+}
+
+/** Reads the saved owner chat choice. Missing row or auto mode means the normal chain is used. */
+export async function readOwnerChoice(svc: SupabaseClient): Promise<OwnerModelChoice & { selectionMode: "auto" | "manual" }> {
+  try {
+    const { data } = await svc
+      .from("ai_routing_policies")
+      .select("selection_mode,selected_model_id,fallback_model_id")
+      .eq("category", OWNER_CHAT_CATEGORY)
+      .maybeSingle();
+    const row = (data ?? null) as OwnerChoiceRow | null;
+    const manual = row?.selection_mode === "manual";
+    return {
+      selectionMode: manual ? "manual" : "auto",
+      selectedModelId: manual && typeof row?.selected_model_id === "string" ? row.selected_model_id : null,
+      fallbackModelId: manual && typeof row?.fallback_model_id === "string" ? row.fallback_model_id : null,
+    };
+  } catch {
+    return { selectionMode: "auto", selectedModelId: null, fallbackModelId: null };
+  }
+}
+
+type ChosenRow = {
+  catalog_key?: unknown;
+  enabled?: unknown;
+  availability_status?: unknown;
+  provider_connections?: unknown;
+};
+
+/** Turns one `ai_models` row with its provider into a chat target, or null when it is not usable. */
+export function targetFromChosenRow(row: ChosenRow | null | undefined): Target | null {
+  if (!row || row.enabled !== true || row.availability_status !== "available") return null;
+  const model = typeof row.catalog_key === "string" ? row.catalog_key.trim() : "";
+  const rawProvider = row.provider_connections;
+  const provider = (Array.isArray(rawProvider) ? rawProvider[0] : rawProvider) as
+    | { id?: unknown; provider_name?: unknown; endpoint?: unknown; enabled?: unknown }
+    | null
+    | undefined;
+  const providerId = typeof provider?.id === "string" ? provider.id : "";
+  const endpoint = typeof provider?.endpoint === "string" ? provider.endpoint.trim().replace(/\/+$/, "") : "";
+  if (!model || !providerId || !endpoint || provider?.enabled === false) return null;
+  return {
+    providerId,
+    provider: typeof provider?.provider_name === "string" ? provider.provider_name : "",
+    endpoint,
+    model,
+  };
+}
+
+export async function loadOwnerChoiceTarget(svc: SupabaseClient, modelId: string | null): Promise<Target | null> {
+  if (!modelId) return null;
+  const { data, error } = await svc
+    .from("ai_models")
+    .select("catalog_key,enabled,availability_status,provider_connections(id,provider_name,endpoint,enabled)")
+    .eq("id", modelId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return targetFromChosenRow(data as ChosenRow);
+}
+
+/** The owner chat chain: the normal chat chain with the owner's chosen model placed first. */
+export async function ownerChatChain(svc: SupabaseClient, chain: Target[]): Promise<Target[]> {
+  const choice = await readOwnerChoice(svc);
+  if (choice.selectionMode !== "manual" || !choice.selectedModelId) return chain;
+  const [selected, fallback] = await Promise.all([
+    loadOwnerChoiceTarget(svc, choice.selectedModelId),
+    loadOwnerChoiceTarget(svc, choice.fallbackModelId),
+  ]);
+  return applyOwnerChoice(chain, choice, { selected, fallback });
+}

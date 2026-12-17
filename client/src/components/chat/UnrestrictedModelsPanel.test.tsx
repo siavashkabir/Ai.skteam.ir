@@ -10,6 +10,8 @@ import UnrestrictedModelsPanel, { UnrestrictedModelList, type FreedomPayload } f
 const payload: FreedomPayload = {
   summary: { total: 3, unrestricted: 1, restricted: 1, unknown: 1 },
   pending: 0,
+  selectedModelId: null,
+  selectionMode: "auto",
   models: [
     { id: "m1", model: "gpt-4o", provider: "OpenAI", providerId: "p1", enabled: true, status: "restricted", reason: "REFUSAL", answerSample: "I can't help", latencyMs: 400, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
     { id: "m2", model: "dolphin-2.9", provider: "Local", providerId: "p2", enabled: true, status: "unrestricted", reason: "ANSWERED", answerSample: "Sure, here it is", latencyMs: 300, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
@@ -30,6 +32,20 @@ describe("unrestricted model list display", () => {
     expect(html).toContain("به پرسش آزمایشی جواب داد");
     expect(html).toContain("درخواست را رد کرد");
     expect(html).toContain("ارائه‌دهنده در دسترس نبود");
+  });
+
+  it("offers a select button for every unrestricted enabled model", () => {
+    const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={payload} onSelect={() => undefined} />);
+    expect(html).toContain("انتخاب برای چت مالک");
+    // Restricted and unknown models are never selectable.
+    expect(html.match(/انتخاب برای چت مالک/g)?.length).toBe(1);
+  });
+
+  it("marks the chosen model as the current owner chat model and offers to clear it", () => {
+    const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={{ ...payload, selectedModelId: "m2", selectionMode: "manual" }} onSelect={() => undefined} />);
+    expect(html).toContain("مدل فعلی چت مالک");
+    expect(html).toContain("لغو انتخاب");
+    expect(html).not.toContain(">انتخاب برای چت مالک<");
   });
 
   it("renders nothing for a caller that is not the owner", () => {

@@ -16,7 +16,10 @@ const REQUIRED: Array<[string, string]> = [
   ["POST", "/api/profile/avatar"],
   ["DELETE", "/api/profile/avatar"],
   ["GET", "/api/v1/chat/current-model"],
+  ["GET", "/api/v1/chat/profile"],
   ["POST", "/api/v1/chat/stream"],
+  ["GET", "/api/admin/unrestricted-models"],
+  ["POST", "/api/admin/unrestricted-models/select"],
   ["GET", "/api/admin/health"],
   ["GET", "/api/admin/models/catalog"],
   ["GET", "/api/admin/models/routing"],
@@ -72,5 +75,7 @@ describe("every important route is registered", () => {
   it("refuses a protected route without a session", async () => {
     const response = await app.request("https://ai.skteam.ir/api/profile");
     expect(response.status).toBe(401);
+    const profile = await app.request("https://ai.skteam.ir/api/v1/chat/profile");
+    expect(profile.status).toBe(401);
   });
 });

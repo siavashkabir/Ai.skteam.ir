@@ -113,12 +113,29 @@ const LOCAL_RETRY_RULE: Record<LocalLanguage, string> = {
   tr: "Kesin kural tekrar: Önceki yanıt Türkçe değildi. Şimdi yalnızca Türkçe yaz.",
 };
 
-/** System prompt for the local model, with the answer-language rule at both ends. */
-export function localSystemPrompt(language: LocalLanguage): string {
+/**
+ * The truth about this small on-device model: it only writes text. It has no image, video, music,
+ * code or browser tools. It must say so plainly and point to the main chat and panel sections,
+ * instead of claiming that the panel lacks those features.
+ */
+export const LOCAL_TOOL_NOTE: Record<LocalLanguage, string> = {
+  fa: "تو یک مدل کوچک فقط‌متنی روی دستگاه هستی و ابزار ساخت عکس، ساخت ویدیو، ساخت موسیقی، اجرای کد یا مرورگر نداری. اگر کاربر این‌ها را خواست، صادقانه بگو این مدل کوچک روی دستگاه فقط برای گفت‌وگوی متنی است و برای ساخت عکس یا ویدیو، کدنویسی و بقیهٔ بخش‌ها از چت اصلی و بخش‌های پنل استفاده کند. هرگز نگو پنل این قابلیت‌ها را ندارد.",
+  en: "You are a small text-only on-device model. You have no image, video, music, code or browser tools. If the user asks for them, say honestly that this small on-device model only chats in text and that images, videos, coding and the other features are in the main chat and the panel sections. Never say the panel lacks these features.",
+  tr: "Sen cihazda çalışan küçük ve yalnızca metin üreten bir modelsin. Görsel, video, müzik, kod veya tarayıcı araçların yok. Kullanıcı bunları isterse, bu küçük modelin yalnızca metin sohbeti için olduğunu ve görsel, video, kodlama ile diğer özelliklerin ana sohbette ve panel bölümlerinde olduğunu açıkça söyle. Panelin bu özellikleri olmadığını asla söyleme.",
+};
+
+/**
+ * System prompt for the local model, with the answer-language rule at both ends.
+ * When the server sends the role prompt (the owner persona or the member prompt), it is placed
+ * between the language rules and the final rule, so the on-device model answers in that persona.
+ */
+export function localSystemPrompt(language: LocalLanguage, persona?: string | null): string {
   const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
   const rules = LOCAL_LANGUAGE_RULES[lang];
+  const extra = typeof persona === "string" ? persona.trim() : "";
   return [
     rules.join("\n"),
+    ...(extra ? ["---", extra] : []),
     "---",
     rules[1],
   ].join("\n");
@@ -156,7 +173,7 @@ export function buildLocalMessages(
   language: LocalLanguage,
   history: Array<{ role: "user" | "assistant"; text: string }>,
   question: string,
-  options: { strict?: boolean } = {},
+  options: { strict?: boolean; persona?: string | null } = {},
 ): LocalMessage[] {
   const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
   const strict = options.strict === true;
@@ -164,7 +181,9 @@ export function buildLocalMessages(
     .filter(turn => lang !== "fa" || isPersianAnswer(turn.text))
     .slice(-6)
     .map(turn => ({ role: turn.role, content: turn.text }));
-  const system = strict ? `${localSystemPrompt(lang)}\n${LOCAL_RETRY_RULE[lang]}` : localSystemPrompt(lang);
+  const base = [localSystemPrompt(lang, options.persona), LOCAL_TOOL_NOTE[lang], strict ? LOCAL_RETRY_RULE[lang] : ""]
+    .filter(Boolean).join("\n");
+  const system = base;
   const reminder = strict ? `${LOCAL_USER_REMINDER[lang]}\n${LOCAL_RETRY_REMINDER[lang]}` : LOCAL_USER_REMINDER[lang];
   return [
     { role: "system", content: system },
@@ -173,7 +192,7 @@ export function buildLocalMessages(
   ];
 }
 
-export type LocalAskOptions = { maxAttempts?: number; onRetry?: (attempt: number, answer: string) => void };
+export type LocalAskOptions = { maxAttempts?: number; onRetry?: (attempt: number, answer: string) => void; persona?: string | null };
 export type LocalAskResult =
   | { ok: true; text: string; attempts: number }
   | { ok: false; text: string; attempts: number; reason: "language" };
@@ -193,7 +212,7 @@ export async function askLocalModel(
   const maxAttempts = Math.max(1, options.maxAttempts ?? 2);
   let last = "";
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const messages = buildLocalMessages(lang, history, question, { strict: attempt > 1 });
+    const messages = buildLocalMessages(lang, history, question, { strict: attempt > 1, persona: options.persona });
     last = (await engine.ask(messages, () => {})).trim();
     if (answerMatchesLanguage(lang, last)) return { ok: true, text: last, attempts: attempt };
     if (attempt < maxAttempts) options.onRetry?.(attempt, last);

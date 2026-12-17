@@ -4,6 +4,7 @@ import type { AppEnv } from "./env";
 import { allow, isUuid, readBody, requireOwner } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 import { readProviderTestKey } from "./lib/testKey";
+import { OWNER_CHAT_CATEGORY, readOwnerChoice } from "./lib/ownerModel";
 
 /**
  * Owner-only check: which chat models answer a fixed probe without a content filter.
@@ -306,7 +307,46 @@ export function registerUnrestrictedModelRoutes(app: Hono<AppEnv>): void {
     const models = await loadModels(svc);
     const saved = await readSavedFreedom(svc);
     const list = buildFreedomList(models.map(({ endpoint: _endpoint, ...model }) => model), saved.map, Date.now());
-    return c.json({ ...list, probePrompt: PROBE_PROMPT, staleHours: FREEDOM_STALE_HOURS, storage: saved.storage, batchSize: MAX_CHECK_BATCH });
+    const choice = await readOwnerChoice(svc);
+    return c.json({ ...list, selectedModelId: choice.selectedModelId, selectionMode: choice.selectionMode, probePrompt: PROBE_PROMPT, staleHours: FREEDOM_STALE_HOURS, storage: saved.storage, batchSize: MAX_CHECK_BATCH });
+  });
+
+  // ---- Choose the owner chat model, or clear the choice back to the normal chain --------------
+  app.post("/api/admin/unrestricted-models/select", async c => {
+    const auth = await requireOwner(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const body = await readBody(c);
+    const raw = body.modelId;
+    const now = new Date().toISOString();
+    if (raw === null || raw === undefined || raw === "") {
+      const { error } = await svc.from("ai_routing_policies").upsert({
+        category: OWNER_CHAT_CATEGORY, selection_mode: "auto", selected_model_id: null, fallback_model_id: null,
+        enabled: true, updated_by: auth.user.id, updated_at: now,
+      }, { onConflict: "category" });
+      if (error) return c.json({ error: "OWNER_MODEL_SAVE_FAILED" }, 502);
+      return c.json({ selectedModelId: null, selectionMode: "auto" });
+    }
+    if (typeof raw !== "string" || !isUuid(raw)) return c.json({ error: "INVALID_MODEL" }, 400);
+    const models = await loadModels(svc);
+    const chosen = models.find(model => model.id === raw);
+    if (!chosen) return c.json({ error: "MODEL_NOT_FOUND" }, 404);
+    if (!chosen.enabled) return c.json({ error: "MODEL_DISABLED" }, 409);
+    const saved = await readSavedFreedom(svc);
+    const list = buildFreedomList(models.map(({ endpoint: _endpoint, ...model }) => model), saved.map, Date.now());
+    const row = list.models.find(model => model.id === raw);
+    if (row?.status !== "unrestricted") return c.json({ error: "MODEL_NOT_UNRESTRICTED" }, 409);
+    const { data: keys } = await svc.from("ai_provider_keys").select("id").eq("provider_connection_id", chosen.providerId).eq("status", "active").limit(1);
+    if (!keys || keys.length === 0) return c.json({ error: "NO_ACTIVE_KEY" }, 409);
+    const { error } = await svc.from("ai_routing_policies").upsert({
+      category: OWNER_CHAT_CATEGORY, selection_mode: "manual", selected_model_id: raw, fallback_model_id: null,
+      enabled: true, updated_by: auth.user.id, updated_at: now,
+    }, { onConflict: "category" });
+    if (error) return c.json({ error: "OWNER_MODEL_SAVE_FAILED", detail: error.message }, 502);
+    try {
+      await svc.from("audit_logs").insert({ actor_id: auth.user.id, action: "owner.chat_model.select", metadata: { model_id: raw, model: chosen.model } });
+    } catch { /* audit is best effort */ }
+    return c.json({ selectedModelId: raw, selectionMode: "manual" });
   });
 
   // ---- Check up to MAX_CHECK_BATCH models: automatic (stale ones) or explicit ids ----------------

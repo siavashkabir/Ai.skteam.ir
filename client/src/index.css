@@ -1934,3 +1934,12 @@ html, body { max-width: 100%; overflow-x: clip; }
 .model-test-result { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .model-test-result small { overflow-wrap: anywhere; }
 .catalog-row-main strong { overflow-wrap: anywhere; word-break: normal; }
+
+/* Owner unrestricted model selection */
+.unrestricted-current { margin: 0; font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+.unrestricted-select-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: space-between; }
+.unrestricted-selected { font-size: 11px; color: #69d5a5; font-weight: 600; }
+.unrestricted-select { min-height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid rgba(105,213,165,.45); background: rgba(105,213,165,.12); color: inherit; font-size: 11.5px; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.unrestricted-select:disabled { opacity: .55; cursor: default; }
+.unrestricted-select.is-clear { border-color: rgba(255,255,255,.2); background: transparent; }
+.local-model-textonly { margin: 0; padding: 7px 9px; border-radius: 9px; border: 1px solid rgba(255,180,84,.35); background: rgba(255,180,84,.08); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
