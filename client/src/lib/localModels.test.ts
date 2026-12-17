@@ -72,6 +72,22 @@ describe("local model panel layout", () => {
     // The phone rule keeps a smaller ceiling so messages and the composer still fit.
     expect(css).toMatch(/@media \(max-width: 850px\)[\s\S]*?\.local-model-body \{[^}]*max-height:/u);
   });
+
+  it("wraps long right-to-left guide text inside the panel and the GitHub card", () => {
+    const css = readFileSync(path.resolve(import.meta.dirname, "../index.css"), "utf8");
+    const sizeRule = /(?:^|\n)\.local-model-size \{([^}]*)\}/u.exec(css)?.[1] ?? "";
+    expect(sizeRule).toContain("white-space: normal");
+    expect(sizeRule).toContain("overflow-wrap: anywhere");
+    expect(sizeRule).not.toContain("white-space: nowrap");
+    // Only the short size label in the header may stay on one line.
+    expect(css).toContain(".local-model-head .local-model-size { white-space: nowrap;");
+    expect(css).toMatch(/\.github-model-row strong \{[^}]*white-space: normal[^}]*overflow-wrap: anywhere/u);
+    expect(css).toMatch(/\.github-model-row small \{[^}]*white-space: normal[^}]*overflow-wrap: anywhere/u);
+    expect(css).toMatch(/\.local-model-body \{[^}]*overflow-x: hidden/u);
+    expect(css).toContain(".local-model-field select, .local-model-field input { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }");
+    // Shared panel safety so Persian paragraphs never spill to the left in any role.
+    expect(css).toMatch(/\.admin-panel p,[^{]*\.local-model-card p[^{]*\{[^}]*overflow-wrap: anywhere/u);
+  });
 });
 
 describe("chunk plan", () => {

@@ -1,5 +1,6 @@
 import { useViewerRole } from "@/hooks/useViewerRole";
-import { menuVisible, safeAdminTab, type PanelRole } from "@/lib/viewerRole";
+import { menuVisible, panelViewAllowed, safeAdminTab, type PanelRole } from "@/lib/viewerRole";
+import { onAppResume } from "@/lib/resume";
 import { useScrollMemory, useSessionState } from "@/lib/persistentState";
 import AdminOrders from "@/components/admin/AdminOrders";
 import AdminCredit from "@/components/admin/AdminCredit";
@@ -779,15 +780,12 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   useEffect(() => {
     void refreshUnread();
     const timer = window.setInterval(() => { if (!document.hidden) void refreshUnread(); }, 15000);
-    const onVisible = () => { if (!document.hidden) void refreshUnread(); };
     const onChanged = () => { void refreshUnread(); };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
+    const offResume = onAppResume(() => { void refreshUnread(); });
     window.addEventListener("sk-inbox-changed", onChanged);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
+      offResume();
       window.removeEventListener("sk-inbox-changed", onChanged);
     };
   }, [refreshUnread]);
@@ -801,6 +799,14 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     scrollByView.current[view] = node.scrollTop;
     try { sessionStorage.setItem(scrollKeyOf(view), String(node.scrollTop)); } catch { /* private mode */ }
   }, []);
+  const savedScrollOf = useCallback((view: ViewKey): number => {
+    const inMemory = scrollByView.current[view];
+    if (typeof inMemory === "number") return inMemory;
+    try {
+      const raw = Number(sessionStorage.getItem(scrollKeyOf(view)));
+      return Number.isFinite(raw) && raw > 0 ? raw : 0;
+    } catch { return 0; }
+  }, []);
   const previousViewRef = useRef<ViewKey>(activeView);
 
   useEffect(() => {
@@ -811,20 +817,14 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     }
     const node = pageContentRef.current;
     if (!node) return;
-    let saved = scrollByView.current[activeView];
-    if (saved === undefined) {
-      try {
-        const raw = Number(sessionStorage.getItem(scrollKeyOf(activeView)));
-        saved = Number.isFinite(raw) && raw > 0 ? raw : 0;
-      } catch { saved = 0; }
-    }
+    const saved = savedScrollOf(activeView);
     // Async lists (events, members, catalog) grow after mount: retry briefly until the height fits.
     let cancelled = false;
     let attempts = 0;
     const apply = () => {
       const current = pageContentRef.current;
       if (cancelled || !current) return;
-      const target = saved ?? 0;
+      const target = saved;
       current.scrollTop = target;
       attempts += 1;
       if (target > 0 && Math.abs(current.scrollTop - target) > 2 && attempts < 20) {
@@ -833,7 +833,28 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     };
     const frame = window.requestAnimationFrame(apply);
     return () => { cancelled = true; window.cancelAnimationFrame(frame); };
-  }, [activeView, rememberScroll]);
+  }, [activeView, rememberScroll, savedScrollOf]);
+
+  // Returning from a tab switch or the phone menu keeps the page and its scroll exactly where it was.
+  useEffect(() => {
+    const save = () => rememberScroll(activeView);
+    const onHidden = () => { if (document.visibilityState === "hidden") save(); };
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", save);
+    const offResume = onAppResume(() => {
+      window.requestAnimationFrame(() => {
+        const node = pageContentRef.current;
+        if (!node) return;
+        const target = savedScrollOf(activeView);
+        if (Math.abs(node.scrollTop - target) > 2) node.scrollTop = target;
+      });
+    });
+    return () => {
+      offResume();
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", save);
+    };
+  }, [activeView, rememberScroll, savedScrollOf]);
 
   // Browser/hash back keeps the page in sync instead of jumping to chat.
   useEffect(() => {
@@ -867,11 +888,11 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
 
   // Keep the current page after a reload, a tab switch or a copy/paste trip.
   useEffect(() => {
-    if (!isAdmin && activeView === "admin") { setActiveView("chat"); return; }
-    if (!isOwner && activeView === "localModels") { setActiveView("chat"); return; }
+    // Wait for the server role before redirecting: a reload or resume must not drop the owner to chat.
+    if (viewer.checked && !panelViewAllowed(viewer.role, activeView)) { setActiveView("chat"); return; }
     localStorage.setItem("sk-active-view", activeView);
     if (window.location.hash !== `#${activeView}`) window.history.replaceState(null, "", `#${activeView}`);
-  }, [activeView, isAdmin, isOwner]);
+  }, [activeView, viewer.checked, viewer.role]);
 
   const previewMember = isOwner ? preview?.member ?? null : null;
   const shownName = account.profile?.displayName ?? null;

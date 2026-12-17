@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Loader2, Send, Trash2 } from "lucide-react";
 import {
-  allLocalModels, buildLocalMessages, compatibleFallbackId, createLocalEngine, detectLocalSupport, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES,
-  LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE, LOCAL_SELECTED_MODEL_KEY, safeContextSize, safeSourceBase,
-  selectedContextSize, selectedModelId, type LocalEngine,
+  activeLocalModelJson, allLocalModels, buildLocalMessages, compatibleFallbackId, createLocalEngine, detectLocalSupport,
+  LOCAL_ACTIVE_KEY, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES, LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE, LOCAL_SELECTED_MODEL_KEY,
+  parseActiveLocalModel, safeContextSize, safeSourceBase, selectedContextSize, selectedModelId, type LocalEngine,
 } from "@/lib/localModel";
 import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
 import { deleteModel, modelStatus } from "@/lib/modelStore";
@@ -100,6 +100,12 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     const status = await modelStatus(id).catch(() => null);
     setInstalled(status ? { bytes: status.bytes, complete: status.complete } : null);
   };
+  const rememberActive = (id: string, size: number) => {
+    try { sessionStorage.setItem(LOCAL_ACTIVE_KEY, activeLocalModelJson(id, size)); } catch { /* private mode */ }
+  };
+  const forgetActive = () => {
+    try { sessionStorage.removeItem(LOCAL_ACTIVE_KEY); } catch { /* private mode */ }
+  };
   useEffect(() => { void refresh(modelId); }, [modelId]);
   useEffect(() => {
     const sync = () => setModels(allLocalModels());
@@ -107,9 +113,51 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     return () => window.removeEventListener("sk-local-models-changed", sync);
   }, []);
 
+  // Coming back to this tab restores the active local model from the stored chunks; nothing is downloaded again.
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    if (!detectLocalSupport().supported) return;
+    let raw: string | null = null;
+    try { raw = sessionStorage.getItem(LOCAL_ACTIVE_KEY); } catch { raw = null; }
+    const active = parseActiveLocalModel(raw);
+    if (!active) return;
+    let cancelled = false;
+    void (async () => {
+      setModelId(active.modelId);
+      setContextSize(active.contextSize);
+      setBusy(true);
+      setProgress({ percent: 0, text: t.loading });
+      try {
+        const status = await modelStatus(active.modelId).catch(() => null);
+        if (!status?.complete) { forgetActive(); return; }
+        const nextEngine = await createLocalEngine(active.modelId, (percent, text) => {
+          if (!cancelled) setProgress({ percent, text });
+        }, { contextSize: active.contextSize, allowFallback: true });
+        if (cancelled) return;
+        setEngine(nextEngine);
+        if (nextEngine.modelId !== active.modelId) rememberActive(nextEngine.modelId, active.contextSize);
+        await refresh(nextEngine.modelId);
+      } catch (caught) {
+        if (cancelled) return;
+        forgetActive();
+        const message = caught instanceof Error ? caught.message : String(caught);
+        setError(classifyLoadError(message, navigator.onLine));
+        setErrorDetail(message);
+        setFailedModelId(active.modelId);
+        setNeedsFallback(true);
+      } finally {
+        if (!cancelled) { setProgress(null); setBusy(false); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   const fallbackToServer = (_code: LocalErrorCode | null) => {
     setOpen(false);
     setEngine(null);
+    forgetActive();
     setError(null);
     setErrorDetail("");
     onUseServer?.(t.fallbackNotice);
@@ -117,6 +165,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
 
   const start = async (overrideId?: string) => {
     const targetId = overrideId ?? modelId;
+    forgetActive();
     setError(null);
     setErrorDetail("");
     setFailedModelId("");
@@ -130,6 +179,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
         allowFallback: true,
       });
       setEngine(nextEngine);
+      rememberActive(nextEngine.modelId, contextSize);
       if (nextEngine.modelId !== targetId) {
         setModelId(nextEngine.modelId);
         localStorage.setItem(LOCAL_SELECTED_MODEL_KEY, nextEngine.modelId);
@@ -139,6 +189,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       setProgress(null);
       await refresh(nextEngine.modelId);
     } catch (caught) {
+      forgetActive();
       setProgress(null);
       const message = caught instanceof Error ? caught.message : String(caught);
       const code = classifyLoadError(message, navigator.onLine);
@@ -157,6 +208,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const remove = async () => {
     if (!window.confirm("مدل دانلودشده از این دستگاه حذف شود؟")) return;
     await deleteModel(modelId);
+    forgetActive();
     setInstalled(null);
     setEngine(null);
     setError(null);
@@ -173,6 +225,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     setModelId(id);
     localStorage.setItem(LOCAL_SELECTED_MODEL_KEY, id);
     setEngine(null);
+    forgetActive();
     setError(null);
     setErrorDetail("");
     setFailedModelId("");
@@ -238,7 +291,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     <div className={`local-model-card${open ? " is-open" : ""}`}>
       <div className="local-model-head">
         <strong><Cpu size={15} /> {t.title}</strong>
-        <span className="local-model-size">{engine ? `${t.ready} · ` : ""}{model.downloadMb.toLocaleString("fa-IR")} MB</span>
+        <span className="local-model-size">{engine ? `${t.ready} · ` : busy ? `${t.loading} · ` : ""}{model.downloadMb.toLocaleString("fa-IR")} MB</span>
         <button type="button" className="local-model-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
           {open ? t.close : t.open}
         </button>
@@ -314,7 +367,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
           {needsFallback && onUseServer && <p className="local-model-size">{t.fallbackNote}</p>}
           {engine && (
             <div className="local-model-row">
-              <button type="button" className="local-model-delete" onClick={() => { setEngine(null); setOpen(false); }}>{t.stop}</button>
+              <button type="button" className="local-model-delete" onClick={() => { forgetActive(); setEngine(null); setOpen(false); }}>{t.stop}</button>
             </div>
           )}
           {engine && (

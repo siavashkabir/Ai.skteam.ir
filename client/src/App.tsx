@@ -90,15 +90,17 @@ function AuthGate() {
       const { data: profile } = await client.from("profiles").select("role").eq("id", currentSession.user.id).maybeSingle();
       if (mounted) setIsAdmin(profile?.role === "admin" || profile?.role === "super_admin");
     };
-    void client.auth.getSession().then(async ({ data }) => {
+    void client.auth.getSession().then(({ data }) => {
       if (!mounted) return;
       setSession(data.session);
-      await loadRole(data.session);
+      // Never hold the panel on the loading card for a profile query; Home reads the role too.
       setLoading(false);
-    });
+      void loadRole(data.session);
+    }).catch(() => { if (mounted) setLoading(false); });
     const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
       if (!mounted) return;
       setSession(nextSession);
+      setLoading(false);
       window.setTimeout(() => { void loadRole(nextSession); }, 0);
     });
     return () => { mounted = false; listener.subscription.unsubscribe(); };

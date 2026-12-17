@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findModel } from "./localModels";
-import { buildLocalMessages, buildModelAppConfig, createLocalEngine, isShaderFailure, localSystemPrompt, LOCAL_USER_REMINDER, type WebLlmModule } from "./localModel";
+import { activeLocalModelJson, buildLocalMessages, buildModelAppConfig, createLocalEngine, isShaderFailure, localSystemPrompt, LOCAL_USER_REMINDER, parseActiveLocalModel, type WebLlmModule } from "./localModel";
 
 const prebuilt = {
   useIndexedDBCache: false,
@@ -99,6 +99,22 @@ describe("local model answer language", () => {
     expect(localSystemPrompt("tr")).toContain("Cevap dilin Türkçe");
     expect(buildLocalMessages("en", [], "hi").at(-1)?.content).toBe("hi\n\nAnswer only in English.");
     expect(buildLocalMessages("tr", [], "merhaba").at(-1)?.content).toBe("merhaba\n\nYalnızca Türkçe yanıt ver.");
+  });
+});
+
+describe("local model tab state", () => {
+  it("round-trips the active model and context size after a tab return", () => {
+    const raw = activeLocalModelJson("Qwen2.5-0.5B-Instruct-q4f32_1-MLC", 2048);
+    expect(parseActiveLocalModel(raw)).toEqual({ modelId: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC", contextSize: 2048 });
+    expect(parseActiveLocalModel(activeLocalModelJson("Qwen2.5-0.5B-Instruct-q4f32_1-MLC", 99999))?.contextSize).toBe(4096);
+  });
+
+  it("rejects an empty, broken or unknown active model", () => {
+    expect(parseActiveLocalModel(null)).toBeNull();
+    expect(parseActiveLocalModel("")).toBeNull();
+    expect(parseActiveLocalModel("not json")).toBeNull();
+    expect(parseActiveLocalModel(JSON.stringify({ modelId: "missing-model", contextSize: 4096 }))).toBeNull();
+    expect(parseActiveLocalModel(JSON.stringify({ modelId: 12, contextSize: 4096 }))).toBeNull();
   });
 });
 

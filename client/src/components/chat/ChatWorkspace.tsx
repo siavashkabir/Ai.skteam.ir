@@ -18,6 +18,7 @@ import { shouldWarnModelChange } from "@/lib/modelWarning";
 import { useTypewriter } from "@/lib/useTypewriter";
 import { useSessionState } from "@/lib/persistentState";
 import { isNearBottom } from "@/lib/scroll";
+import { onAppResume } from "@/lib/resume";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 
 type Language = "fa" | "en" | "tr";
@@ -315,6 +316,19 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     if (!stickRef.current) return;
     box.scrollTop = box.scrollHeight;
   }, [messages, activeId, loadingMessages]);
+
+  // Returning from a tab switch or the phone menu never jumps the chat back to the top.
+  useEffect(() => {
+    return onAppResume(() => {
+      const box = scrollRef.current;
+      const id = activeIdRef.current;
+      if (!box || !id) return;
+      if (stickRef.current) { box.scrollTop = box.scrollHeight; return; }
+      let saved = 0;
+      try { saved = Number(sessionStorage.getItem(`sk-chat-scroll:${id}`)) || 0; } catch { saved = 0; }
+      if (saved > 0 && Math.abs(box.scrollTop - saved) > 2) box.scrollTop = saved;
+    });
+  }, []);
 
   // The composer grows with the text, up to a limit, then scrolls.
   useEffect(() => {

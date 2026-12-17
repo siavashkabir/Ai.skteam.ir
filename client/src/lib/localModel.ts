@@ -1,6 +1,6 @@
 /** Browser-local model: runs in the tab with WebGPU, needs no key and no credits. */
 import {
-  compatibleFallbackId, DEFAULT_CONTEXT_SIZE, DEFAULT_LOCAL_MODEL_ID, findModel, isShaderPipelineError,
+  allLocalModels, compatibleFallbackId, DEFAULT_CONTEXT_SIZE, DEFAULT_LOCAL_MODEL_ID, findModel, isShaderPipelineError,
   LOCAL_CONTEXT_KEY, safeContextSize, safeSourceBase, type LocalErrorCode, type LocalModelInfo,
 } from "./localModels";
 import { downloadModel, modelStatus, verifyStoredModel } from "./modelStore";
@@ -19,6 +19,27 @@ export type LocalSupport = {
 
 export const LOCAL_SELECTED_MODEL_KEY = "sk.local-model.selected";
 export const LOCAL_MODEL_SOURCE_STORAGE = "sk.local-model.source";
+export const LOCAL_ACTIVE_KEY = "sk-local-model-active";
+
+export type ActiveLocalModel = { modelId: string; contextSize: number };
+
+/** Reads the saved active local model of this tab, or null for an empty or bad value. */
+export function parseActiveLocalModel(raw: string | null | undefined): ActiveLocalModel | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as { modelId?: unknown; contextSize?: unknown };
+    if (!value || typeof value.modelId !== "string" || !value.modelId) return null;
+    if (!allLocalModels().some(model => model.id === value.modelId)) return null;
+    return { modelId: value.modelId, contextSize: safeContextSize(value.contextSize as number | string) };
+  } catch {
+    return null;
+  }
+}
+
+/** The stored shape of the active local model of this tab. */
+export function activeLocalModelJson(modelId: string, contextSize: number): string {
+  return JSON.stringify({ modelId, contextSize: safeContextSize(contextSize) });
+}
 
 /** Chrome on a recent desktop or Android is the safe set for WebGPU. */
 export function detectLocalSupport(): LocalSupport {
