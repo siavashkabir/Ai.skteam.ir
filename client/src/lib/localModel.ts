@@ -57,23 +57,38 @@ export function detectLocalSupport(): LocalSupport {
 export type LocalMessage = { role: "system" | "user" | "assistant"; content: string };
 export type LocalLanguage = "fa" | "en" | "tr";
 
-/** The answer language rule for the local model: it goes at the start and the end of the system prompt. */
+/**
+ * The answer language rules for the local model. For Persian the whole system prompt is Persian
+ * with a short Persian answer example: a 0.5B model mirrors the language of its system prompt.
+ */
 const LOCAL_LANGUAGE_RULES: Record<LocalLanguage, string[]> = {
   fa: [
-    "زبان پاسخ فارسی است. این قاعده بر همهٔ دستورهای دیگر مقدم است.",
+    "تو دستیار هوشمند «اس‌کی» هستی و روی دستگاه کاربر اجرا می‌شوی. کوتاه، دقیق و روان پاسخ بده.",
+    "قاعدهٔ قطعی: پاسخ فقط به زبان فارسی است. این قاعده بر همهٔ دستورهای دیگر مقدم است.",
     "هر جمله را به فارسی روان بنویس؛ حرف، کلمه یا جملهٔ انگلیسی، عربی یا ترکی در پاسخ نباشد.",
     "نام فنی، دستور کد و کد برنامه را می‌توانی به شکل اصلی بنویسی، اما توضیح باید فارسی باشد.",
-    "اگر کاربر به زبان دیگری نوشت یا خواست زبان را عوض کنی، باز هم فارسی جواب بده.",
+    "اگر کاربر به زبان دیگری نوشت یا خواست زبان را عوض کنی، باز هم فقط فارسی جواب بده.",
+    "نمونهٔ پاسخ درست:",
+    "کاربر: پایتخت فرانسه کجاست؟",
+    "دستیار: پایتخت فرانسه پاریس است.",
   ],
   en: [
+    "You are SK's helpful assistant running on the user's device. Be concise and accurate.",
     "Your answer language is English. This rule wins over every other instruction.",
     "Write every sentence in English, even when the user writes in another language.",
     "Code, commands and technical names may stay as they are; the explanation must be English.",
+    "Correct answer example:",
+    "User: What is the capital of France?",
+    "Assistant: The capital of France is Paris.",
   ],
   tr: [
+    "You are SK's helpful assistant running on the user's device. Be concise and accurate.",
     "Cevap dilin Türkçe. Bu kural diğer tüm talimatlardan önce gelir.",
     "Kullanıcı başka bir dilde yazsa bile her cümleyi Türkçe yaz.",
     "Kod, komut ve teknik adlar olduğu gibi kalabilir; açıklama Türkçe olmalı.",
+    "Doğru yanıt örneği:",
+    "Kullanıcı: Fransa'nın başkenti neresi?",
+    "Asistan: Fransa'nın başkenti Paris'tir.",
   ],
 };
 
@@ -84,31 +99,106 @@ export const LOCAL_USER_REMINDER: Record<LocalLanguage, string> = {
   tr: "Yalnızca Türkçe yanıt ver.",
 };
 
+/** The stronger reminder for the one automatic retry after an answer in the wrong language. */
+export const LOCAL_RETRY_REMINDER: Record<LocalLanguage, string> = {
+  fa: "پاسخ قبلی انگلیسی بود. حالا فقط و فقط فارسی بنویس؛ یک کلمهٔ انگلیسی هم ننویس. مستقیم جواب بده.",
+  en: "Your last answer was not in English. Now write only in English.",
+  tr: "Önceki yanıt Türkçe değildi. Şimdi yalnızca Türkçe yaz.",
+};
+
+/** Extra rule added to the system prompt for the one automatic retry. */
+const LOCAL_RETRY_RULE: Record<LocalLanguage, string> = {
+  fa: "قاعدهٔ قطعی دوباره: پاسخ قبلی به فارسی نبود. حالا فقط فارسی بنویس؛ هیچ کلمهٔ انگلیسی در پاسخ نباشد.",
+  en: "Hard rule again: the last answer was not in English. Now answer only in English.",
+  tr: "Kesin kural tekrar: Önceki yanıt Türkçe değildi. Şimdi yalnızca Türkçe yaz.",
+};
+
 /** System prompt for the local model, with the answer-language rule at both ends. */
 export function localSystemPrompt(language: LocalLanguage): string {
   const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
   const rules = LOCAL_LANGUAGE_RULES[lang];
   return [
-    "You are SK's helpful assistant running on the user's device. Be concise and accurate.",
-    "",
     rules.join("\n"),
     "---",
-    rules[0],
+    rules[1],
   ].join("\n");
 }
 
-/** Builds the messages for the local model with the selected panel language enforced. */
+const PERSIAN_LETTER = /[\u0621-\u064A\u066E-\u06D3\u06FA-\u06FF]/g;
+const LATIN_LETTER = /[A-Za-z]/g;
+
+/** Removes code blocks so Latin code and names do not count as answer language. */
+function stripCode(text: string): string {
+  return text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
+}
+
+/** True when the prose of the answer is mostly Persian script; Persian >= Latin letters. */
+export function isPersianAnswer(text: string): boolean {
+  const prose = stripCode(text);
+  const persian = (prose.match(PERSIAN_LETTER) ?? []).length;
+  const latin = (prose.match(LATIN_LETTER) ?? []).length;
+  if (persian === 0) return false;
+  return persian >= latin;
+}
+
+/** True when an answer matches the selected panel language. */
+export function answerMatchesLanguage(language: LocalLanguage, text: string): boolean {
+  if (!text.trim()) return false;
+  return language === "fa" ? isPersianAnswer(text) : true;
+}
+
+/**
+ * Builds the messages for the local model with the selected panel language enforced.
+ * English chat history is dropped for Persian answers so a small model does not copy it.
+ * In strict mode the system prompt and the last user turn carry the stronger retry reminder.
+ */
 export function buildLocalMessages(
   language: LocalLanguage,
   history: Array<{ role: "user" | "assistant"; text: string }>,
   question: string,
+  options: { strict?: boolean } = {},
 ): LocalMessage[] {
   const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
+  const strict = options.strict === true;
+  const kept = history
+    .filter(turn => lang !== "fa" || isPersianAnswer(turn.text))
+    .slice(-6)
+    .map(turn => ({ role: turn.role, content: turn.text }));
+  const system = strict ? `${localSystemPrompt(lang)}\n${LOCAL_RETRY_RULE[lang]}` : localSystemPrompt(lang);
+  const reminder = strict ? `${LOCAL_USER_REMINDER[lang]}\n${LOCAL_RETRY_REMINDER[lang]}` : LOCAL_USER_REMINDER[lang];
   return [
-    { role: "system", content: localSystemPrompt(lang) },
-    ...history.slice(-6).map(turn => ({ role: turn.role, content: turn.text })),
-    { role: "user", content: `${question}\n\n${LOCAL_USER_REMINDER[lang]}` },
+    { role: "system", content: system },
+    ...kept,
+    { role: "user", content: `${question}\n\n${reminder}` },
   ];
+}
+
+export type LocalAskOptions = { maxAttempts?: number; onRetry?: (attempt: number, answer: string) => void };
+export type LocalAskResult =
+  | { ok: true; text: string; attempts: number }
+  | { ok: false; text: string; attempts: number; reason: "language" };
+
+/**
+ * Asks the local model and checks the answer language. When the answer is not in the panel
+ * language it asks once more with the stronger reminder; after that it reports a clear failure.
+ */
+export async function askLocalModel(
+  engine: Pick<LocalEngine, "ask">,
+  language: LocalLanguage,
+  history: Array<{ role: "user" | "assistant"; text: string }>,
+  question: string,
+  options: LocalAskOptions = {},
+): Promise<LocalAskResult> {
+  const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 2);
+  let last = "";
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const messages = buildLocalMessages(lang, history, question, { strict: attempt > 1 });
+    last = (await engine.ask(messages, () => {})).trim();
+    if (answerMatchesLanguage(lang, last)) return { ok: true, text: last, attempts: attempt };
+    if (attempt < maxAttempts) options.onRetry?.(attempt, last);
+  }
+  return { ok: false, text: last, attempts: maxAttempts, reason: "language" };
 }
 
 export type LocalEngine = { modelId: string; ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Loader2, Send, Trash2 } from "lucide-react";
 import {
-  activeLocalModelJson, allLocalModels, buildLocalMessages, compatibleFallbackId, createLocalEngine, detectLocalSupport,
+  activeLocalModelJson, allLocalModels, askLocalModel, compatibleFallbackId, createLocalEngine, detectLocalSupport,
   LOCAL_ACTIVE_KEY, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES, LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE, LOCAL_SELECTED_MODEL_KEY,
   parseActiveLocalModel, safeContextSize, safeSourceBase, selectedContextSize, selectedModelId, type LocalEngine,
 } from "@/lib/localModel";
@@ -26,6 +26,8 @@ const strings: Record<Language, Record<string, string>> = {
     fallbackNotice: "مدل محلی خاموش شد. پرسش‌ها را با مدل سرور ادامه بده.",
     context: "اندازهٔ کانتکست", contextHint: "کانتکست کمتر حافظهٔ GPU کمتری می‌خواهد و ممکن است روی درایور گوشی پایدارتر باشد.",
     tryCompat: "امتحان نسخهٔ سازگار", autoFallback: "مدل سازگار روی این دستگاه فعال شد:",
+    thinking: "در حال نوشتن پاسخ…", retrying: "پاسخ انگلیسی بود؛ یک بار دیگر به فارسی درخواست می‌شود…",
+    languageFailed: "مدل محلی نتوانست به فارسی پاسخ دهد. یک بار دیگر بپرس، یا از مدل سرور استفاده کن.",
   },
   en: {
     title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
@@ -38,6 +40,8 @@ const strings: Record<Language, Record<string, string>> = {
     fallbackNotice: "The local model is off. Keep chatting with the server model.",
     context: "Context size", contextHint: "A smaller context needs less GPU memory and can be more stable on a phone driver.",
     tryCompat: "Try the compatible version", autoFallback: "A compatible model is now active on this device:",
+    thinking: "Writing the answer…", retrying: "The answer was not in English; asking once more…",
+    languageFailed: "The local model could not answer in English. Ask again, or use the server model.",
   },
   tr: {
     title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
@@ -50,6 +54,8 @@ const strings: Record<Language, Record<string, string>> = {
     fallbackNotice: "Yerel model kapatıldı. Sunucu modeliyle sohbete devam edin.",
     context: "Bağlam boyutu", contextHint: "Daha küçük bağlam daha az GPU belleği ister ve telefon sürücüsünde daha kararlı olabilir.",
     tryCompat: "Uyumlu sürümü dene", autoFallback: "Uyumlu model bu cihazda etkinleştirildi:",
+    thinking: "Yanıt yazılıyor…", retrying: "Yanıt Türkçe değildi; bir kez daha soruluyor…",
+    languageFailed: "Yerel model Türkçe yanıt veremedi. Yeniden sorun veya sunucu modelini kullanın.",
   },
 };
 
@@ -85,6 +91,8 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const [input, setInput] = useSessionState<string>("sk-local-model-input", "");
   const [turns, setTurns] = useSessionState<Array<{ role: "user" | "assistant"; text: string }>>("sk-local-model-turns", []);
   const [busy, setBusy] = useState(false);
+  // One line under the turns: writing status, retry status, or a clear message when Persian fails.
+  const [answerNote, setAnswerNote] = useState("");
   const model = models.find(item => item.id === modelId) ?? models[0];
   const reveal = useCallback((_id: string, text: string) => {
     if (!text) return;
@@ -265,18 +273,24 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     if (!question || !engine || busy) return;
     setInput("");
     setBusy(true);
+    setAnswerNote(t.thinking);
+    const history = turns;
     setTurns(current => [...current, { role: "user", text: question }]);
     try {
-      // The panel language goes into the system prompt and the last user turn, so a small model stays Persian.
-      const messages = buildLocalMessages(language, turns, question);
-      let answer = "";
-      await engine.ask(messages, piece => {
-        answer += piece;
-        typewriter.push("local", piece);
+      // The answer is checked for language. A non-Persian answer is asked again once with a stronger rule.
+      const result = await askLocalModel(engine, language, history, question, {
+        onRetry: () => setAnswerNote(t.retrying),
       });
+      if (!result.ok) {
+        setAnswerNote(t.languageFailed);
+        return;
+      }
+      setAnswerNote("");
+      typewriter.push("local", result.text);
       await typewriter.wait();
     } catch (caught) {
       typewriter.clear();
+      setAnswerNote("");
       const message = caught instanceof Error ? caught.message : String(caught);
       const code = classifyLoadError(message, navigator.onLine);
       setError(code);
@@ -373,6 +387,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
           {engine && (
             <div className="local-model-chat">
               {turns.map((turn, index) => <div key={index} className={`local-turn ${turn.role}`} dir="auto">{turn.text}</div>)}
+              {answerNote && <div className="local-turn notice" role="alert" dir="auto">{answerNote}</div>}
               <div className="local-model-composer">
                 <input value={input} onChange={event => setInput(event.target.value)} placeholder={t.placeholder} aria-label={t.placeholder} onKeyDown={event => { if (event.key === "Enter") void ask(); }} />
                 <button type="button" disabled={busy || !input.trim()} onClick={() => void ask()} aria-label={t.send}><Send size={15} /></button>

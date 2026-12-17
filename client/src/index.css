@@ -883,6 +883,7 @@ html, body { height: 100%; }
 .local-model-chat{margin-top:10px;display:grid;gap:8px;max-height:260px;overflow:auto}
 .local-turn{padding:8px 10px;border-radius:10px;font-size:13px;background:rgba(255,255,255,.05)}
 .local-turn.user{background:rgba(255,122,89,.14)}
+.local-turn.notice{background:rgba(255,122,89,.12);border:1px solid rgba(255,122,89,.35)}
 .local-model-composer{display:flex;gap:8px}
 .local-model-composer input{flex:1;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:transparent;color:inherit;padding:8px 10px}
 .local-model-composer button{border:0;border-radius:10px;background:#ff7a59;color:#12141a;padding:8px 12px;cursor:pointer}

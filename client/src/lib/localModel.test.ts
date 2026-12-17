@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findModel } from "./localModels";
-import { activeLocalModelJson, buildLocalMessages, buildModelAppConfig, createLocalEngine, isShaderFailure, localSystemPrompt, LOCAL_USER_REMINDER, parseActiveLocalModel, type WebLlmModule } from "./localModel";
+import { activeLocalModelJson, askLocalModel, buildLocalMessages, buildModelAppConfig, createLocalEngine, isPersianAnswer, isShaderFailure, localSystemPrompt, LOCAL_RETRY_REMINDER, LOCAL_USER_REMINDER, parseActiveLocalModel, type LocalMessage, type WebLlmModule } from "./localModel";
 
 const prebuilt = {
   useIndexedDBCache: false,
@@ -67,31 +67,55 @@ describe("WebLLM appConfig", () => {
 });
 
 describe("local model answer language", () => {
-  it("puts the Persian language rule at the start and end of the system prompt", () => {
+  it("writes the whole Persian system prompt in Persian with a Persian example and no Latin letters", () => {
     const prompt = localSystemPrompt("fa");
     const lines = prompt.split("\n").filter(Boolean);
-    expect(lines[0]).toBe("You are SK's helpful assistant running on the user's device. Be concise and accurate.");
-    expect(prompt).toContain("زبان پاسخ فارسی است");
-    expect(prompt).toContain("فارسی جواب بده");
-    // The rule appears twice: once in the rule block and once as the final line.
-    expect(prompt.match(/زبان پاسخ فارسی است/g)?.length).toBe(2);
-    expect(lines[lines.length - 1]).toContain("زبان پاسخ فارسی است");
+    expect(prompt).toContain("قاعدهٔ قطعی: پاسخ فقط به زبان فارسی است");
+    // The rule appears at the start and again at the end of the prompt.
+    expect(prompt.match(/قاعدهٔ قطعی: پاسخ فقط به زبان فارسی است/g)?.length).toBe(2);
+    expect(lines[lines.length - 1]).toContain("پاسخ فقط به زبان فارسی است");
+    // A short Persian answer example teaches a small model the answer language.
+    expect(prompt).toContain("نمونهٔ پاسخ درست:");
+    expect(prompt).toContain("دستیار: پایتخت فرانسه پاریس است.");
+    // No English word in the Persian system prompt, because the model copies the prompt language.
+    expect(prompt).not.toMatch(/[A-Za-z]/);
   });
 
-  it("builds messages with a system prompt, last six turns and a Persian reminder on the question", () => {
+  it("builds messages with a system prompt, last six Persian turns and a Persian reminder on the question", () => {
     const history = Array.from({ length: 8 }, (_, index) => ({
       role: index % 2 === 0 ? "user" as const : "assistant" as const,
-      text: `turn ${index}`,
+      text: `پرسش و پاسخ شمارهٔ ${index}`,
     }));
     const messages = buildLocalMessages("fa", history, "لهجهٔ لوانتین چیست؟");
     expect(messages[0].role).toBe("system");
-    expect(messages[0].content).toContain("فارسی");
+    expect(messages[0].content).toContain("پاسخ فقط به زبان فارسی است");
     expect(messages).toHaveLength(8);
-    expect(messages[1].content).toBe("turn 2");
+    expect(messages[1].content).toBe("پرسش و پاسخ شمارهٔ 2");
     expect(messages[messages.length - 1]).toEqual({
       role: "user",
       content: `لهجهٔ لوانتین چیست؟\n\n${LOCAL_USER_REMINDER.fa}`,
     });
+  });
+
+  it("drops English chat history from a Persian request so it cannot pull the answer to English", () => {
+    const history = [
+      { role: "user" as const, text: "What is the capital of France?" },
+      { role: "assistant" as const, text: "The capital of France is Paris." },
+      { role: "user" as const, text: "پایتخت آلمان کجاست؟" },
+      { role: "assistant" as const, text: "پایتخت آلمان برلین است." },
+    ];
+    const messages = buildLocalMessages("fa", history, "ژاپن چطور؟");
+    const contents = messages.map(message => message.content);
+    expect(contents).not.toContain("What is the capital of France?");
+    expect(contents).not.toContain("The capital of France is Paris.");
+    expect(contents).toContain("پایتخت آلمان کجاست؟");
+    expect(contents).toContain("پایتخت آلمان برلین است.");
+  });
+
+  it("adds the stronger retry rule in strict mode", () => {
+    const messages = buildLocalMessages("fa", [], "سلام", { strict: true });
+    expect(messages[0].content).toContain("پاسخ قبلی به فارسی نبود");
+    expect(messages[messages.length - 1].content).toContain(LOCAL_RETRY_REMINDER.fa);
   });
 
   it("uses English and Turkish rules for the other panel languages", () => {
@@ -99,6 +123,69 @@ describe("local model answer language", () => {
     expect(localSystemPrompt("tr")).toContain("Cevap dilin Türkçe");
     expect(buildLocalMessages("en", [], "hi").at(-1)?.content).toBe("hi\n\nAnswer only in English.");
     expect(buildLocalMessages("tr", [], "merhaba").at(-1)?.content).toBe("merhaba\n\nYalnızca Türkçe yanıt ver.");
+  });
+});
+
+describe("local answer language check and automatic retry", () => {
+  it("detects Persian answers and ignores Latin code inside Persian prose", () => {
+    expect(isPersianAnswer("پایتخت فرانسه پاریس است.")).toBe(true);
+    expect(isPersianAnswer("The capital of France is Paris.")).toBe(false);
+    expect(isPersianAnswer("پایتخت فرانسه پاریس است.\n```\nconst capital = 'Paris';\n```")).toBe(true);
+    expect(isPersianAnswer("```\nonly code here\n```")).toBe(false);
+    expect(isPersianAnswer("")).toBe(false);
+  });
+
+  it("accepts a Persian answer on the first try without a retry", async () => {
+    const calls: LocalMessage[][] = [];
+    const engine = {
+      async ask(messages: LocalMessage[]) {
+        calls.push(messages);
+        return "پاریس پایتخت فرانسه است.";
+      },
+    };
+    let retries = 0;
+    const result = await askLocalModel(engine, "fa", [], "پایتخت فرانسه کجاست؟", { onRetry: () => { retries += 1; } });
+    expect(result).toEqual({ ok: true, text: "پاریس پایتخت فرانسه است.", attempts: 1 });
+    expect(calls).toHaveLength(1);
+    expect(retries).toBe(0);
+  });
+
+  it("asks once more with the stronger Persian rule when the first answer is English", async () => {
+    const calls: LocalMessage[][] = [];
+    const answers = ["The capital of France is Paris.", "پایتخت فرانسه پاریس است."];
+    const engine = {
+      async ask(messages: LocalMessage[]) {
+        calls.push(messages);
+        return answers[calls.length - 1];
+      },
+    };
+    const retried: number[] = [];
+    const result = await askLocalModel(engine, "fa", [{ role: "assistant", text: "The capital is Paris." }], "پایتخت فرانسه کجاست؟", {
+      onRetry: attempt => retried.push(attempt),
+    });
+    expect(result).toEqual({ ok: true, text: "پایتخت فرانسه پاریس است.", attempts: 2 });
+    expect(calls).toHaveLength(2);
+    expect(retried).toEqual([1]);
+    // The retry carries the stronger rule in the system prompt and in the last user turn.
+    expect(calls[1][0].content).toContain("پاسخ قبلی به فارسی نبود");
+    expect(calls[1][calls[1].length - 1].content).toContain(LOCAL_RETRY_REMINDER.fa);
+    // The English history turn is not sent at all.
+    expect(calls[0].some(message => message.content === "The capital is Paris.")).toBe(false);
+  });
+
+  it("stops after one retry and reports a failed language check when both answers are English", async () => {
+    const calls: LocalMessage[][] = [];
+    const engine = {
+      async ask(messages: LocalMessage[]) {
+        calls.push(messages);
+        return "Sorry, I can only answer in English.";
+      },
+    };
+    const result = await askLocalModel(engine, "fa", [], "سلام", {});
+    expect(result.ok).toBe(false);
+    expect(result.attempts).toBe(2);
+    expect(result.reason).toBe("language");
+    expect(calls).toHaveLength(2);
   });
 });
 
