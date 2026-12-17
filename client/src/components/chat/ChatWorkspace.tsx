@@ -171,6 +171,8 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<PendingFile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  // A neutral note when the member switches from the local model to the server model.
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
   // Set when the last upload failed: the same files stay in the list, so one tap tries again.
   const [retryAction, setRetryAction] = useState<null | (() => void)>(null);
   // The panel warns only when the admin default model changed between two answers of this chat.
@@ -786,7 +788,13 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         </div>
 
         <div className="skc-composer-wrap">
-          <LocalModelPanel language={language} onUseServer={message => { setNotice(message); textareaRef.current?.focus(); }} />
+          <LocalModelPanel language={language} onUseServer={message => { setLocalNotice(message); setNotice(null); setRetryAction(null); textareaRef.current?.focus(); }} />
+          {localNotice && (
+            <div className="skc-notice" role="status">
+              <span dir="auto">{localNotice}</span>
+              <button aria-label={t("close")} onClick={() => setLocalNotice(null)}><X size={13} /></button>
+            </div>
+          )}
           {notice && (
             <div className="skc-notice is-error" role="alert">
               <span dir="auto">{notice}</span>

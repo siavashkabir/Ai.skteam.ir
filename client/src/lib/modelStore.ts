@@ -110,10 +110,22 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   // The source that answered last; every later request tries it first.
   let active = sources[0];
 
+  /** Reads the machine error code from a JSON error answer, without hiding the HTTP status. */
+  const errorCode = async (response: Response): Promise<string> => {
+    try {
+      const text = await response.text();
+      const data = JSON.parse(text) as { error?: unknown };
+      if (data && typeof data.error === "string" && data.error.trim()) return data.error.trim().toUpperCase();
+    } catch { /* not a JSON error body */ }
+    return `HTTP_${response.status}`;
+  };
+
   /** Fetches one path, trying each source in turn. A wrong answer (HTML, bad length) moves on. */
   const fetchFromSources = async (path: string, range: { start: number; end: number } | null): Promise<{ response: Response; source: string }> => {
     const order = [active, ...sources.filter(item => item !== active)];
     let lastError = "MODEL_SOURCE_UNREACHABLE";
+    // A real answer from the server (404 missing file, 403 denied) beats a later network failure.
+    let definite = "";
     for (const source of order) {
       try {
         const response = await fetch(`${modelBaseUrlFor(model, source)}${path}`, {
@@ -124,20 +136,30 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
         // A mirror that answers with an HTML error page is not a model file.
         if (type.includes("text/html")) { lastError = "MODEL_SOURCE_HTML"; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
         if (range) {
-          if (response.status !== 206 && response.status !== 200) { lastError = `HTTP_${response.status}`; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
+          if (response.status !== 206 && response.status !== 200) {
+            const code = await errorCode(response);
+            lastError = code;
+            if (!code.startsWith("HTTP_") || response.status === 404 || response.status === 403) definite ||= code;
+            continue;
+          }
           if (response.status === 206) {
             const expected = range.end - range.start + 1;
             const length = Number(response.headers.get("content-length") ?? expected);
             if (Number.isFinite(length) && length > 0 && length !== expected) { lastError = "MODEL_RANGE_MISMATCH"; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
           }
-        } else if (!response.ok) { lastError = `HTTP_${response.status}`; try { await response.body?.cancel(); } catch { /* ignore */ } continue; }
+        } else if (!response.ok) {
+          const code = await errorCode(response);
+          lastError = code;
+          if (!code.startsWith("HTTP_") || response.status === 404 || response.status === 403) definite ||= code;
+          continue;
+        }
         active = source;
         return { response, source };
       } catch {
         lastError = "MODEL_SOURCE_UNREACHABLE";
       }
     }
-    throw new Error(lastError);
+    throw new Error(definite || lastError);
   };
 
   const previous = await readManifest(modelId);

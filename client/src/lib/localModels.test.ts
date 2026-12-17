@@ -46,6 +46,10 @@ describe("download source", () => {
     expect(safeSourceBase("")).toBe("https://ai.skteam.ir/api/local-model");
     expect(safeSourceBase("http://insecure.example.com")).toBe("https://ai.skteam.ir/api/local-model");
     expect(safeSourceBase("https://models.example.com/")).toBe("https://models.example.com");
+    expect(safeSourceBase("https://ai.skteam.ir/api/local-model/mlc-ai/x/resolve/main/?url=https://huggingface.co/x"))
+      .toBe("https://ai.skteam.ir/api/local-model");
+    expect(safeSourceBase("https://ai.skteam.ir/api/local-model?url=https://huggingface.co/x"))
+      .toBe("https://ai.skteam.ir/api/local-model");
   });
 });
 
@@ -56,6 +60,10 @@ describe("local errors", () => {
     expect(classifyLoadError("x", false)).toBe("offline");
     expect(classifyLoadError("MODEL_INCOMPLETE")).toBe("incomplete");
     expect(classifyLoadError("MODEL_SOURCE_UNREACHABLE")).toBe("source");
+    expect(classifyLoadError("MODEL_FILE_NOT_FOUND")).toBe("not-found");
+    expect(classifyLoadError("HTTP_404")).toBe("not-found");
+    expect(classifyLoadError("MODEL_SOURCE_DENIED")).toBe("denied");
+    expect(classifyLoadError("MODEL_PATH_NOT_ALLOWED")).toBe("denied");
     expect(classifyLoadError("no adapter found for WebGPU")).toBe("no-webgpu");
     for (const sentence of Object.values(LOCAL_ERROR_FA)) expect(sentence).toMatch(/[\u0600-\u06FF]/);
   });

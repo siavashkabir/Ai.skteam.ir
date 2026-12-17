@@ -89,7 +89,9 @@ export function safeSourceBase(custom: string | null | undefined): string {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password) return DEFAULT_MODEL_SOURCE;
-    return url.toString().replace(/\/+$/, "");
+    // A saved proxy URL with a model path or query is cut back to the proxy root.
+    if (url.origin === new URL(DEFAULT_MODEL_SOURCE).origin && url.pathname.startsWith("/api/local-model")) return DEFAULT_MODEL_SOURCE;
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
   } catch { return DEFAULT_MODEL_SOURCE; }
 }
 
@@ -97,12 +99,8 @@ export function safeSourceBase(custom: string | null | undefined): string {
 export function sourceCandidates(custom?: string | null): string[] {
   const list: string[] = [];
   const value = (custom ?? "").trim();
-  if (value) {
-    try {
-      const url = new URL(value);
-      if (url.protocol === "https:" && !url.username && !url.password) list.push(url.toString().replace(/\/+$/, ""));
-    } catch { /* an invalid custom URL is ignored, not trusted */ }
-  }
+  // An invalid custom URL becomes the default proxy, so it is never trusted or duplicated.
+  if (value) list.push(safeSourceBase(value));
   for (const base of MODEL_SOURCES) if (!list.includes(base)) list.push(base);
   return list;
 }
@@ -151,7 +149,7 @@ export function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(0)} مگابایت`;
 }
 
-export type LocalErrorCode = "low-memory" | "no-webgpu" | "unsupported" | "offline" | "incomplete" | "source" | "model-lib" | "shader" | "quota" | "unknown";
+export type LocalErrorCode = "low-memory" | "no-webgpu" | "unsupported" | "offline" | "incomplete" | "source" | "not-found" | "denied" | "model-lib" | "shader" | "quota" | "unknown";
 
 /** A Persian sentence for every failure the member can hit. */
 export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
@@ -161,6 +159,8 @@ export const LOCAL_ERROR_FA: Record<LocalErrorCode, string> = {
   offline: "اینترنت قطع شد. فایل‌های دانلودشده ذخیره شده‌اند؛ با «ادامهٔ دانلود» از همان جا ادامه بده.",
   incomplete: "فایل مدل ناقص است. «ادامهٔ دانلود» را بزن تا بقیه بیاید؛ اگر باز نشد، «از نو» را بزن.",
   source: "منبع دانلود در دسترس نیست یا فایل مدل را نمی‌دهد. منبع دیگری در کادر «منبع دانلود» بنویس یا بعداً دوباره امتحان کن.",
+  "not-found": "فایل مدل در منبع پیدا نشد (۴۰۴). نام مدل یا آدرس منبع را بررسی کن.",
+  denied: "منبع دانلود این فایل را نداد (۴۰۳) یا آدرس آن مجاز نیست.",
   "model-lib": "کتابخانهٔ اجرای این مدل (فایل wasm) در مخزن نبود و مدل آماده‌ای با همین نام پیدا نشد؛ مخزن دیگری را امتحان کن.",
   shader: "کامپایل شیدر GPU شکست خورد. مدل دانلودشده پاک نشد؛ یک بار دیگر امتحان کن یا مرورگر را به‌روز کن.",
   quota: "فضای ذخیره‌سازی مرورگر پر است. یک مدل را حذف کن و دوباره امتحان کن.",
@@ -177,6 +177,8 @@ export function classifyLoadError(message: string, online = true): LocalErrorCod
   if (text.includes("quota") || text.includes("storage")) return "quota";
   if (text.includes("webgpu") || text.includes("adapter")) return "no-webgpu";
   if (text.includes("incomplete") || text.includes("unexpected end") || text.includes("invalid chunk")) return "incomplete";
+  if (text.includes("model_file_not_found") || text.includes("http_404")) return "not-found";
+  if (text.includes("model_source_denied") || text.includes("model_path_not_allowed") || text.includes("model_path_required") || text.includes("http_401") || text.includes("http_403")) return "denied";
   if (text.includes("model_source") || text.includes("model_no_range") || text.includes("model_range") || text.includes("model_size") || text.includes("http_") || text.includes("failed to fetch") || text.includes("dynamically imported") || text.includes("network")) return "source";
   return "unknown";
 }

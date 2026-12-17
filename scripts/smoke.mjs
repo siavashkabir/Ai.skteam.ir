@@ -471,6 +471,25 @@ async function main() {
       : `پروکسی مدل جواب درست نداد (HTTP ${response.status}، ${bytes} بایت، نوع ${type || "نامشخص"}، range ${range || "ندارد"}).` };
   });
 
+  await run("پروکسی مدل با شناسه و url: config و وزن Range", async () => {
+    const configUrl = `${BASE}/api/local-model?url=${encodeURIComponent("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json")}`;
+    const config = await fetch(configUrl, { headers: { "User-Agent": BROWSER_UA }, signal: timeoutSignal(60000) });
+    const configType = String(config.headers.get("content-type") ?? "");
+    const configBytes = config.ok ? (await config.arrayBuffer()).byteLength : 0;
+    const weightUrl = `${BASE}/api/local-model/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/params_shard_0.bin`;
+    const weight = await fetch(weightUrl, { headers: { "User-Agent": BROWSER_UA, Range: "bytes=0-1023" }, signal: timeoutSignal(60000) });
+    const range = String(weight.headers.get("content-range") ?? "");
+    const weightBytes = weight.ok ? (await weight.arrayBuffer()).byteLength : 0;
+    const missing = await fetch(`${BASE}/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/missing-file.bin`, { headers: { "User-Agent": BROWSER_UA }, signal: timeoutSignal(30000) });
+    const missingError = missing.ok ? "" : String((missing.json?.error) ?? "");
+    const ok = config.status === 200 && configBytes > 0 && !configType.includes("text/html")
+      && (weight.status === 206 || weight.status === 200) && weightBytes === 1024 && /bytes 0-1023\/\d+/.test(range)
+      && missing.status === 404;
+    return { ok, persisted: ok, reason: ok
+      ? `config.json با ${config.status} و ${configBytes} بایت برگشت؛ وزن با ${weight.status}، ${weightBytes} بایت و ${range} برگشت؛ فایل ناموجود 404 داد.`
+      : `config ${config.status} (${configBytes} بایت، نوع ${configType || "نامشخص"})؛ وزن ${weight.status} (${weightBytes} بایت، range ${range || "ندارد"})؛ فایل ناموجود ${missing.status} ${missingError}.` };
+  });
+
   await run("جستجوی خودکار مدل سبک در گیت‌هاب", async () => {
     if (!memberToken) return { ok: false, reason: "نشست عضو نیست." };
     const result = await api("/api/local-models/github-search?q=Qwen%20MLC", { token: memberToken, timeoutMs: 60000 });

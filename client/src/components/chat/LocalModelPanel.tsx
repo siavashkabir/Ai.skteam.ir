@@ -22,6 +22,7 @@ const strings: Record<Language, Record<string, string>> = {
     failed: "بارگذاری مدل محلی انجام نشد. دوباره امتحان کن.", installed: "نصب‌شده", incomplete: "ناقص",
     source: "منبع دانلود", sourceHint: "پیش‌فرض پروکسی عمومی خود پنل است که از داخل ایران در دسترس است. آدرس https دلخواه هم می‌پذیرد.",
     useServer: "ادامه با مدل سرور", fallbackNote: "اگر مدل محلی بارگذاری نشد، پرسش‌ها را با مدل سرور ادامه بده؛ نیازی به تلاش دوباره نیست.",
+    fallbackNotice: "مدل محلی خاموش شد. پرسش‌ها را با مدل سرور ادامه بده.",
   },
   en: {
     title: "Model on this device", lead: "Answers run in this browser with WebGPU. No key, no credits.",
@@ -31,6 +32,7 @@ const strings: Record<Language, Record<string, string>> = {
     failed: "The local model did not load. Try again.", installed: "Installed", incomplete: "Incomplete",
     source: "Download source", sourceHint: "The default is the panel's public proxy, reachable from Iran; any https address also works.",
     useServer: "Continue with the server model", fallbackNote: "If the local model does not load, keep chatting with the server model.",
+    fallbackNotice: "The local model is off. Keep chatting with the server model.",
   },
   tr: {
     title: "Cihazdaki model", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir.", start: "Başlat",
@@ -40,6 +42,7 @@ const strings: Record<Language, Record<string, string>> = {
     failed: "Yerel model yüklenemedi. Yeniden deneyin.", installed: "Kurulu", incomplete: "Eksik",
     source: "İndirme kaynağı", sourceHint: "Varsayılan, panelin İran'dan erişilebilen genel proxy'sidir; herhangi bir https adresi de olur.",
     useServer: "Sunucu modeliyle devam et", fallbackNote: "Yerel model yüklenmezse sunucu modeliyle sohbete devam edin.",
+    fallbackNotice: "Yerel model kapatıldı. Sunucu modeliyle sohbete devam edin.",
   },
 };
 
@@ -61,6 +64,8 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const [engine, setEngine] = useState<LocalEngine | null>(null);
   const [progress, setProgress] = useState<{ percent: number; text: string } | null>(null);
   const [error, setError] = useState<LocalErrorCode | null>(null);
+  // The real machine error (for example MODEL_FILE_NOT_FOUND or HTTP_403), shown beside the sentence.
+  const [errorDetail, setErrorDetail] = useState("");
   const [needsFallback, setNeedsFallback] = useState(false);
   // The box is never empty: without a saved choice it shows the reachable default source.
   const [source, setSource] = useState(() => {
@@ -92,15 +97,17 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     return () => window.removeEventListener("sk-local-models-changed", sync);
   }, []);
 
-  const fallbackToServer = (code: LocalErrorCode | null) => {
-    const reason = code ? LOCAL_ERROR_FA[code] : LOCAL_ERROR_FA.unsupported;
+  const fallbackToServer = (_code: LocalErrorCode | null) => {
     setOpen(false);
     setEngine(null);
-    onUseServer?.(`${reason} از مدل سرور استفاده کن.`);
+    setError(null);
+    setErrorDetail("");
+    onUseServer?.(t.fallbackNotice);
   };
 
   const start = async () => {
     setError(null);
+    setErrorDetail("");
     setNeedsFallback(false);
     setBusy(true);
     setProgress({ percent: 0, text: t.loading });
@@ -110,10 +117,11 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       await refresh();
     } catch (caught) {
       setProgress(null);
-      const code = classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine);
+      const message = caught instanceof Error ? caught.message : String(caught);
+      const code = classifyLoadError(message, navigator.onLine);
       setError(code);
+      setErrorDetail(message);
       setNeedsFallback(true);
-      onUseServer?.(`${LOCAL_ERROR_FA[code]} پرسش را با مدل سرور ادامه بده.`);
     } finally {
       setBusy(false);
     }
@@ -125,6 +133,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     setInstalled(null);
     setEngine(null);
     setError(null);
+    setErrorDetail("");
   };
 
   // "از نو": delete the stored chunks and start a clean download.
@@ -138,6 +147,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
     localStorage.setItem(LOCAL_SELECTED_MODEL_KEY, id);
     setEngine(null);
     setError(null);
+    setErrorDetail("");
   };
 
   const saveSource = (value: string) => {
@@ -179,10 +189,11 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       await typewriter.wait();
     } catch (caught) {
       typewriter.clear();
-      const code = classifyLoadError(caught instanceof Error ? caught.message : String(caught), navigator.onLine);
+      const message = caught instanceof Error ? caught.message : String(caught);
+      const code = classifyLoadError(message, navigator.onLine);
       setError(code);
+      setErrorDetail(message);
       setNeedsFallback(true);
-      onUseServer?.(`${LOCAL_ERROR_FA[code]} پرسش را با مدل سرور ادامه بده.`);
     } finally {
       setBusy(false);
     }
@@ -242,6 +253,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
           {error && (
             <div className="local-model-error" role="alert">
               <p>{LOCAL_ERROR_TEXT[error]}</p>
+              {errorDetail && <code dir="ltr">{errorDetail}</code>}
               <button type="button" className="local-model-start" onClick={() => fallbackToServer(error)}>{t.useServer}</button>
             </div>
           )}

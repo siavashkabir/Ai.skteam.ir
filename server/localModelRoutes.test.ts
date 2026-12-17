@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { localModelTarget } from "./localModelRoutes";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { allowedHfUrl, localModelTarget } from "./localModelRoutes";
+import { app } from "./worker";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("local model proxy target", () => {
   it("maps an MLC HuggingFace path to huggingface.co", () => {
@@ -7,7 +10,28 @@ describe("local model proxy target", () => {
       .toBe("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/ndarray-cache.json");
   });
 
-  it("maps a GitHub MLC path to raw.githubusercontent.com", () => {
+  it("maps a bare known WebLLM model id to the mlc-ai repo", () => {
+    expect(localModelTarget("Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json"))
+      .toBe("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json");
+    expect(localModelTarget("Llama-3.2-1B-Instruct-q4f16_1-MLC/resolve/main/tokenizer.json"))
+      .toBe("https://huggingface.co/mlc-ai/Llama-3.2-1B-Instruct-q4f16_1-MLC/resolve/main/tokenizer.json");
+  });
+
+  it("accepts an allowed ?url= for Qwen base config and mlc-ai model files", () => {
+    expect(localModelTarget("", "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json"))
+      .toBe("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json");
+    expect(allowedHfUrl("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/ndarray-cache.json"))
+      .toBe("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/ndarray-cache.json");
+  });
+
+  it("refuses other hosts, other orgs and foreign URLs", () => {
+    expect(allowedHfUrl("https://example.com/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json")).toBeNull();
+    expect(allowedHfUrl("http://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json")).toBeNull();
+    expect(allowedHfUrl("https://huggingface.co/evil/secret/resolve/main/config.json")).toBeNull();
+    expect(localModelTarget("", "https://evil.test/secret")).toBeNull();
+  });
+
+  it("maps a GitHub MLC path to media.githubusercontent.com", () => {
     expect(localModelTarget("gh/b/Qwen-0.5B-MLC/resolve/main/libs/qwen-webgpu.wasm"))
       .toBe("https://media.githubusercontent.com/media/b/Qwen-0.5B-MLC/main/libs/qwen-webgpu.wasm");
   });
@@ -19,11 +43,6 @@ describe("local model proxy target", () => {
     expect(localModelTarget("gh/b/Qwen-0.5B-MLC/resolve/main/")).toBeNull();
   });
 });
-
-import { afterEach, vi } from "vitest";
-import { app } from "./worker";
-
-afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("local model proxy route", () => {
   it("streams a 206 range answer and keeps content-range", async () => {
@@ -41,11 +60,40 @@ describe("local model proxy route", () => {
     expect(String(upstream.mock.calls[0][0])).toBe("https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/ndarray-cache.json");
   });
 
+  it("serves the ?url= form for the Qwen config file", async () => {
+    const upstream = vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", upstream);
+    const response = await app.request("https://ai.skteam.ir/api/local-model?url=https%3A%2F%2Fhuggingface.co%2FQwen%2FQwen2.5-0.5B-Instruct%2Fresolve%2Fmain%2Fconfig.json");
+    expect(response.status).toBe(200);
+    expect(String(upstream.mock.calls[0][0])).toBe("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/config.json");
+  });
+
   it("refuses an unsafe path before calling upstream", async () => {
     const upstream = vi.fn();
     vi.stubGlobal("fetch", upstream);
     const response = await app.request("https://ai.skteam.ir/api/local-model/other-org/secret/resolve/main/key");
     expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("MODEL_PATH_NOT_ALLOWED");
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("asks for a model path when the proxy route is called bare", async () => {
+    const response = await app.request("https://ai.skteam.ir/api/local-model");
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("MODEL_PATH_REQUIRED");
+  });
+
+  it("reports a missing upstream file as 404, not a generic failure", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Entry not found", { status: 404 })));
+    const response = await app.request("https://ai.skteam.ir/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/missing.bin");
+    expect(response.status).toBe(404);
+    expect((await response.json()).error).toBe("MODEL_FILE_NOT_FOUND");
+  });
+
+  it("reports denied upstream access as 403", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Forbidden", { status: 403 })));
+    const response = await app.request("https://ai.skteam.ir/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/x.bin");
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe("MODEL_SOURCE_DENIED");
   });
 });
