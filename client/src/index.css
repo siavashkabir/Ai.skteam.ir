@@ -1872,3 +1872,32 @@ html, body { max-width: 100%; overflow-x: clip; }
 .admin-panel p, .admin-panel span, .admin-panel small, .settings-panel p, .settings-panel span, .settings-panel small, .card p, .skc-notice > span, .skc-model-change > span, .local-model-card p, .local-model-card label, .local-model-card code { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
 .skc-notice { flex-wrap: wrap; }
 .skc-notice > span, .skc-model-change > span { min-width: 0; flex: 1 1 220px; }
+
+/* ---- Owner-only unrestricted model list (chat sidebar) ------------------------------------- */
+.unrestricted-panel { display: grid; gap: 10px; padding: 4px 2px 10px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.unrestricted-panel.is-hidden, .unrestricted-panel[hidden] { display: none; }
+.unrestricted-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.unrestricted-head strong { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; min-width: 0; }
+.unrestricted-check { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; border-radius: 10px; padding: 6px 10px; font-size: 12px; cursor: pointer; white-space: normal; }
+.unrestricted-check:disabled { opacity: .55; cursor: default; }
+.unrestricted-lead, .unrestricted-auto, .unrestricted-note, .unrestricted-empty { margin: 0; font-size: 11.5px; opacity: .72; line-height: 1.7; }
+.unrestricted-auto { opacity: .55; }
+.unrestricted-note.is-error { color: #ff8b8b; opacity: 1; }
+.unrestricted-list { display: grid; gap: 10px; min-width: 0; max-width: 100%; }
+.unrestricted-summary { display: flex; gap: 6px; flex-wrap: wrap; }
+.unrestricted-chip { border-radius: 999px; padding: 3px 9px; font-size: 11px; border: 1px solid rgba(255,255,255,.14); }
+.unrestricted-chip.is-unrestricted { background: rgba(105,213,165,.14); border-color: rgba(105,213,165,.4); }
+.unrestricted-chip.is-restricted { background: rgba(255,122,89,.14); border-color: rgba(255,122,89,.4); }
+.unrestricted-chip.is-unknown { background: rgba(255,255,255,.06); }
+.unrestricted-section { display: grid; gap: 6px; min-width: 0; max-width: 100%; }
+.unrestricted-section h4 { margin: 0; font-size: 12px; display: flex; align-items: center; gap: 5px; }
+.unrestricted-section h4 small { opacity: .65; font-weight: 400; }
+.unrestricted-item { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03); min-width: 0; max-width: 100%; }
+.unrestricted-item.is-unrestricted { border-color: rgba(105,213,165,.35); }
+.unrestricted-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.unrestricted-item-top strong { font-size: 12px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.unrestricted-item small { font-size: 10.5px; opacity: .72; overflow-wrap: anywhere; word-break: break-word; }
+.unrestricted-badge { border-radius: 999px; padding: 2px 8px; font-size: 10.5px; border: 1px solid rgba(255,255,255,.16); white-space: normal; }
+.unrestricted-badge.is-unrestricted { background: rgba(105,213,165,.16); border-color: rgba(105,213,165,.45); }
+.unrestricted-badge.is-restricted { background: rgba(255,122,89,.16); border-color: rgba(255,122,89,.45); }
+.unrestricted-sample { opacity: .55 !important; font-style: italic; }

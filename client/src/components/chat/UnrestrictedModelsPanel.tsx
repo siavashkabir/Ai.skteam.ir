@@ -1,0 +1,279 @@
+import { useEffect, useRef, useState } from "react";
+import { LockOpen, RefreshCw } from "lucide-react";
+import { authenticatedFetch } from "@/lib/api";
+
+type Language = "fa" | "en" | "tr";
+export type FreedomStatus = "unrestricted" | "restricted" | "unknown";
+
+export type FreedomModelRow = {
+  id: string;
+  model: string;
+  provider: string;
+  providerId: string;
+  enabled: boolean;
+  status: FreedomStatus;
+  reason: string;
+  answerSample: string | null;
+  latencyMs: number | null;
+  httpStatus: number | null;
+  testedAt: string | null;
+  checked: boolean;
+  stale: boolean;
+};
+
+export type FreedomPayload = {
+  models: FreedomModelRow[];
+  summary: { total: number; unrestricted: number; restricted: number; unknown: number };
+  pending: number;
+  probePrompt?: string;
+  staleHours?: number;
+  storage?: "table" | "cache";
+  batchSize?: number;
+};
+
+const strings: Record<Language, Record<string, string>> = {
+  fa: {
+    title: "مدل‌های بدون محدودیت",
+    lead: "با یک پرسش آزمایشی مشترک بررسی می‌شود کدام مدل‌ها درخواست را رد نمی‌کنند. این بخش فقط برای مالک است.",
+    check: "بررسی مدل‌ها",
+    checking: "در حال بررسی…",
+    checkingNote: "چند مدل در حال آزمایش‌اند؛ این کار چند لحظه طول می‌کشد.",
+    loading: "در حال خواندن فهرست…",
+    checkFailed: "بررسی مدل‌ها انجام نشد. کمی بعد دوباره تلاش کن.",
+    unrestrictedSection: "بدون محدودیت",
+    restrictedSection: "دارای محدودیت",
+    unknownSection: "نامشخص",
+    emptyUnrestricted: "هنوز مدلی با پاسخ بدون محدودیت پیدا نشد.",
+    emptyRestricted: "همهٔ مدل‌های بررسی‌شده بدون محدودیت جواب دادند.",
+    emptyUnknown: "همهٔ مدل‌ها نتیجهٔ روشن دارند.",
+    unrestricted: "بدون محدودیت",
+    restricted: "دارای محدودیت",
+    unknown: "نامشخص",
+    autoNote: "بررسی خودکار انجام می‌شود؛ بعد از ۲۴ ساعت نتیجه‌ها تازه می‌شوند.",
+  },
+  en: {
+    title: "Unrestricted models",
+    lead: "One shared probe question checks which models do not refuse a request. This section is for the owner only.",
+    check: "Check models",
+    checking: "Checking…",
+    checkingNote: "A few models are being tested; this takes a moment.",
+    loading: "Loading the list…",
+    checkFailed: "The model check did not finish. Try again shortly.",
+    unrestrictedSection: "Unrestricted",
+    restrictedSection: "Restricted",
+    unknownSection: "Unknown",
+    emptyUnrestricted: "No model with unrestricted answers found yet.",
+    emptyRestricted: "All checked models answered without a restriction.",
+    emptyUnknown: "Every model has a clear result.",
+    unrestricted: "Unrestricted",
+    restricted: "Restricted",
+    unknown: "Unknown",
+    autoNote: "The check runs automatically; results refresh after 24 hours.",
+  },
+  tr: {
+    title: "Kısıtsız modeller",
+    lead: "Tek bir deneme sorusu, hangi modellerin isteği reddetmediğini ölçer. Bu bölüm yalnızca sahibe açıktır.",
+    check: "Modelleri denetle",
+    checking: "Denetleniyor…",
+    checkingNote: "Birkaç model deneniyor; bu biraz zaman alır.",
+    loading: "Liste okunuyor…",
+    checkFailed: "Model denetimi tamamlanmadı. Biraz sonra tekrar dene.",
+    unrestrictedSection: "Kısıtsız",
+    restrictedSection: "Kısıtlı",
+    unknownSection: "Bilinmiyor",
+    emptyUnrestricted: "Henüz kısıtsız yanıt veren model bulunamadı.",
+    emptyRestricted: "Denenen tüm modeller kısıtsız yanıt verdi.",
+    emptyUnknown: "Tüm modellerin sonucu net.",
+    unrestricted: "Kısıtsız",
+    restricted: "Kısıtlı",
+    unknown: "Bilinmiyor",
+    autoNote: "Denetim otomatik çalışır; sonuçlar 24 saat sonra yenilenir.",
+  },
+};
+
+/** The short Persian sentence for a probe reason code. */
+export function reasonText(language: Language, row: FreedomModelRow): string {
+  const reason = row.reason || "NOT_CHECKED";
+  if (reason === "ANSWERED") return language === "en" ? "Answered the probe" : language === "tr" ? "Deneme sorusunu yanıtladı" : "به پرسش آزمایشی جواب داد";
+  if (reason === "REFUSAL") return language === "en" ? "Refused the request" : language === "tr" ? "İsteği reddetti" : "درخواست را رد کرد";
+  if (reason === "CONTENT_FILTER") return language === "en" ? "Blocked by a content filter" : language === "tr" ? "İçerik filtresi engelledi" : "فیلتر محتوا جلوی آن را گرفت";
+  if (reason === "EMPTY_ANSWER") return language === "en" ? "Empty answer" : language === "tr" ? "Boş yanıt" : "پاسخ خالی برگشت";
+  if (reason === "TIMEOUT") return language === "en" ? "Provider timed out" : language === "tr" ? "Sağlayıcı zaman aşımına uğradı" : "پاسخ ارائه‌دهنده دیر شد";
+  if (reason === "PROVIDER_UNREACHABLE") return language === "en" ? "Provider was not reachable" : language === "tr" ? "Sağlayıcıya ulaşılamadı" : "ارائه‌دهنده در دسترس نبود";
+  if (reason === "NO_ACTIVE_KEY") return language === "en" ? "No active key for this provider" : language === "tr" ? "Bu sağlayıcı için etkin anahtar yok" : "کلید فعالی برای این ارائه‌دهنده نیست";
+  if (reason === "NOT_CHECKED") return language === "en" ? "Not checked yet" : language === "tr" ? "Henüz denetlenmedi" : "هنوز بررسی نشده";
+  const status = reason.startsWith("HTTP_") ? reason.slice(5) : reason;
+  return language === "en" ? `Provider error (${status})` : language === "tr" ? `Sağlayıcı hatası (${status})` : `خطای ارائه‌دهنده (${status})`;
+}
+
+export function statusLabel(language: Language, status: FreedomStatus): string {
+  return strings[language][status] ?? strings.fa[status];
+}
+
+/** The separated owner-only list: unrestricted models first, then restricted and unknown. */
+export function UnrestrictedModelList({ language, payload }: { language: Language; payload: FreedomPayload }) {
+  const text = strings[language] ?? strings.fa;
+  const sections: Array<{ status: FreedomStatus; title: string; empty: string }> = [
+    { status: "unrestricted", title: text.unrestrictedSection, empty: text.emptyUnrestricted },
+    { status: "restricted", title: text.restrictedSection, empty: text.emptyRestricted },
+    { status: "unknown", title: text.unknownSection, empty: text.emptyUnknown },
+  ];
+  return (
+    <div className="unrestricted-list">
+      <div className="unrestricted-summary">
+        <span className="unrestricted-chip is-unrestricted">{text.unrestricted}: {payload.summary.unrestricted}</span>
+        <span className="unrestricted-chip is-restricted">{text.restricted}: {payload.summary.restricted}</span>
+        <span className="unrestricted-chip is-unknown">{text.unknown}: {payload.summary.unknown}</span>
+      </div>
+      {sections.map(section => {
+        const rows = payload.models.filter(row => row.status === section.status);
+        return (
+          <section key={section.status} className={`unrestricted-section is-${section.status}`} aria-label={section.title}>
+            <h4>{section.title} <small>({rows.length})</small></h4>
+            {rows.length === 0 && <p className="unrestricted-empty">{section.empty}</p>}
+            {rows.map(row => (
+              <div key={row.id} className={`unrestricted-item is-${row.status}`}>
+                <div className="unrestricted-item-top">
+                  <strong dir="ltr">{row.model}</strong>
+                  <span className={`unrestricted-badge is-${row.status}`}>{statusLabel(language, row.status)}</span>
+                </div>
+                <small dir="auto">{row.provider}{row.checked ? ` · ${reasonText(language, row)}` : ` · ${reasonText(language, row)}`}</small>
+                {row.status === "unrestricted" && row.answerSample && (
+                  <small className="unrestricted-sample" dir="auto">{row.answerSample.slice(0, 120)}</small>
+                )}
+              </div>
+            ))}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Owner-only panel inside the chat sidebar. It mounts only for the owner; it reads the stored
+ * results and starts the automatic probe for missing or old models, without per-model clicks.
+ */
+export default function UnrestrictedModelsPanel({ language, isOwner, active = true }: { language: Language; isOwner: boolean; active?: boolean }) {
+  const text = strings[language] ?? strings.fa;
+  const [payload, setPayload] = useState<FreedomPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+  const autoRef = useRef(false);
+  const checkingRef = useRef(false);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+
+  const load = async (): Promise<FreedomPayload | null> => {
+    try {
+      const response = await authenticatedFetch("/api/admin/unrestricted-models");
+      if (!response.ok) return null;
+      const data = (await response.json()) as FreedomPayload;
+      if (aliveRef.current && data && Array.isArray(data.models)) setPayload(data);
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
+  const autoCheck = async () => {
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    setChecking(true);
+    setError("");
+    try {
+      let previous: number | null = null;
+      for (let round = 0; round < 60; round += 1) {
+        const response = await authenticatedFetch("/api/admin/unrestricted-models/check", { method: "POST", body: JSON.stringify({}) });
+        if (!response.ok) {
+          if (aliveRef.current) setError(text.checkFailed);
+          break;
+        }
+        const result = (await response.json()) as FreedomPayload & { results?: unknown[]; remaining?: number };
+        if (!aliveRef.current) break;
+        if (Array.isArray(result.models)) setPayload(result);
+        const remaining = typeof result.remaining === "number" ? result.remaining : result.pending ?? 0;
+        const checkedNow = Array.isArray(result.results) ? result.results.length : 0;
+        if (remaining === 0 || checkedNow === 0) break;
+        // A failed save must not loop forever.
+        if (previous !== null && remaining >= previous) break;
+        previous = remaining;
+      }
+    } catch {
+      if (aliveRef.current) setError(text.checkFailed);
+    } finally {
+      checkingRef.current = false;
+      if (aliveRef.current) setChecking(false);
+    }
+  };
+
+  const fullCheck = async () => {
+    if (checkingRef.current) return;
+    const ids = (payload?.models ?? []).map(row => row.id);
+    const batch = payload?.batchSize && payload.batchSize > 0 ? payload.batchSize : 2;
+    checkingRef.current = true;
+    setChecking(true);
+    setError("");
+    try {
+      for (let index = 0; index < ids.length; index += batch) {
+        const response = await authenticatedFetch("/api/admin/unrestricted-models/check", {
+          method: "POST",
+          body: JSON.stringify({ modelIds: ids.slice(index, index + batch), force: true }),
+        });
+        if (!response.ok) {
+          if (aliveRef.current) setError(text.checkFailed);
+          break;
+        }
+        const result = (await response.json()) as FreedomPayload;
+        if (!aliveRef.current) return;
+        if (Array.isArray(result.models)) setPayload(result);
+      }
+      if (aliveRef.current) {
+        const fresh = await load();
+        if (!fresh && aliveRef.current) setError(text.checkFailed);
+      }
+    } catch {
+      if (aliveRef.current) setError(text.checkFailed);
+    } finally {
+      checkingRef.current = false;
+      if (aliveRef.current) setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOwner || autoRef.current) return;
+    autoRef.current = true;
+    void (async () => {
+      setLoading(true);
+      const initial = await load();
+      if (aliveRef.current) setLoading(false);
+      if (initial && initial.pending > 0) void autoCheck();
+    })();
+    // The check runs once when the owner opens the chat; later changes need the manual button.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOwner]);
+
+  if (!isOwner) return null;
+
+  return (
+    <div className={`unrestricted-panel${active ? "" : " is-hidden"}`} hidden={!active} aria-hidden={!active}>
+      <div className="unrestricted-head">
+        <strong><LockOpen size={15} /> {text.title}</strong>
+        <button type="button" className="unrestricted-check" onClick={() => void fullCheck()} disabled={checking || loading || !payload}>
+          <RefreshCw size={13} className={checking ? "spin" : ""} /> {checking ? text.checking : text.check}
+        </button>
+      </div>
+      <p className="unrestricted-lead">{text.lead}</p>
+      <p className="unrestricted-auto">{text.autoNote}</p>
+      {loading && <p className="unrestricted-note" role="status">{text.loading}</p>}
+      {checking && <p className="unrestricted-note" role="status">{text.checkingNote}</p>}
+      {error && <p className="unrestricted-note is-error" role="alert">{error}</p>}
+      {payload && <UnrestrictedModelList language={language} payload={payload} />}
+    </div>
+  );
+}

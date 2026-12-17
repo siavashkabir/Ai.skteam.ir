@@ -12,6 +12,7 @@ import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/uploa
 import ChatMascot from "./ChatMascot";
 import RobotAvatar from "./RobotAvatar";
 import LocalModelPanel from "./LocalModelPanel";
+import UnrestrictedModelsPanel from "./UnrestrictedModelsPanel";
 import ShareDialog from "./ShareDialog";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
@@ -29,7 +30,7 @@ type PendingFile = { key: string; file: File; preview: string | null; percent: n
 
 const strings: Record<Language, Record<string, string>> = {
   fa: {
-    newChat: "گفت‌وگوی جدید", search: "جست‌وجو در گفت‌وگوها", empty: "هنوز گفت‌وگویی نیست.", archivedTab: "بایگانی", activeTab: "فعال",
+    newChat: "گفت‌وگوی جدید", search: "جست‌وجو در گفت‌وگوها", empty: "هنوز گفت‌وگویی نیست.", archivedTab: "بایگانی", activeTab: "فعال", unrestrictedTab: "بدون محدودیت",
     heroTitle: "امروز چه کمکی می‌خواهید؟", heroText: "سؤال بپرسید، متن بنویسید یا کد بخواهید. هر پیام در حساب خصوصی شما ذخیره می‌شود.",
     placeholder: "پیام خود را بنویسید…", send: "ارسال", stop: "توقف", regenerate: "تولید دوباره", copy: "کپی", copied: "کپی شد",
     rename: "تغییر نام", archive: "بایگانی", unarchive: "خارج‌کردن از بایگانی", remove: "حذف", removeConfirm: "این گفت‌وگو برای همیشه حذف شود؟",
@@ -58,7 +59,7 @@ const strings: Record<Language, Record<string, string>> = {
     GENERIC: "اجرای درخواست انجام نشد. دوباره تلاش کنید.",
   },
   en: {
-    newChat: "New chat", search: "Search conversations", empty: "No conversations yet.", archivedTab: "Archived", activeTab: "Active",
+    newChat: "New chat", search: "Search conversations", empty: "No conversations yet.", archivedTab: "Archived", activeTab: "Active", unrestrictedTab: "Unrestricted",
     heroTitle: "How can I help today?", heroText: "Ask a question, write text, or request code. Every message is saved in your private account.",
     placeholder: "Write your message…", send: "Send", stop: "Stop", regenerate: "Regenerate", copy: "Copy", copied: "Copied",
     rename: "Rename", archive: "Archive", unarchive: "Unarchive", remove: "Delete", removeConfirm: "Delete this conversation permanently?",
@@ -87,7 +88,7 @@ const strings: Record<Language, Record<string, string>> = {
     GENERIC: "The request failed. Please try again.",
   },
   tr: {
-    newChat: "Yeni sohbet", search: "Sohbetlerde ara", empty: "Henüz sohbet yok.", archivedTab: "Arşiv", activeTab: "Aktif",
+    newChat: "Yeni sohbet", search: "Sohbetlerde ara", empty: "Henüz sohbet yok.", archivedTab: "Arşiv", activeTab: "Aktif", unrestrictedTab: "Kısıtsız",
     heroTitle: "Bugün nasıl yardımcı olabilirim?", heroText: "Soru sorun, metin yazdırın veya kod isteyin. Her mesaj özel hesabınızda saklanır.",
     placeholder: "Mesajınızı yazın…", send: "Gönder", stop: "Durdur", regenerate: "Yeniden üret", copy: "Kopyala", copied: "Kopyalandı",
     rename: "Yeniden adlandır", archive: "Arşivle", unarchive: "Arşivden çıkar", remove: "Sil", removeConfirm: "Bu sohbet kalıcı olarak silinsin mi?",
@@ -162,6 +163,8 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const [draft, setDraft] = useSessionState<string>("sk-chat-draft", "");
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  // The owner gets a separate sidebar tab for the unrestricted-model list.
+  const [ownerModels, setOwnerModels] = useState(false);
   const [sending, setSending] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [balance, setBalance] = useState<number | null>(null);
@@ -234,6 +237,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const openConversation = useCallback(async (id: string) => {
     setActiveId(id);
     setSidebarOpen(false);
+    setOwnerModels(false);
     try { sessionStorage.setItem("sk-chat-active", id); } catch { /* private mode */ }
     let savedTop = 0;
     try { savedTop = Number(sessionStorage.getItem(`sk-chat-scroll:${id}`)) || 0; } catch { savedTop = 0; }
@@ -344,6 +348,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     clearTyping();
     setModelWarning(false);
     setSidebarOpen(false);
+    setOwnerModels(false);
     setMenuOpen(false);
     setNotice(null);
     if (creatingChat) return;
@@ -692,10 +697,13 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         </div>
         <label className="skc-search"><Search size={14} /><input ref={searchRef} value={search} onChange={event => setSearch(event.target.value)} placeholder={t("search")} /></label>
         <div className="skc-tabs">
-          <button className={!showArchived ? "is-active" : ""} onClick={() => setShowArchived(false)}>{t("activeTab")}</button>
-          <button className={showArchived ? "is-active" : ""} onClick={() => setShowArchived(true)}>{t("archivedTab")}</button>
+          <button className={!showArchived && !ownerModels ? "is-active" : ""} onClick={() => { setShowArchived(false); setOwnerModels(false); }}>{t("activeTab")}</button>
+          <button className={showArchived && !ownerModels ? "is-active" : ""} onClick={() => { setShowArchived(true); setOwnerModels(false); }}>{t("archivedTab")}</button>
+          {/* The unrestricted-model tab exists for the owner only. */}
+          {isOwner && <button className={ownerModels ? "is-active" : ""} onClick={() => { setOwnerModels(true); setShowArchived(false); }}>{t("unrestrictedTab")}</button>}
         </div>
-        <div className="skc-list">
+        {isOwner && <UnrestrictedModelsPanel language={language} isOwner={isOwner} active={ownerModels} />}
+        {!(isOwner && ownerModels) && <div className="skc-list">
           {conversations.length === 0 && <p className="skc-muted">{t("empty")}</p>}
           {conversations.map(item => (
             <div key={item.id} className={`skc-item${item.id === activeId ? " is-active" : ""}`}>
@@ -715,7 +723,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
               </div>
             </div>
           ))}
-        </div>
+        </div>}
         {balance !== null && <div className="skc-credits">{t("credits")}: <strong>{balance.toLocaleString(language === "fa" ? "fa-IR" : language === "tr" ? "tr-TR" : "en-US")}</strong></div>}
       </aside>
 
