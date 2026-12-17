@@ -53,6 +53,11 @@ describe("one source of truth for categories", () => {
     expect(chatTestability({ name: "deepseek/deepseek-v4.1-flash-1214:batch" })).toEqual({ testable: false, reason: "BATCH_ENDPOINT" });
     expect(chatTestability({ name: "text-embedding-3-large" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
     expect(chatTestability({ name: "some-image-model", category: "image" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    // Guard/safety models judge text; they are not chat models even if the catalog says "chat".
+    expect(chatTestability({ name: "meta-llama/llama-prompt-guard-2-86m", category: "chat" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    expect(chatTestability({ name: "meta-llama/llama-guard-3-8b" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    expect(chatTestability({ name: "nvidia/llama-3.1-nemoguard-8b-content-safety" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    expect(chatTestability({ name: "openai/gpt-oss-safeguard-20b" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
     expect(chatTestability({ name: "fireworks/ember-1" })).toEqual({ testable: true, reason: null });
     expect(chatTestability({ name: "gpt-4o", category: "chat" })).toEqual({ testable: true, reason: null });
     expect(chatTestability({ name: "deepseek-coder-v2" })).toEqual({ testable: true, reason: null });

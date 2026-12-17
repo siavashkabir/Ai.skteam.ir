@@ -4,6 +4,7 @@ import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 import { chatTestability } from "./lib/categories";
+import { selectChatModel } from "./lib/modelSelect";
 import { readProviderTestKey, type TestKey } from "./lib/testKey";
 import { modelBilling, type Billing } from "./lib/modelCost";
 import { modelFingerprint } from "./lib/fingerprint";
@@ -188,7 +189,9 @@ export function registerModelTestRoutes(app: Hono<AppEnv>): void {
         hasKey: usableKeys.has(providerId),
         hasEndpoint: Boolean(row.provider_connections?.endpoint),
         billing,
-        last: latest.get(row.id) ?? null,
+        // A model that is not a chat model never shows an old stored result as its latest (a guard
+        // model tested before the classification fix must not appear as "successful" any more).
+        last: testability.testable ? latest.get(row.id) ?? null : null,
       };
     });
     return c.json({
@@ -288,12 +291,18 @@ export function registerModelTestRoutes(app: Hono<AppEnv>): void {
     const body = await readBody(c);
     if (!isUuid(body.modelId)) return c.json({ error: "INVALID_MODEL" }, 400);
     const category = typeof body.category === "string" && /^[a-z_]{3,20}$/.test(body.category) ? body.category : "chat";
-    const { error } = await auth.client.from("ai_model_categories").upsert({
-      category, model_id: body.modelId, enabled: true, is_default: true,
-    }, { onConflict: "category,model_id" });
-    if (error) return c.json({ error: "SELECT_FAILED" }, 502);
-    await auth.client.from("ai_model_categories").update({ is_default: false }).eq("category", category).neq("model_id", body.modelId);
-    await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.model_test.select", metadata: { model_id: body.modelId, category } });
+    const result = await selectChatModel(auth.client, { modelId: body.modelId, category, userId: auth.user.id });
+    if (!result.ok) {
+      if (result.code === "SELECT_FAILED") {
+        console.error("model select failed", result.detail ?? "unknown");
+        return c.json({ error: "SELECT_FAILED", detail: result.detail ?? null }, 502);
+      }
+      const status = result.code === "MODEL_NOT_FOUND" ? 404 : 409;
+      return c.json({ error: result.code }, status);
+    }
+    try {
+      await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.model_test.select", metadata: { model_id: body.modelId, category } });
+    } catch { /* audit is best effort */ }
     return c.json({ ok: true, modelTag: modelFingerprint(String(body.modelId)).slice(0, 6) });
   });
 

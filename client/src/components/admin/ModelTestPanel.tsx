@@ -67,6 +67,13 @@ export function TestResultCell({ language, model }: { language: Language; model:
     );
   }
   if (!model.last) return <div className="model-test-result"><small>{label(language, "تست نشده", "Untested", "Test edilmedi")}</small></div>;
+  if (isSkippedResult(model.last)) {
+    return (
+      <div className="model-test-result">
+        <span className="model-test-status is-skipped">{testErrorLabel(language, model.last.error_code ?? "NOT_CHAT_MODEL")}</span>
+      </div>
+    );
+  }
   return (
     <div className="model-test-result">
       <span className={`model-test-status ${model.last.ok ? "is-ok" : "is-error"}`}>
@@ -76,6 +83,45 @@ export function TestResultCell({ language, model }: { language: Language; model:
       <small>{model.last.http_status ?? 0} · {model.last.latency_ms ?? 0}ms</small>
     </div>
   );
+}
+
+/** A result row that means "skipped", not "the model failed". */
+export function isSkippedResult(result: Pick<TestRow, "ok" | "error_code"> | null | undefined): boolean {
+  return Boolean(result && !result.ok && result.error_code && NOT_A_FAILURE_CODES.has(result.error_code));
+}
+
+/** Only a live chat model with an active key and an endpoint can get a chat test. */
+export function canTestModel(model: ModelRow): boolean {
+  return model.testable !== false && model.hasKey !== false && model.hasEndpoint !== false;
+}
+
+/** Applies the search, price, state and sort controls of the panel. */
+export function filterModelRows(
+  models: ModelRow[],
+  controls: { price: "free" | "paid" | "all"; state: "all" | "ok" | "error" | "untested"; search: string; sort: "model" | "latency" | "status" },
+): ModelRow[] {
+  const term = controls.search.trim().toLowerCase();
+  const rows = models.filter(model => {
+    if (controls.price !== "all" && model.billing.kind !== controls.price) return false;
+    // "Ok" and "failed" are real results of chat models only. A non-chat model or a skipped row
+    // is never counted as a success or as a failure.
+    if (controls.state === "ok" && !(canTestModel(model) && model.last?.ok === true)) return false;
+    if (controls.state === "error" && !(canTestModel(model) && model.last && !model.last.ok && !isSkippedResult(model.last))) return false;
+    if (controls.state === "untested" && model.last && !isSkippedResult(model.last)) return false;
+    if (!term) return true;
+    return model.model.toLowerCase().includes(term) || (model.provider ?? "").toLowerCase().includes(term);
+  });
+  return rows.sort((a, b) => {
+    if (controls.sort === "latency") return (a.last?.latency_ms ?? Number.MAX_SAFE_INTEGER) - (b.last?.latency_ms ?? Number.MAX_SAFE_INTEGER);
+    if (controls.sort === "status") return Number(a.last?.ok ?? false) - Number(b.last?.ok ?? false);
+    return a.model.localeCompare(b.model);
+  });
+}
+
+/** Free counts for the header: free chat models that can be tested, and free rows in the catalog. */
+export function freeCounts(models: ModelRow[]): { freeTestable: number; freeAll: number } {
+  const free = models.filter(model => model.billing.kind === "free");
+  return { freeTestable: free.filter(canTestModel).length, freeAll: free.length };
 }
 
 /** Runs `task` over `items` with at most `limit` at a time. `stopped()` ends it between items. */
@@ -123,31 +169,24 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
 
   useEffect(() => { void load(); }, [load]);
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const rows = models.filter(model => {
-      if (price !== "all" && model.billing.kind !== price) return false;
-      if (state === "ok" && model.last?.ok !== true) return false;
-      if (state === "error" && !(model.last && !model.last.ok)) return false;
-      if (state === "untested" && model.last) return false;
-      if (!term) return true;
-      return model.model.toLowerCase().includes(term) || (model.provider ?? "").toLowerCase().includes(term);
-    });
-    return rows.sort((a, b) => {
-      if (sort === "latency") return (a.last?.latency_ms ?? Number.MAX_SAFE_INTEGER) - (b.last?.latency_ms ?? Number.MAX_SAFE_INTEGER);
-      if (sort === "status") return Number(a.last?.ok ?? false) - Number(b.last?.ok ?? false);
-      return a.model.localeCompare(b.model);
-    });
-  }, [models, price, state, search, sort]);
+  const filtered = useMemo(
+    () => filterModelRows(models, { price, state, search, sort }),
+    [models, price, state, search, sort],
+  );
 
   const applyResults = (results: TestRow[]) => {
     setModels(current => current.map(model => {
       const hit = results.find(row => row.model_id === model.id);
-      return hit ? { ...model, last: hit } : model;
+      if (!hit) return model;
+      // If the server says the model is not a chat model, mark it as such right away.
+      if (hit.error_code === "NOT_CHAT_MODEL" || hit.error_code === "BATCH_ENDPOINT") {
+        return { ...model, last: null, testable: false, notTestableReason: hit.error_code };
+      }
+      return { ...model, last: hit };
     }));
   };
 
-  const canTest = (model: ModelRow) => model.testable !== false && model.hasKey !== false && model.hasEndpoint !== false;
+  const canTest = canTestModel;
 
   const start = async (rows: ModelRow[]) => {
     if (running || rows.length === 0) return;
@@ -191,10 +230,32 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
   };
 
   const selectForPanel = async (model: ModelRow) => {
-    const response = await authenticatedFetch("/api/admin/model-tests/select", { method: "POST", body: JSON.stringify({ modelId: model.id, category: "chat" }) });
-    setNotice(response.ok
-      ? text(`${model.model} برای پنل چت انتخاب شد.`, `${model.model} is chosen for the chat panel.`, `${model.model} sohbet paneli için seçildi.`)
-      : text("انتخاب انجام نشد؛ دستهٔ چت را در کاتالوگ بررسی کن.", "Selection failed; check the chat category in the catalog.", "Seçim başarısız; katalogda sohbet kategorisini kontrol edin."));
+    setError(null);
+    setNotice(null);
+    if (!canTest(model)) {
+      setError(text("این مدل غیرچت یا بدون کلید فعال است و برای پنل چت انتخاب نمی‌شود.", "This model is not a chat model or has no active key, so it cannot be chosen for chat.", "Bu model sohbet modeli değil veya etkin anahtarı yok; sohbet için seçilemez."));
+      return;
+    }
+    try {
+      const response = await authenticatedFetch("/api/admin/model-tests/select", { method: "POST", body: JSON.stringify({ modelId: model.id, category: "chat" }) });
+      if (response.ok) {
+        setNotice(text(`${model.model} برای پنل چت انتخاب شد.`, `${model.model} is chosen for the chat panel.`, `${model.model} sohbet paneli için seçildi.`));
+        return;
+      }
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; detail?: string };
+      const code = payload.error ?? "";
+      if (code === "NOT_CHAT_MODEL" || code === "BATCH_ENDPOINT" || code === "INVALID_MODEL") {
+        setError(text("این مدل مدل چت نیست و برای پنل چت انتخاب نمی‌شود.", "This is not a chat model and cannot be chosen for chat.", "Bu bir sohbet modeli değil; sohbet için seçilemez."));
+      } else if (code === "MODEL_NOT_FOUND") {
+        setError(text("این مدل در کاتالوگ پیدا نشد؛ فهرست را تازه‌سازی کن.", "This model is not in the catalog; reload the list.", "Bu model katalogda yok; listeyi yenileyin."));
+      } else if (code === "UNAUTHORIZED" || code === "FORBIDDEN" || code === "OWNER_ONLY") {
+        setError(text("اجازهٔ انتخاب مدل برای پنل را نداری.", "You are not allowed to choose a model for the panel.", "Panel için model seçme izniniz yok."));
+      } else {
+        setError(text("ذخیرهٔ انتخاب مدل انجام نشد؛ چند لحظه بعد دوباره تلاش کن.", "Could not save the model choice; try again in a moment.", "Model seçimi kaydedilemedi; biraz sonra tekrar deneyin."));
+      }
+    } catch {
+      setError(text("ارتباط با سرور برقرار نشد؛ دوباره تلاش کن.", "Could not reach the server; try again.", "Sunucuya ulaşılamadı; tekrar deneyin."));
+    }
   };
 
   const downloadCsv = async () => {
@@ -209,7 +270,7 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
     URL.revokeObjectURL(url);
   };
 
-  const freeCount = models.filter(model => model.billing.kind === "free").length;
+  const counts = freeCounts(models);
   const progress = total > 0 ? Math.round((done / total) * 100) : 0;
 
   return (
@@ -233,10 +294,13 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
         <p className="catalog-count">
           {text(`پیام تست: «${message}»`, `Test message: “${message}”`, `Test mesajı: “${message}”`)}
           {" · "}
-          {text(`${freeCount} مدل رایگان`, `${freeCount} free models`, `${freeCount} ücretsiz model`)}
+          {counts.freeAll > counts.freeTestable
+            ? text(`${counts.freeTestable} مدل چت رایگان قابل تست (از ${counts.freeAll} مدل رایگان کاتالوگ)`, `${counts.freeTestable} free chat models testable (of ${counts.freeAll} free catalog models)`, `Test edilebilir ${counts.freeTestable} ücretsiz sohbet modeli (katalogdaki ${counts.freeAll} ücretsiz modelden)`)
+            : text(`${counts.freeTestable} مدل چت رایگان قابل تست`, `${counts.freeTestable} free chat models testable`, `Test edilebilir ${counts.freeTestable} ücretsiz sohbet modeli`)}
         </p>
         {!historyReady && historyNote && <div className="provider-wizard-alert" role="alert"><TriangleAlert size={15} /><span>{historyNote}</span></div>}
         {notice && <div className="empty-note"><CheckCircle2 size={17} /><span>{notice}</span></div>}
+        {!running && state === "ok" && filtered.length === 0 && <p className="panel-lead">{text("هنوز هیچ مدل چت قابل تستی نتیجهٔ موفق واقعی ندارد؛ مدل غیرچت و ردیف‌های ردشده در این فیلتر شمرده نمی‌شوند.", "No testable chat model has a real successful result yet; non-chat and skipped rows are not counted here.", "Henüz test edilebilir hiçbir sohbet modelinin gerçek başarılı sonucu yok.")}</p>}
         {error && <div className="provider-wizard-alert" role="alert"><TriangleAlert size={15} /><span>{error}</span></div>}
 
         <div className="catalog-toolbar">

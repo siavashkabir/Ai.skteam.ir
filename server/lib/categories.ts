@@ -66,7 +66,8 @@ export function classifyModelName(name: string): RoutingCategory {
 export function chatTestability(input: { name: string; category?: unknown }): { testable: boolean; reason: "NOT_CHAT_MODEL" | "BATCH_ENDPOINT" | null } {
   const key = String(input.name ?? "").toLowerCase();
   if (/:batch$/i.test(key) || /(^|[\/_-])batch([\/_-]|$)/i.test(key)) return { testable: false, reason: "BATCH_ENDPOINT" };
-  if (/(embed|embedding|rerank|moderation)/i.test(key)) return { testable: false, reason: "NOT_CHAT_MODEL" };
+  // Guard, safety and moderation models only judge text; a chat request is not a fair test for them.
+  if (/(embed|embedding|rerank|moderation|moderator|content[-_ ]?filter|prompt[-_ ]?guard|llama[-_ ]?guard|nemoguard|(^|[\/_-])guard([\/_-]|$)|guard[-_ ]?\d|safety[-_ ]?(?:guard|filter|moderator|model|check))/i.test(key)) return { testable: false, reason: "NOT_CHAT_MODEL" };
   const fromDb = normalizeCategory(input.category);
   if (fromDb && fromDb !== "chat" && fromDb !== "coding") return { testable: false, reason: "NOT_CHAT_MODEL" };
   const fromName = classifyModelName(input.name);
