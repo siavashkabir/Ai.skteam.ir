@@ -490,6 +490,25 @@ async function main() {
       : `config ${config.status} (${configBytes} بایت، نوع ${configType || "نامشخص"})؛ وزن ${weight.status} (${weightBytes} بایت، range ${range || "ندارد"})؛ فایل ناموجود ${missing.status} ${missingError}.` };
   });
 
+  await run("پروکسی مدل محلی: طول فایل‌ها روی HEAD و Range روی GET", async () => {
+    const base = `${BASE}/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/`;
+    const files = ["mlc-chat-config.json", "ndarray-cache.json", "tensor-cache.json", "tokenizer.json", "params_shard_0.bin"];
+    const notes = [];
+    let ok = true;
+    for (const file of files) {
+      const head = await fetch(`${base}${file}`, { method: "HEAD", headers: { "User-Agent": BROWSER_UA }, signal: timeoutSignal(60000) });
+      const length = Number(head.headers.get("content-length") ?? 0);
+      const ranged = await fetch(`${base}${file}`, { headers: { "User-Agent": BROWSER_UA, Range: "bytes=0-1023" }, signal: timeoutSignal(60000) });
+      const range = String(ranged.headers.get("content-range") ?? "");
+      const bytes = ranged.ok ? (await ranged.arrayBuffer()).byteLength : 0;
+      const rangeTotal = Number(/\/(\d+)$/.exec(range)?.[1] ?? 0);
+      const valid = head.status === 200 && length > 0 && ranged.status === 206 && rangeTotal === length && bytes > 0;
+      if (!valid) ok = false;
+      notes.push(`${file}: HEAD ${head.status} (${length}) · GET ${ranged.status} (${bytes} بایت، ${range || "بدون range"})`);
+    }
+    return { ok, persisted: ok, reason: notes.join(" · ") };
+  });
+
   await run("جستجوی خودکار مدل سبک در گیت‌هاب", async () => {
     if (!memberToken) return { ok: false, reason: "نشست عضو نیست." };
     const result = await api("/api/local-models/github-search?q=Qwen%20MLC", { token: memberToken, timeoutMs: 60000 });

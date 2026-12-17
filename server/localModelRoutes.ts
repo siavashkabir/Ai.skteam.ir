@@ -102,8 +102,32 @@ const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, OPTIONS",
   "access-control-allow-headers": "Range, Content-Type",
-  "access-control-expose-headers": "Content-Length, Content-Range, Accept-Ranges, Content-Type, ETag",
+  "access-control-expose-headers": "Content-Length, Content-Range, Accept-Ranges, Content-Type, ETag, X-Linked-Size",
 };
+/** Files up to this size are read fully when no length header exists, so the real length is exact. */
+const MEASURE_LIMIT = 8 * 1024 * 1024;
+
+/** Total file length from Content-Range (`bytes 0-0/2041`), X-Linked-Size or Content-Length. */
+function totalSize(headers: Headers, status: number): number {
+  const range = /^bytes \d+-\d+\/(\d+)$/.exec((headers.get("content-range") ?? "").trim());
+  const fromRange = Number(range?.[1] ?? 0);
+  if (Number.isFinite(fromRange) && fromRange > 0) return fromRange;
+  const linked = Number(headers.get("x-linked-size") ?? 0);
+  if (Number.isFinite(linked) && linked > 0) return linked;
+  if (status === 200 && headers.get("content-range") === null) {
+    const length = Number(headers.get("content-length") ?? 0);
+    if (Number.isFinite(length) && length > 0) return length;
+  }
+  return 0;
+}
+
+/** Length of the slice named by a Content-Range header. */
+function rangeLength(range: string | null): number {
+  const match = /^bytes (\d+)-(\d+)\/(?:\d+|\*)$/.exec((range ?? "").trim());
+  if (!match) return 0;
+  const length = Number(match[2]) - Number(match[1]) + 1;
+  return Number.isFinite(length) && length > 0 ? length : 0;
+}
 
 export function registerLocalModelRoutes(app: Hono<AppEnv>): void {
   // Public streaming proxy for the model files. It follows HuggingFace / GitHub redirects on the
@@ -115,12 +139,16 @@ export function registerLocalModelRoutes(app: Hono<AppEnv>): void {
     if (!rest && !rawUrl) return c.json({ error: "MODEL_PATH_REQUIRED" }, 400, CORS_HEADERS);
     const target = localModelTarget(rest, rawUrl);
     if (!target) return c.json({ error: "MODEL_PATH_NOT_ALLOWED" }, 400, CORS_HEADERS);
-    const headers: Record<string, string> = { "User-Agent": "Ai.Skteam-LocalModelProxy", Accept: "*/*" };
     const range = c.req.header("range");
-    if (range) headers.Range = range;
+    const send = (method: "GET" | "HEAD", extra?: string) => {
+      const headers: Record<string, string> = { "User-Agent": "Ai.Skteam-LocalModelProxy", Accept: "*/*" };
+      const asked = extra ?? range;
+      if (asked) headers.Range = asked;
+      return fetch(target, { method, headers, redirect: "follow" });
+    };
     let upstream: Response;
     try {
-      upstream = await fetch(target, { method: c.req.method, headers, redirect: "follow" });
+      upstream = await send(c.req.method as "GET" | "HEAD");
     } catch {
       return c.json({ error: "MODEL_SOURCE_UNREACHABLE" }, 502, CORS_HEADERS);
     }
@@ -137,8 +165,95 @@ export function registerLocalModelRoutes(app: Hono<AppEnv>): void {
       if (value) out.set(name, value);
     }
     if (!out.has("content-type")) out.set("content-type", "application/octet-stream");
-    out.set("cache-control", "public, max-age=3600");
-    return new Response(c.req.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: out });
+    // Keep the declared length intact: a compressed answer loses Content-Length at the edge.
+    out.set("cache-control", "public, max-age=3600, no-transform");
+    out.set("content-encoding", "identity");
+
+    if (c.req.method === "HEAD") {
+      let status = upstream.status;
+      let length = Number(out.get("content-length") ?? 0);
+      let total = totalSize(out, status);
+      if (!Number.isFinite(length) || length <= 0) {
+        // A redirect or CDN may drop the length on HEAD. Probe with a one-byte GET instead.
+        if (total <= 0) {
+          try {
+            const probe = await send("GET", range ?? "bytes=0-0");
+            if (probe.ok) {
+              const probeRange = probe.headers.get("content-range");
+              const probeTotal = totalSize(probe.headers, probe.status)
+                || (probe.status === 200 ? Number(probe.headers.get("content-length") ?? 0) : 0);
+              if (Number.isFinite(probeTotal) && probeTotal > 0) {
+                total = probeTotal;
+                if (range && probe.status === 206 && probeRange) {
+                  status = 206;
+                  out.set("content-range", probeRange);
+                  length = rangeLength(probeRange) || probeTotal;
+                } else {
+                  length = probeTotal;
+                }
+                out.set("accept-ranges", "bytes");
+                const etag = probe.headers.get("etag");
+                if (etag && !out.has("etag")) out.set("etag", etag);
+                try { await probe.body?.cancel(); } catch { /* already consumed */ }
+              } else if (probe.status === 200) {
+                // No length header at all: measure the body of a small file.
+                const bytes = await probe.arrayBuffer().catch(() => null);
+                if (bytes && bytes.byteLength > 0) {
+                  length = bytes.byteLength;
+                  out.set("accept-ranges", "bytes");
+                }
+              } else {
+                try { await probe.body?.cancel(); } catch { /* ignore */ }
+              }
+            } else {
+              try { await probe.body?.cancel(); } catch { /* ignore */ }
+            }
+          } catch { /* keep the upstream answer */ }
+        } else {
+          length = total;
+        }
+      }
+      if (!Number.isFinite(length) || length <= 0) {
+        // Never hand out a lengthless HEAD answer: a browser download needs the size.
+        try { await upstream.body?.cancel(); } catch { /* ignore */ }
+        return c.json({ error: "MODEL_SIZE_UNKNOWN" }, 502, CORS_HEADERS);
+      }
+      out.set("content-length", String(length));
+      if (!out.has("accept-ranges")) out.set("accept-ranges", "bytes");
+      try { await upstream.body?.cancel(); } catch { /* ignore */ }
+      return new Response(null, { status, headers: out });
+    }
+
+    let status = upstream.status;
+    let body: BodyInit | null = upstream.body;
+    if (status === 206) {
+      if (!out.has("content-length")) {
+        const length = rangeLength(out.get("content-range"));
+        if (length > 0) out.set("content-length", String(length));
+      }
+      if (!out.has("accept-ranges")) out.set("accept-ranges", "bytes");
+    } else if (status === 200 && !out.has("content-length")) {
+      const known = totalSize(out, status);
+      if (known > MEASURE_LIMIT) {
+        // A large file: stream it, but state its known total length.
+        out.set("content-length", String(known));
+        out.set("accept-ranges", "bytes");
+      } else {
+        // A small JSON or tokenizer: read the body so the declared length is exact.
+        try {
+          const bytes = await upstream.arrayBuffer();
+          if (bytes.byteLength > 0) {
+            out.set("content-length", String(bytes.byteLength));
+            out.set("accept-ranges", "bytes");
+            body = bytes;
+          }
+        } catch {
+          try { await upstream.body?.cancel(); } catch { /* ignore */ }
+          return c.json({ error: "MODEL_SOURCE_UNREACHABLE" }, 502, CORS_HEADERS);
+        }
+      }
+    }
+    return new Response(body, { status, headers: out });
   };
 
   // Both `/api/local-model?url=...` and `/api/local-model/<path>` use the same proxy.

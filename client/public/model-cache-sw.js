@@ -60,6 +60,8 @@ async function serve(cache, modelId, path, request) {
   const file = manifest && manifest.files.find(item => item.path === path);
   if (!file) return null;
   const total = file.total;
+  // A file whose size is not known yet (a manifest from a stopped run) must go to the network.
+  if (!Number.isFinite(total) || total <= 0) return null;
   const header = request.headers.get("range");
   const start = header ? Number((/bytes=(\d+)-/.exec(header) || [])[1] || 0) : 0;
   const askedEnd = header ? Number((/bytes=\d+-(\d+)/.exec(header) || [])[1] || total - 1) : total - 1;

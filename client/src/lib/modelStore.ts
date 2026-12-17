@@ -167,17 +167,40 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   const manifest: ModelManifest = previous ?? { modelId, base: active, files: [], updatedAt: new Date().toISOString() };
   const resumed = Boolean(previous && previous.files.some(file => file.chunksDone.length > 0));
 
+  // File sizes from the ndarray list are a reliable fallback when a source hides the length.
+  const catalogSizes = new Map<string, number>();
   if (manifest.files.length === 0) {
     const { response } = await fetchFromSources("ndarray-cache.json", null);
-    let ndarray: { records?: Array<{ dataPath?: string }> };
+    let ndarray: { records?: Array<{ dataPath?: string; nbytes?: number }> };
     try { ndarray = JSON.parse(await response.text()) as typeof ndarray; } catch { throw new Error("MODEL_SOURCE_INVALID"); }
-    const paths = Array.from(new Set((ndarray.records ?? []).map(record => String(record.dataPath ?? "")).filter(Boolean)));
-    if (paths.length === 0) throw new Error("MODEL_SOURCE_INVALID");
+    const paths = new Set<string>();
+    for (const record of ndarray.records ?? []) {
+      const path = String(record.dataPath ?? "");
+      if (!path) continue;
+      paths.add(path);
+      const nbytes = Number(record.nbytes ?? 0);
+      if (Number.isFinite(nbytes) && nbytes > 0) catalogSizes.set(path, nbytes);
+    }
+    if (paths.size === 0) throw new Error("MODEL_SOURCE_INVALID");
     const files = ["mlc-chat-config.json", "ndarray-cache.json", "tokenizer.json", ...paths];
     manifest.files = files.map(path => ({ path, total: 0, chunksDone: [] }));
     manifest.base = active;
     await writeManifest(manifest);
   }
+
+  /** Total file length from Content-Range, X-Linked-Size or a full 200 Content-Length. */
+  const headerSize = (headers: Headers, status: number): number => {
+    const match = /\/(\d+)\s*$/.exec(headers.get("content-range") ?? "");
+    const fromRange = Number(match?.[1] ?? 0);
+    if (Number.isFinite(fromRange) && fromRange > 0) return fromRange;
+    const linked = Number(headers.get("x-linked-size") ?? 0);
+    if (Number.isFinite(linked) && linked > 0) return linked;
+    if (status === 200) {
+      const length = Number(headers.get("content-length") ?? 0);
+      if (Number.isFinite(length) && length > 0) return length;
+    }
+    return 0;
+  };
 
   let total = 0;
   let done = 0;
@@ -186,14 +209,15 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
   for (const file of manifest.files) {
     // A Range probe gives the exact size; the stored bytes stay untouched.
     const probe = await fetchFromSources(file.path, { start: 0, end: 0 });
-    const range = probe.response.headers.get("content-range");
-    const linked = Number(probe.response.headers.get("x-linked-size") ?? 0);
-    // A 206 without Content-Range gives only the length of the one-byte slice, not the file size.
-    const size = range
-      ? Number(range.split("/")[1])
-      : probe.response.status === 206
-        ? linked
-        : Number(probe.response.headers.get("content-length") ?? 0);
+    let size = headerSize(probe.response.headers, probe.response.status);
+    try { await probe.response.body?.cancel(); } catch { /* already consumed */ }
+    // Some sources hide the length: use the ndarray catalog, then measure a full small file.
+    if (size <= 0) size = catalogSizes.get(file.path) ?? 0;
+    if (size <= 0) {
+      const full = await fetchFromSources(file.path, null);
+      const bytes = await full.response.arrayBuffer().catch(() => null);
+      if (bytes && bytes.byteLength > 0) size = bytes.byteLength;
+    }
     if (!Number.isFinite(size) || size <= 0) throw new Error("MODEL_SIZE_UNKNOWN");
     file.total = size;
     // Drop indices that no longer fit the probed size (a bad earlier manifest must not fake completeness).
@@ -202,7 +226,6 @@ export async function downloadModel(modelId: string, base: string, onProgress: P
     total += size;
     done += file.chunksDone.reduce((sum, index) => sum + (chunkRange(index, size, CHUNK_BYTES)?.length ?? 0), 0);
     emit(file.path);
-    try { await probe.response.body?.cancel(); } catch { /* already consumed */ }
 
     // Every missing chunk is verified by exact byte length before it is stored.
     const ranges = missingChunks(size, file.chunksDone, CHUNK_BYTES);

@@ -96,4 +96,41 @@ describe("local model proxy route", () => {
     expect(response.status).toBe(403);
     expect((await response.json()).error).toBe("MODEL_SOURCE_DENIED");
   });
+
+  it("adds content-length on HEAD from a one-byte GET probe when upstream omits it", async () => {
+    const upstream = vi.fn(async (_input: unknown, init?: { method?: string }) => {
+      if (init?.method === "HEAD") return new Response(null, { status: 200, headers: { "content-type": "text/plain" } });
+      return new Response(new Uint8Array(1), { status: 206, headers: { "content-range": "bytes 0-0/2041", "content-length": "1" } });
+    });
+    vi.stubGlobal("fetch", upstream);
+    const response = await app.request("https://ai.skteam.ir/api/local-model/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json", { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBe("2041");
+    expect(response.headers.get("accept-ranges")).toBe("bytes");
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses x-linked-size for HEAD when the length header is missing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200, headers: { "content-type": "application/json", "x-linked-size": "2041" } })));
+    const response = await app.request("https://ai.skteam.ir/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json", { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBe("2041");
+  });
+
+  it("sets the real content-length on a GET whose upstream has no length header", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{\"a\":1}", { status: 200, headers: { "content-type": "application/json" } })));
+    const response = await app.request("https://ai.skteam.ir/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBe("7");
+    expect(response.headers.get("accept-ranges")).toBe("bytes");
+    expect(await response.text()).toBe("{\"a\":1}");
+  });
+
+  it("fills in the slice length for a 206 without content-length", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(4), { status: 206, headers: { "content-range": "bytes 0-3/2041" } })));
+    const response = await app.request("https://ai.skteam.ir/api/local-model/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC/resolve/main/mlc-chat-config.json", { headers: { Range: "bytes=0-3" } });
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-length")).toBe("4");
+    expect(response.headers.get("content-range")).toBe("bytes 0-3/2041");
+  });
 });

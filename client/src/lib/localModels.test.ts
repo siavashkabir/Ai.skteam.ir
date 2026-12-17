@@ -60,6 +60,7 @@ describe("local errors", () => {
     expect(classifyLoadError("x", false)).toBe("offline");
     expect(classifyLoadError("MODEL_INCOMPLETE")).toBe("incomplete");
     expect(classifyLoadError("MODEL_SOURCE_UNREACHABLE")).toBe("source");
+    expect(classifyLoadError("MODEL_SIZE_UNKNOWN")).toBe("size");
     expect(classifyLoadError("MODEL_FILE_NOT_FOUND")).toBe("not-found");
     expect(classifyLoadError("HTTP_404")).toBe("not-found");
     expect(classifyLoadError("MODEL_SOURCE_DENIED")).toBe("denied");
