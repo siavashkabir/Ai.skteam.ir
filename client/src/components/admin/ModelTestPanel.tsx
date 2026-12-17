@@ -9,14 +9,74 @@ type TestRow = {
   ok: boolean; http_status: number | null; error_code: string | null; latency_ms: number | null;
   answer_sample: string | null; tested_at: string;
 };
-type ModelRow = {
+export type ModelRow = {
   id: string; model: string; providerId: string; provider: string | null;
   availability: string; enabled: boolean; billing: Billing; last: TestRow | null;
+  testable?: boolean; notTestableReason?: "NOT_CHAT_MODEL" | "BATCH_ENDPOINT" | null;
+  hasKey?: boolean; hasEndpoint?: boolean;
 };
 type Failure = { id: string; at: string; code: string | null; trail: Array<{ model?: string; provider?: string; code?: string; status?: number; latencyMs?: number }> };
 
 /** How many tests run at the same time. Small on purpose: a burst would burn the provider quota. */
 export const CONCURRENCY = 3;
+/** Codes from the server that mean "skipped", not "the model failed". */
+export const NOT_A_FAILURE_CODES = new Set(["NOT_CHAT_MODEL", "BATCH_ENDPOINT", "NO_ACTIVE_KEY", "NO_ENDPOINT", "KEY_DECRYPT_FAILED"]);
+
+const label = (language: Language, fa: string, en: string, tr: string) => (language === "en" ? en : language === "tr" ? tr : fa);
+
+/** Clear wording for a real test failure or a skipped model, instead of a raw code alone. */
+export function testErrorLabel(language: Language, code: string): string {
+  if (code === "NO_ACTIVE_KEY") return label(language, "کلید فعال ندارد", "No active key", "Etkin anahtar yok");
+  if (code === "KEY_DECRYPT_FAILED") return label(language, "کلید قابل خواندن نیست", "The key cannot be read", "Anahtar okunamıyor");
+  if (code === "NOT_CHAT_MODEL") return label(language, "مدل غیرچت — با تست چت سنجیده نمی‌شود", "Not a chat model", "Sohbet modeli değil");
+  if (code === "BATCH_ENDPOINT") return label(language, "مدل batch — با تست چت سنجیده نمی‌شود", "Batch model, not chat", "Toplu model, sohbet değil");
+  if (code === "NO_ENDPOINT") return label(language, "آدرس ارائه‌دهنده ثبت نشده", "Provider has no endpoint", "Sağlayıcı adresi yok");
+  if (code === "EMPTY_ANSWER") return label(language, "پاسخ خالی برگشت", "Empty answer", "Boş yanıt");
+  if (code === "TIMEOUT") return label(language, "پاسخ دیر شد", "Timed out", "Zaman aşımı");
+  if (code === "REQUEST_FAILED") return label(language, "ارتباط برقرار نشد", "Request failed", "İstek başarısız");
+  const http = /^HTTP_(\d{3})$/.exec(code)?.[1];
+  if (http === "400") return label(language, "درخواست رد شد (۴۰۰)", "Bad request (400)", "Geçersiz istek (400)");
+  if (http === "401" || http === "403") return label(language, `کلید رد شد (${http})`, `Key rejected (${http})`, `Anahtar reddedildi (${http})`);
+  if (http === "404") return label(language, "مدل روی این ارائه‌دهنده پیدا نشد (۴۰۴)", "Model not found (404)", "Model bulunamadı (404)");
+  if (http === "429") return label(language, "سقف یا محدودیت سرعت (۴۲۹)", "Rate limited (429)", "Hız sınırı (429)");
+  if (http && Number(http) >= 500) return label(language, `خطای ارائه‌دهنده (${http})`, `Provider error (${http})`, `Sağlayıcı hatası (${http})`);
+  return code || label(language, "خطا", "Error", "Hata");
+}
+
+/** The result cell of one model: real result, non-chat label, or "no key" with clear wording. */
+export function TestResultCell({ language, model }: { language: Language; model: ModelRow }) {
+  if (model.testable === false) {
+    return (
+      <div className="model-test-result">
+        <span className="model-test-status is-skipped">{testErrorLabel(language, model.notTestableReason ?? "NOT_CHAT_MODEL")}</span>
+      </div>
+    );
+  }
+  if (model.hasKey === false) {
+    return (
+      <div className="model-test-result">
+        <span className="model-test-status is-skipped">{testErrorLabel(language, "NO_ACTIVE_KEY")}</span>
+      </div>
+    );
+  }
+  if (model.hasEndpoint === false) {
+    return (
+      <div className="model-test-result">
+        <span className="model-test-status is-skipped">{testErrorLabel(language, "NO_ENDPOINT")}</span>
+      </div>
+    );
+  }
+  if (!model.last) return <div className="model-test-result"><small>{label(language, "تست نشده", "Untested", "Test edilmedi")}</small></div>;
+  return (
+    <div className="model-test-result">
+      <span className={`model-test-status ${model.last.ok ? "is-ok" : "is-error"}`}>
+        {model.last.ok ? <CheckCircle2 size={14} /> : <Ban size={14} />}
+        {model.last.ok ? label(language, "موفق", "Ok", "Başarılı") : testErrorLabel(language, model.last.error_code ?? "")}
+      </span>
+      <small>{model.last.http_status ?? 0} · {model.last.latency_ms ?? 0}ms</small>
+    </div>
+  );
+}
 
 /** Runs `task` over `items` with at most `limit` at a time. `stopped()` ends it between items. */
 export async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promise<void>, stopped: () => boolean): Promise<void> {
@@ -87,15 +147,25 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
     }));
   };
 
+  const canTest = (model: ModelRow) => model.testable !== false && model.hasKey !== false && model.hasEndpoint !== false;
+
   const start = async (rows: ModelRow[]) => {
     if (running || rows.length === 0) return;
+    // Non-chat models and models without a key are labelled clearly and never sent to a chat test.
+    const runnable = rows.filter(canTest);
+    const skipped = rows.length - runnable.length;
+    if (runnable.length === 0) {
+      setError(null);
+      setNotice(text("در این فهرست مدل قابل تستی نیست؛ مدل‌های غیرچت یا بدون کلید کنار گذاشته شدند.", "No testable model in this list; non-chat or keyless models were skipped.", "Bu listede test edilebilir model yok; sohbet dışı veya anahtarsız modeller atlandı."));
+      return;
+    }
     setRunning(true);
     setError(null);
     setNotice(null);
     stopRef.current = false;
     setDone(0);
-    setTotal(rows.length);
-    await runLimited(rows, CONCURRENCY, async model => {
+    setTotal(runnable.length);
+    await runLimited(runnable, CONCURRENCY, async model => {
       if (stopRef.current) return;
       try {
         const response = await authenticatedFetch("/api/admin/model-tests/batch", { method: "POST", body: JSON.stringify({ modelIds: [model.id] }) });
@@ -110,11 +180,13 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
     setRunning(false);
     setNotice(current => current ?? (stopRef.current
       ? text("تست متوقف شد.", "The test stopped.", "Test durduruldu.")
-      : text("تست این فهرست تمام شد.", "The test finished for this list.", "Bu liste için test bitti.")));
+      : text("تست این فهرست تمام شد.", "The test finished for this list.", "Bu liste için test bitti."))
+      + (skipped > 0 ? text(` ${skipped} مدل غیرچت یا بدون کلید کنار گذاشته شد.`, ` ${skipped} non-chat or keyless models were skipped.`, ` ${skipped} sohbet dışı veya anahtarsız model atlandı.`) : ""));
   };
 
   const retestFailed = () => {
-    const rows = models.filter(model => model.last && !model.last.ok);
+    // Only real failures of testable models: skipped rows are not failures.
+    const rows = models.filter(model => canTest(model) && model.last && !model.last.ok && !NOT_A_FAILURE_CODES.has(model.last.error_code ?? ""));
     void start(rows);
   };
 
@@ -154,9 +226,9 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
           </div>
         </div>
         <p className="panel-lead">
-          {text("هر مدل یک پیام کوتاه فارسی می‌گیرد و نتیجه (موفق یا خطا، کد خطا، تأخیر) ذخیره می‌شود. تست‌ها هم‌زمان ولی محدود اجرا می‌شوند تا سهمیه نسوزد. نام مدل فقط در همین صفحهٔ مدیر دیده می‌شود.",
-            "Each model gets one short Persian message and the result (ok or error, error code, latency) is saved. Tests run together but limited, so the quota is safe. Model names stay on this admin page only.",
-            "Her model kısa bir Farsça mesaj alır ve sonuç (başarılı veya hata, hata kodu, gecikme) kaydedilir. Testler birlikte ama sınırlı çalışır. Model adları yalnızca bu yönetici sayfasında kalır.")}
+          {text("هر مدل چت یک پیام کوتاه فارسی می‌گیرد و نتیجه (موفق یا خطا، کد خطا، تأخیر) ذخیره می‌شود. مدل‌های غیرچت و مدل‌هایی که کلید فعال ندارند تست نمی‌شوند و با برچسب روشن کنار گذاشته می‌شوند. نام مدل فقط در همین صفحهٔ مدیر دیده می‌شود.",
+            "Each chat model gets one short Persian message and the result (ok or error, error code, latency) is saved. Non-chat models and models without an active key are skipped with a clear label. Model names stay on this admin page only.",
+            "Her sohbet modeli kısa bir Farsça mesaj alır ve sonuç kaydedilir. Sohbet dışı ve etkin anahtarı olmayan modeller açık bir etiketle atlanır. Model adları yalnızca bu yönetici sayfasında kalır.")}
         </p>
         <p className="catalog-count">
           {text(`پیام تست: «${message}»`, `Test message: “${message}”`, `Test mesajı: “${message}”`)}
@@ -214,19 +286,9 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
                 </span>
                 <small>{model.provider ?? "—"}</small>
               </div>
-              <div className="model-test-result">
-                {model.last ? (
-                  <>
-                    <span className={`model-test-status ${model.last.ok ? "is-ok" : "is-error"}`}>
-                      {model.last.ok ? <CheckCircle2 size={14} /> : <Ban size={14} />}
-                      {model.last.ok ? text("موفق", "Ok", "Başarılı") : (model.last.error_code ?? text("خطا", "Error", "Hata"))}
-                    </span>
-                    <small>{model.last.http_status ?? 0} · {model.last.latency_ms ?? 0}ms</small>
-                  </>
-                ) : <small>{text("تست نشده", "Untested", "Test edilmedi")}</small>}
-              </div>
-              <button className="sk-ghost catalog-btn" onClick={() => void selectForPanel(model)}><Star size={14} />{text("انتخاب برای پنل", "Use for the panel", "Panel için seç")}</button>
-              <button className="sk-ghost catalog-btn" onClick={() => void start([model])} disabled={running}><Play size={14} />{text("تست", "Test", "Test")}</button>
+              <TestResultCell language={language} model={model} />
+              <button className="sk-ghost catalog-btn" onClick={() => void selectForPanel(model)} disabled={model.testable === false}><Star size={14} />{text("انتخاب برای پنل", "Use for the panel", "Panel için seç")}</button>
+              <button className="sk-ghost catalog-btn" onClick={() => void start([model])} disabled={running || !canTest(model)}><Play size={14} />{text("تست", "Test", "Test")}</button>
             </div>
           ))}
           {filtered.length === 0 && <div className="catalog-empty">{text("مدلی با این فیلتر پیدا نشد.", "No model matches this filter.", "Bu filtreye uyan model yok.")}</div>}

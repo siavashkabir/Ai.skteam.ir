@@ -40,7 +40,7 @@ export function normalizeCategory(value: unknown): RoutingCategory | null {
 const IMAGE = /(flux|sdxl|stable-diffusion|dall-e|imagen|image|pic|canvas)/;
 const VIDEO = /(sora|veo|runway|kling|video|movie|clip)/;
 const MUSIC = /(suno|lyria|musicgen|song|music|melody)/;
-const VOICE = /(tts|whisper|audio|voice|speech|realtime)/;
+const VOICE = /(tts|whisper|audio|voice|speech|realtime|orpheus|playai|elevenlabs|kokoro|bark)/;
 const CODING = /(codestral|coder|code|developer|deepseek-coder|qwen.*coder)/;
 const OTHER = /(embed|embedding|rerank)/;
 
@@ -54,6 +54,24 @@ export function classifyModelName(name: string): RoutingCategory {
   if (VOICE.test(key)) return "voice";
   if (CODING.test(key)) return "coding";
   return "chat";
+}
+
+/**
+ * Can this model be tested with a normal `/chat/completions` call?
+ *
+ * TTS/audio, image, video, music, embedding and batch models are real models, but a chat test
+ * cannot judge them: they answer 400 or 404. They get a clear label instead of a fake failure.
+ * The batch suffix (`:batch` on OpenRouter) is a separate endpoint, not a chat model.
+ */
+export function chatTestability(input: { name: string; category?: unknown }): { testable: boolean; reason: "NOT_CHAT_MODEL" | "BATCH_ENDPOINT" | null } {
+  const key = String(input.name ?? "").toLowerCase();
+  if (/:batch$/i.test(key) || /(^|[\/_-])batch([\/_-]|$)/i.test(key)) return { testable: false, reason: "BATCH_ENDPOINT" };
+  if (/(embed|embedding|rerank|moderation)/i.test(key)) return { testable: false, reason: "NOT_CHAT_MODEL" };
+  const fromDb = normalizeCategory(input.category);
+  if (fromDb && fromDb !== "chat" && fromDb !== "coding") return { testable: false, reason: "NOT_CHAT_MODEL" };
+  const fromName = classifyModelName(input.name);
+  if (fromName !== "chat" && fromName !== "coding") return { testable: false, reason: "NOT_CHAT_MODEL" };
+  return { testable: true, reason: null };
 }
 
 /** Capability words a provider catalog may send (e.g. "text-to-image", "code", "tts"). */

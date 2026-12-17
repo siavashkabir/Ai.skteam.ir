@@ -1901,3 +1901,36 @@ html, body { max-width: 100%; overflow-x: clip; }
 .unrestricted-badge.is-unrestricted { background: rgba(105,213,165,.16); border-color: rgba(105,213,165,.45); }
 .unrestricted-badge.is-restricted { background: rgba(255,122,89,.16); border-color: rgba(255,122,89,.45); }
 .unrestricted-sample { opacity: .55 !important; font-style: italic; }
+
+/* ---- Admin tables: readable columns on a phone, horizontal scroll instead of crushed names --- */
+.admin-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.admin-panel table, .admin-table { width: 100%; min-width: 660px; border-collapse: collapse; font-size: 13px; table-layout: auto; }
+.admin-panel th, .admin-panel td, .admin-table th, .admin-table td { text-align: right; vertical-align: top; overflow-wrap: break-word; word-break: normal; }
+.admin-panel th, .admin-table th { padding: 8px 10px; border-bottom: 1px solid var(--sk-border); font-weight: 500; white-space: nowrap; }
+.admin-panel td, .admin-table td { padding: 10px; border-bottom: 1px solid var(--sk-border); }
+.provider-head { color: var(--sk-text-dim); cursor: pointer; user-select: none; }
+.provider-head-actions { width: 1%; cursor: default; }
+.provider-head-lastTestedAt { min-width: 130px; }
+.provider-name-cell { min-width: 230px; max-width: 340px; }
+.provider-name { font-weight: 600; min-width: 0; white-space: normal; overflow-wrap: break-word; word-break: normal; line-height: 1.65; }
+.provider-sub { font-size: 11px; color: var(--sk-text-dim); margin-top: 2px; white-space: normal; overflow-wrap: break-word; word-break: normal; line-height: 1.6; }
+.provider-status-cell { min-width: 130px; }
+.provider-tested-cell { white-space: nowrap; color: var(--sk-text-dim); min-width: 130px; }
+.provider-error { font-size: 10px; color: var(--sk-error); margin-top: 3px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; }
+.provider-actions-cell { min-width: 210px; }
+.provider-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.provider-action { background: var(--sk-surface-2); border: 1px solid var(--sk-border); border-radius: var(--sk-radius-chip); padding: 5px 8px; cursor: pointer; color: var(--sk-text-dim); font-size: 11px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.provider-action.is-member { background: rgba(93,211,189,.16); border-color: var(--sk-success); color: var(--sk-success); }
+.provider-action.is-danger { color: var(--sk-error); }
+.provider-action:disabled { opacity: .6; cursor: default; }
+@media (max-width: 780px) {
+  .admin-table-wrap { border: 1px solid var(--sk-border); border-radius: 12px; }
+  .admin-panel table, .admin-table { min-width: 720px; }
+  .provider-name-cell { min-width: 250px; }
+}
+
+/* Model test: non-chat and keyless models get a neutral label, not a red failure. */
+.model-test-status.is-skipped { color: var(--sk-text-dim); }
+.model-test-result { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.model-test-result small { overflow-wrap: anywhere; }
+.catalog-row-main strong { overflow-wrap: anywhere; word-break: normal; }

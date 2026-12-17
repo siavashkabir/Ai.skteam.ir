@@ -25,7 +25,9 @@ export type ProviderRow = {
   memberVisible: boolean;
 };
 
-type SortKey = "providerName" | "healthStatus" | "lastTestedAt";
+export type ProviderSortKey = "providerName" | "healthStatus" | "lastTestedAt";
+type SortKey = ProviderSortKey;
+type Language = "fa" | "en" | "tr";
 
 function HealthBadge({ status }: { status: string }) {
   const map: Record<string, { color: string; label: string }> = {
@@ -40,6 +42,7 @@ function HealthBadge({ status }: { status: string }) {
   const item = map[status] ?? map.unknown;
   return (
     <span
+      className="provider-health-badge"
       style={{
         fontSize: 11,
         padding: "3px 9px",
@@ -55,9 +58,118 @@ function HealthBadge({ status }: { status: string }) {
   );
 }
 
+/**
+ * The provider table with its own horizontal scroll. On a phone the name column keeps a real
+ * minimum width, so a provider name never breaks letter by letter into a vertical column.
+ */
+export function ProviderTable({
+  providers, language = "fa", busy, sortKey, sortAsc, onSort, onAction, onToggleMember,
+}: {
+  providers: ProviderRow[];
+  language?: Language;
+  busy: Record<string, boolean>;
+  sortKey: SortKey;
+  sortAsc: boolean;
+  onSort: (key: SortKey) => void;
+  onAction: (id: string, action: "test" | "discover" | "delete") => void;
+  onToggleMember: (id: string, next: boolean) => void;
+}) {
+  const t = (fa: string, en: string, tr: string) => language === "en" ? en : language === "tr" ? tr : fa;
+  const SortIcon = ({ k }: { k: SortKey }) =>
+    sortKey === k ? sortAsc ? <ChevronUp size={12} /> : <ChevronDown size={12} /> : null;
+
+  return (
+    <div className="admin-table-wrap">
+      <table className="admin-table provider-table">
+        <thead>
+          <tr>
+            {(
+              [
+                ["providerName", t("نام", "Name", "Ad")],
+                ["healthStatus", t("وضعیت", "Status", "Durum")],
+                ["lastTestedAt", t("آخرین تست", "Last tested", "Son test")],
+              ] as [SortKey, string][]
+            ).map(([k, label]) => (
+              <th key={k} className={`provider-head provider-head-${k}`} onClick={() => onSort(k)}>
+                {label} <SortIcon k={k} />
+              </th>
+            ))}
+            <th className="provider-head provider-head-actions" aria-label={t("عملیات", "Actions", "İşlemler")} />
+          </tr>
+        </thead>
+        <tbody>
+          {providers.map(p => (
+            <tr key={p.id}>
+              <td className="provider-name-cell">
+                <div className="provider-name" dir="auto">{p.displayName || p.providerName}</div>
+                <div className="provider-sub" dir="auto">
+                  {p.apiType} · {p.defaultModel || t("بدون مدل پیش‌فرض", "no default model", "varsayılan model yok")}
+                </div>
+              </td>
+              <td className="provider-status-cell">
+                <HealthBadge status={p.healthStatus} />
+                {p.lastError && <div className="provider-error" title={p.lastError}>{p.lastError}</div>}
+              </td>
+              <td className="provider-tested-cell">
+                {p.lastTestedAt
+                  ? new Date(p.lastTestedAt).toLocaleString(language === "fa" ? "fa-IR" : "en-US", { dateStyle: "short", timeStyle: "short" })
+                  : "—"}
+              </td>
+              <td className="provider-actions-cell">
+                <div className="provider-actions">
+                  <button
+                    type="button"
+                    className={`provider-action${p.memberVisible ? " is-member" : ""}`}
+                    title={p.memberVisible ? t("برای عضوها", "Members", "Üyeler") : t("فقط مدیر", "Admin only", "Yalnız yönetici")}
+                    disabled={busy[p.id]}
+                    onClick={() => onToggleMember(p.id, !p.memberVisible)}
+                  >
+                    {p.memberVisible ? t("برای عضوها", "Members", "Üyeler") : t("فقط مدیر", "Admin only", "Yalnız yönetici")}
+                  </button>
+                  <button
+                    type="button"
+                    className="provider-action provider-action-icon"
+                    title={t("تست", "Test", "Test")}
+                    disabled={busy[p.id]}
+                    onClick={() => onAction(p.id, "test")}
+                  >
+                    {busy[p.id] ? <RefreshCw size={13} className="spin" /> : <Zap size={13} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="provider-action provider-action-icon"
+                    title={t("کشف مدل‌ها", "Discover", "Keşfet")}
+                    disabled={busy[p.id]}
+                    onClick={() => onAction(p.id, "discover")}
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="provider-action provider-action-icon is-danger"
+                    title={t("حذف", "Delete", "Sil")}
+                    disabled={busy[p.id]}
+                    onClick={() => {
+                      if (window.confirm(t("این Provider حذف شود؟", "Delete this provider?", "Bu sağlayıcı silinsin mi?"))) {
+                        onAction(p.id, "delete");
+                      }
+                    }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 interface Props {
   onAdd: () => void;
-  language?: "fa" | "en" | "tr";
+  language?: Language;
 }
 
 export default function ProviderList({ onAdd, language = "fa" }: Props) {
@@ -130,9 +242,6 @@ export default function ProviderList({ onAdd, language = "fa" }: Props) {
     return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
   });
 
-  const SortIcon = ({ k }: { k: SortKey }) =>
-    sortKey === k ? sortAsc ? <ChevronUp size={12} /> : <ChevronDown size={12} /> : null;
-
   return (
     <div>
       <div
@@ -151,7 +260,7 @@ export default function ProviderList({ onAdd, language = "fa" }: Props) {
             ({providers.length})
           </span>
         </strong>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             onClick={() => void load()}
             disabled={loading}
@@ -199,154 +308,16 @@ export default function ProviderList({ onAdd, language = "fa" }: Props) {
       )}
 
       {sorted.length > 0 && (
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-            <thead>
-              <tr style={{ color: "var(--sk-text-dim)" }}>
-                {(
-                  [
-                    ["providerName", t("نام", "Name", "Ad")],
-                    ["healthStatus", t("وضعیت", "Status", "Durum")],
-                    ["lastTestedAt", t("آخرین تست", "Last tested", "Son test")],
-                  ] as [SortKey, string][]
-                ).map(([k, label]) => (
-                  <th
-                    key={k}
-                    style={{
-                      textAlign: "right",
-                      padding: "6px 10px",
-                      borderBottom: "1px solid var(--sk-border)",
-                      fontWeight: 500,
-                      cursor: "pointer",
-                      userSelect: "none",
-                      whiteSpace: "nowrap",
-                    }}
-                    onClick={() => toggleSort(k)}
-                  >
-                    {label} <SortIcon k={k} />
-                  </th>
-                ))}
-                <th style={{ padding: "6px 10px", borderBottom: "1px solid var(--sk-border)" }} />
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((p) => (
-                <tr key={p.id} style={{ borderBottom: "1px solid var(--sk-border)" }}>
-                  <td style={{ padding: "10px 10px" }}>
-                    <div style={{ fontWeight: 600 }}>{p.displayName || p.providerName}</div>
-                    <div style={{ fontSize: 11, color: "var(--sk-text-dim)", marginTop: 2 }}>
-                      {p.apiType} ·{" "}
-                      {p.defaultModel || t("بدون مدل پیش‌فرض", "no default model", "varsayılan model yok")}
-                    </div>
-                  </td>
-                  <td style={{ padding: "10px 10px" }}>
-                    <HealthBadge status={p.healthStatus} />
-                    {p.lastError && (
-                      <div
-                        style={{
-                          fontSize: 10,
-                          color: "var(--sk-error)",
-                          marginTop: 3,
-                          maxWidth: 180,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                        title={p.lastError}
-                      >
-                        {p.lastError}
-                      </div>
-                    )}
-                  </td>
-                  <td style={{ padding: "10px 10px", color: "var(--sk-text-dim)", whiteSpace: "nowrap" }}>
-                    {p.lastTestedAt
-                      ? new Date(p.lastTestedAt).toLocaleString(language === "fa" ? "fa-IR" : "en-US", {
-                          dateStyle: "short",
-                          timeStyle: "short",
-                        })
-                      : "—"}
-                  </td>
-                  <td style={{ padding: "10px 10px" }}>
-                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
-                      <button
-                        title={p.memberVisible ? t("برای عضوها", "Members", "Üyeler") : t("فقط مدیر", "Admin only", "Yalnız yönetici")}
-                        disabled={busy[p.id]}
-                        onClick={() => void toggleMember(p.id, !p.memberVisible)}
-                        style={{
-                          background: p.memberVisible ? "rgba(93,211,189,.16)" : "var(--sk-surface-2)",
-                          border: `1px solid ${p.memberVisible ? "var(--sk-success)" : "var(--sk-border)"}`,
-                          borderRadius: "var(--sk-radius-chip)",
-                          padding: "5px 8px",
-                          cursor: "pointer",
-                          color: p.memberVisible ? "var(--sk-success)" : "var(--sk-text-dim)",
-                          fontSize: 11,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {p.memberVisible ? t("برای عضوها", "Members", "Üyeler") : t("فقط مدیر", "Admin only", "Yalnız yönetici")}
-                      </button>
-                      <button
-                        title={t("تست", "Test", "Test")}
-                        disabled={busy[p.id]}
-                        onClick={() => void runAction(p.id, "test")}
-                        style={{
-                          background: "var(--sk-surface-2)",
-                          border: "1px solid var(--sk-border)",
-                          borderRadius: "var(--sk-radius-chip)",
-                          padding: "5px 8px",
-                          cursor: "pointer",
-                          color: p.healthStatus === "healthy" ? "var(--sk-success)" : "var(--sk-text-dim)",
-                          display: "flex",
-                          alignItems: "center",
-                        }}
-                      >
-                        {busy[p.id] ? <RefreshCw size={13} className="spin" /> : <Zap size={13} />}
-                      </button>
-                      <button
-                        title={t("کشف مدل‌ها", "Discover", "Keşfet")}
-                        disabled={busy[p.id]}
-                        onClick={() => void runAction(p.id, "discover")}
-                        style={{
-                          background: "var(--sk-surface-2)",
-                          border: "1px solid var(--sk-border)",
-                          borderRadius: "var(--sk-radius-chip)",
-                          padding: "5px 8px",
-                          cursor: "pointer",
-                          color: "var(--sk-text-dim)",
-                          display: "flex",
-                          alignItems: "center",
-                        }}
-                      >
-                        <Check size={13} />
-                      </button>
-                      <button
-                        title={t("حذف", "Delete", "Sil")}
-                        disabled={busy[p.id]}
-                        onClick={() => {
-                          if (window.confirm(t("این Provider حذف شود؟", "Delete this provider?", "Bu sağlayıcı silinsin mi?"))) {
-                            void runAction(p.id, "delete");
-                          }
-                        }}
-                        style={{
-                          background: "var(--sk-surface-2)",
-                          border: "1px solid var(--sk-border)",
-                          borderRadius: "var(--sk-radius-chip)",
-                          padding: "5px 8px",
-                          cursor: "pointer",
-                          color: "var(--sk-error)",
-                          display: "flex",
-                          alignItems: "center",
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ProviderTable
+          providers={sorted}
+          language={language}
+          busy={busy}
+          sortKey={sortKey}
+          sortAsc={sortAsc}
+          onSort={toggleSort}
+          onAction={(id, action) => void runAction(id, action)}
+          onToggleMember={(id, next) => void toggleMember(id, next)}
+        />
       )}
     </div>
   );

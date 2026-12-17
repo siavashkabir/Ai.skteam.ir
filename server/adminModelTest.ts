@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
-import { decryptSecret, providerKeyAad } from "./providerSecrets";
+import { readProviderTestKey } from "./lib/testKey";
 
 /**
  * Admin-only smoke call: one short message to one model with the stored key.
@@ -26,11 +26,10 @@ export function registerAdminModelTestRoutes(app: Hono<AppEnv>): void {
       .eq("id", providerId)
       .maybeSingle();
     if (!provider?.endpoint) return c.json({ error: "PROVIDER_NOT_FOUND" }, 404);
-    const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: providerId, p_exclude: [] });
-    const claim = Array.isArray(claimed) ? claimed[0] : null;
-    if (!claim) return c.json({ error: "NO_ACTIVE_KEY" }, 409);
-    const apiKey = await decryptSecret(String(claim.r_ciphertext), providerKeyAad(String(claim.r_id), providerId));
-    if (!apiKey) return c.json({ error: "KEY_DECRYPT_FAILED" }, 500);
+    // A diagnostic call reads the provider key directly and never spends the production daily quota.
+    const { key, error: keyError } = await readProviderTestKey(svc, providerId);
+    if (!key) return c.json({ error: keyError ?? "NO_ACTIVE_KEY" }, keyError === "KEY_DECRYPT_FAILED" ? 500 : 409);
+    const apiKey = key.apiKey;
 
     const started = Date.now();
     try {
@@ -59,13 +58,15 @@ export function registerAdminModelTestRoutes(app: Hono<AppEnv>): void {
         finishReason = payload.choices?.[0]?.finish_reason ?? null;
         usage = payload.usage ?? null;
       } catch { /* a non-JSON error body is reported below */ }
-      await svc.rpc("report_provider_key_result", {
-        p_key_id: claim.r_id,
-        p_status: response.status,
-        p_tokens: 0,
-        p_retry_after_seconds: null,
-        p_error: response.ok ? null : `MODEL_TEST_HTTP_${response.status}`,
-      });
+      if (response.ok || response.status === 401 || response.status === 403) {
+        await svc.rpc("report_provider_key_result", {
+          p_key_id: key.id,
+          p_status: response.status,
+          p_tokens: 0,
+          p_retry_after_seconds: null,
+          p_error: response.ok ? null : `MODEL_TEST_HTTP_${response.status}`,
+        });
+      }
       await auth.client.from("audit_logs").insert({
         actor_id: auth.user.id,
         action: "admin.model.test_call",
@@ -84,7 +85,7 @@ export function registerAdminModelTestRoutes(app: Hono<AppEnv>): void {
         detail: response.ok ? (answer ? null : "پاسخ خالی برگشت؛ سقف توکن یا مدل را بررسی کن.") : raw.replace(/\s+/g, " ").slice(0, 240),
       });
     } catch (error) {
-      await svc.rpc("report_provider_key_result", { p_key_id: claim.r_id, p_status: 0, p_tokens: 0, p_retry_after_seconds: null, p_error: "MODEL_TEST_FAILED" });
+      // A timeout or network error is not a key verdict; keep the key pool untouched.
       return c.json({ ok: false, status: 0, model, error: "MODEL_TEST_FAILED", detail: error instanceof Error ? error.message.slice(0, 200) : null, latencyMs: Date.now() - started }, 502);
     }
   });

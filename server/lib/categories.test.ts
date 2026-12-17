@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ROUTING_CATEGORIES,
   categoriesForCapabilities,
+  chatTestability,
   classifyModelName,
   normalizeCategory,
   resolveModelCategories,
@@ -44,5 +45,16 @@ describe("one source of truth for categories", () => {
     expect(resolveModelCategories({ name: "gpt-oss-120b", categories: ["coding"] })).toEqual(["coding"]);
     expect(resolveModelCategories({ name: "gpt-oss-120b", capabilities: { "text-to-image": true } })).toEqual(["image"]);
     expect(resolveModelCategories({ name: "flux-1-schnell" })).toEqual(["image"]);
+  });
+
+  it("keeps TTS, embedding and batch models out of the chat model test", () => {
+    expect(classifyModelName("canopylabs/orpheus-v1-english")).toBe("voice");
+    expect(chatTestability({ name: "canopylabs/orpheus-v1-english" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    expect(chatTestability({ name: "deepseek/deepseek-v4.1-flash-1214:batch" })).toEqual({ testable: false, reason: "BATCH_ENDPOINT" });
+    expect(chatTestability({ name: "text-embedding-3-large" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    expect(chatTestability({ name: "some-image-model", category: "image" })).toEqual({ testable: false, reason: "NOT_CHAT_MODEL" });
+    expect(chatTestability({ name: "fireworks/ember-1" })).toEqual({ testable: true, reason: null });
+    expect(chatTestability({ name: "gpt-4o", category: "chat" })).toEqual({ testable: true, reason: null });
+    expect(chatTestability({ name: "deepseek-coder-v2" })).toEqual({ testable: true, reason: null });
   });
 });

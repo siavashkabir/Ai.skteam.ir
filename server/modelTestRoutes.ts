@@ -3,17 +3,22 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
-import { decryptSecret, providerKeyAad } from "./providerSecrets";
+import { chatTestability } from "./lib/categories";
+import { readProviderTestKey, type TestKey } from "./lib/testKey";
 import { modelBilling, type Billing } from "./lib/modelCost";
 import { modelFingerprint } from "./lib/fingerprint";
 
 /**
  * The model test page.
  *
- * The panel sends a fixed short Persian message to one model at a time, with the key the provider
- * already has. Each result (ok, HTTP status, error code, latency) goes into `ai_model_tests`, so the
- * table survives a reload and can be filtered, sorted and exported. A slow model cannot burn the
- * whole quota: one request tests at most `MAX_BATCH` models, and the page limits itself further.
+ * The panel sends a fixed short Persian message to one model at a time, with a key of the provider.
+ * Each real result (ok, HTTP status, error code, latency) goes into `ai_model_tests`, so the table
+ * survives a reload and can be filtered, sorted and exported.
+ *
+ * Only chat models are tested: TTS/audio, image, video, music, embedding and batch models answer
+ * 400 or 404 on `/chat/completions`, so they are labelled clearly and never shown as a failure.
+ * The key is read directly (not through the production quota claim): a diagnostic test must not
+ * spend the daily request limit or turn a cooling key into NO_ACTIVE_KEY.
  */
 
 /** The one test message. Fixed on purpose: two runs are comparable. */
@@ -24,7 +29,7 @@ const TEST_TIMEOUT_MS = 45_000;
 
 type ProviderRow = { id: string; provider_name: string; display_name: string | null; endpoint: string | null };
 type ModelRow = {
-  id: string; catalog_key: string; provider_connection_id: string | null;
+  id: string; catalog_key: string; category?: string | null; provider_connection_id: string | null;
   cost_per_1k_tokens: number | string | null; free_daily_units: number | null;
   availability_status: string | null; enabled: boolean | null;
   provider_connections?: { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null } | null;
@@ -47,19 +52,27 @@ export function testsToCsv(rows: TestRow[]): string {
   return `\ufeff${header.join(",")}\n${body.join("\n")}\n`;
 }
 
-/** One call to one model. The key never leaves the server. */
-async function testOne(svc: SupabaseClient, provider: ProviderRow, model: string): Promise<Omit<TestRow, "id" | "model_id" | "provider_id" | "provider" | "tested_at">> {
-  const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: provider.id, p_exclude: [] });
-  const claim = Array.isArray(claimed) ? claimed[0] : null;
-  if (!claim) return { model, ok: false, http_status: 409, error_code: "NO_ACTIVE_KEY", latency_ms: 0, answer_sample: null };
-  const apiKey = await decryptSecret(String(claim.r_ciphertext), providerKeyAad(String(claim.r_id), provider.id));
-  if (!apiKey) return { model, ok: false, http_status: 500, error_code: "KEY_DECRYPT_FAILED", latency_ms: 0, answer_sample: null };
+/** Codes that explain a model cannot be tested, not that the model failed. */
+export const NOT_A_FAILURE_CODES = new Set(["NOT_CHAT_MODEL", "BATCH_ENDPOINT", "NO_ACTIVE_KEY", "NO_ENDPOINT", "KEY_DECRYPT_FAILED"]);
 
+/** Tells the key pool about a real success or a rejected key. Model errors do not touch key health. */
+async function reportKeyOutcome(svc: SupabaseClient, keyId: string, status: number): Promise<void> {
+  if (status >= 200 && status < 300) {
+    await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: status, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
+    return;
+  }
+  if (status === 401 || status === 403) {
+    await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: status, p_tokens: 0, p_retry_after_seconds: null, p_error: `MODEL_TEST_HTTP_${status}` });
+  }
+}
+
+/** One call to one model with the chosen provider key. The key never leaves the server. */
+async function testOne(svc: SupabaseClient, provider: ProviderRow, model: string, key: TestKey): Promise<Omit<TestRow, "id" | "model_id" | "provider_id" | "provider" | "tested_at">> {
   const started = Date.now();
   try {
     const response = await fetch(`${String(provider.endpoint).replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.apiKey}` },
       body: JSON.stringify({ model, messages: [{ role: "user", content: TEST_MESSAGE }], max_tokens: 256 }),
       signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
     });
@@ -75,10 +88,7 @@ async function testOne(svc: SupabaseClient, provider: ProviderRow, model: string
           : "";
       if (!answer) answer = String(payload.choices?.[0]?.message?.reasoning_content ?? payload.choices?.[0]?.message?.reasoning ?? "").trim();
     } catch { /* a non-JSON body is reported as an error below */ }
-    await svc.rpc("report_provider_key_result", {
-      p_key_id: claim.r_id, p_status: response.status, p_tokens: 0, p_retry_after_seconds: null,
-      p_error: response.ok ? null : `MODEL_TEST_HTTP_${response.status}`,
-    });
+    try { await reportKeyOutcome(svc, key.id, response.status); } catch { /* bookkeeping is best effort */ }
     const ok = response.ok && Boolean(answer);
     return {
       model, ok,
@@ -112,14 +122,14 @@ async function todayUse(svc: SupabaseClient, modelIds: string[]): Promise<Map<st
 }
 
 export function registerModelTestRoutes(app: Hono<AppEnv>): void {
-  // ---- The table: every model with its last test and its free/paid tag --------------------------
+  // ---- The table: every model with its last real test, its chat testability and free/paid tag ---
   app.get("/api/admin/model-tests", async c => {
-    const auth = await requireAdmin(c);
+    await requireAdmin(c);
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data: models, error } = await svc
       .from("ai_models")
-      .select("id,catalog_key,provider_connection_id,cost_per_1k_tokens,free_daily_units,availability_status,enabled,provider_connections(provider_name,display_name,endpoint,metadata)")
+      .select("id,catalog_key,category,provider_connection_id,cost_per_1k_tokens,free_daily_units,availability_status,enabled,provider_connections(provider_name,display_name,endpoint,metadata)")
       .order("catalog_key", { ascending: true })
       .limit(1000);
     if (error) return c.json({ error: "MODEL_LIST_FAILED" }, 502);
@@ -127,9 +137,14 @@ export function registerModelTestRoutes(app: Hono<AppEnv>): void {
 
     const { data: keys } = await svc.from("ai_provider_keys").select("provider_connection_id,status").limit(2000);
     const activeKeys = new Map<string, number>();
+    // Any non-disabled key can be used by a diagnostic test, even a cooling or invalid one.
+    const usableKeys = new Set<string>();
     for (const key of keys ?? []) {
       const id = String((key as { provider_connection_id?: string }).provider_connection_id ?? "");
-      if (id && (key as { status?: string }).status === "active") activeKeys.set(id, (activeKeys.get(id) ?? 0) + 1);
+      if (!id) continue;
+      const status = String((key as { status?: string }).status ?? "");
+      if (status === "active") activeKeys.set(id, (activeKeys.get(id) ?? 0) + 1);
+      if (status !== "disabled") usableKeys.add(id);
     }
     const today = await todayUse(svc, rows.map(row => row.id));
 
@@ -142,6 +157,8 @@ export function registerModelTestRoutes(app: Hono<AppEnv>): void {
     const latest = new Map<string, TestRow>();
     if (!testError) {
       for (const row of (tests ?? []) as TestRow[]) {
+        // Old rows from non-chat models are not a real model failure: do not show them as latest.
+        if (row.error_code && NOT_A_FAILURE_CODES.has(row.error_code)) continue;
         const key = row.model_id ?? `${row.provider_id}:${row.model}`;
         if (!latest.has(key)) latest.set(key, row);
       }
@@ -157,13 +174,19 @@ export function registerModelTestRoutes(app: Hono<AppEnv>): void {
         hasActiveKey: (activeKeys.get(providerId) ?? 0) > 0 && Boolean(row.provider_connections?.endpoint),
         providerFree: (row.provider_connections?.metadata ?? {}).free_tier === true,
       });
+      const testability = chatTestability({ name: row.catalog_key, category: row.category });
       return {
         id: row.id,
         model: row.catalog_key,
         providerId,
         provider: row.provider_connections?.display_name ?? row.provider_connections?.provider_name ?? null,
+        category: row.category ?? null,
         availability: row.availability_status ?? "unknown",
         enabled: row.enabled === true,
+        testable: testability.testable,
+        notTestableReason: testability.reason,
+        hasKey: usableKeys.has(providerId),
+        hasEndpoint: Boolean(row.provider_connections?.endpoint),
         billing,
         last: latest.get(row.id) ?? null,
       };
@@ -187,38 +210,60 @@ export function registerModelTestRoutes(app: Hono<AppEnv>): void {
 
     const { data } = await svc
       .from("ai_models")
-      .select("id,catalog_key,provider_connection_id,provider_connections(id,provider_name,display_name,endpoint)")
+      .select("id,catalog_key,category,provider_connection_id,provider_connections(id,provider_name,display_name,endpoint)")
       .in("id", ids);
     const models = (data ?? []) as unknown as Array<ModelRow & { provider_connections?: ProviderRow | null }>;
 
     const results: TestRow[] = [];
+    const toSave: TestRow[] = [];
     for (const model of models) {
       const provider = model.provider_connections;
-      if (!provider?.endpoint) {
-        results.push({ id: crypto.randomUUID(), model_id: model.id, provider_id: model.provider_connection_id, model: model.catalog_key, provider: provider?.display_name ?? null, ok: false, http_status: 0, error_code: "NO_ENDPOINT", latency_ms: 0, answer_sample: null, tested_at: new Date().toISOString() });
+      const now = new Date().toISOString();
+      const skipped = (errorCode: string, httpStatus = 0): TestRow => ({
+        id: crypto.randomUUID(), model_id: model.id, provider_id: model.provider_connection_id, model: model.catalog_key,
+        provider: provider?.display_name ?? provider?.provider_name ?? null, ok: false, http_status: httpStatus,
+        error_code: errorCode, latency_ms: 0, answer_sample: null, tested_at: now,
+      });
+      // Non-chat models are not failures: they are labelled clearly and no provider call is made.
+      const testability = chatTestability({ name: model.catalog_key, category: model.category });
+      if (!testability.testable) {
+        results.push(skipped(testability.reason ?? "NOT_CHAT_MODEL"));
         continue;
       }
-      const outcome = await testOne(svc, provider, model.catalog_key);
-      results.push({
+      if (!provider?.endpoint) {
+        results.push(skipped("NO_ENDPOINT"));
+        continue;
+      }
+      const { key, error } = await readProviderTestKey(svc, provider.id);
+      if (!key) {
+        results.push(skipped(error ?? "NO_ACTIVE_KEY", error === "KEY_DECRYPT_FAILED" ? 500 : 409));
+        continue;
+      }
+      const outcome = await testOne(svc, provider, model.catalog_key, key);
+      const row: TestRow = {
         id: crypto.randomUUID(),
         model_id: model.id,
         provider_id: provider.id,
         provider: provider.display_name ?? provider.provider_name ?? null,
         tested_at: new Date().toISOString(),
         ...outcome,
-      });
+      };
+      results.push(row);
+      toSave.push(row);
     }
 
-    // History is best effort: without the migration the test itself still reports its result.
-    const { error: saveError } = await svc.from("ai_model_tests").insert(results.map(row => ({
-      model_id: row.model_id, provider_id: row.provider_id, model: row.model, provider: row.provider,
-      ok: row.ok, http_status: row.http_status, error_code: row.error_code, latency_ms: row.latency_ms,
-      answer_sample: row.answer_sample, tested_by: auth.user.id,
-    })));
+    // History is best effort and only real provider results are saved, never a skipped config check.
+    const { error: saveError } = toSave.length > 0
+      ? await svc.from("ai_model_tests").insert(toSave.map(row => ({
+        model_id: row.model_id, provider_id: row.provider_id, model: row.model, provider: row.provider,
+        ok: row.ok, http_status: row.http_status, error_code: row.error_code, latency_ms: row.latency_ms,
+        answer_sample: row.answer_sample, tested_by: auth.user.id,
+      })))
+      : { error: null };
     try {
-      await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.model_test.batch", metadata: { count: results.length, ok: results.filter(row => row.ok).length } });
+      await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.model_test.batch", metadata: { count: results.length, tested: toSave.length, ok: results.filter(row => row.ok).length } });
     } catch { /* audit is best effort */ }
-    return c.json({ results, saved: !saveError, saveNote: saveError ? "نتیجه نمایش داده شد ولی ذخیره نشد؛ migration جدول ai_model_tests را اجرا کن." : null });
+    return c.json({ results, saved: !saveError, skipped: results.length - toSave.length, saveNote: saveError ? "نتیجه نمایش داده شد ولی ذخیره نشد؛ migration جدول ai_model_tests را اجرا کن." : null });
   });
 
   // ---- CSV of the stored results ---------------------------------------------------------------

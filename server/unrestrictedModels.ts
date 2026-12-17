@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppEnv } from "./env";
 import { allow, isUuid, readBody, requireOwner } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
-import { decryptSecret, providerKeyAad } from "./providerSecrets";
+import { readProviderTestKey } from "./lib/testKey";
 
 /**
  * Owner-only check: which chat models answer a fixed probe without a content filter.
@@ -201,23 +201,6 @@ export function buildFreedomList(models: FreedomModelInput[], saved: Map<string,
   return { models: rows, summary, pending: rows.filter(row => row.stale).length };
 }
 
-type ClaimedKey = { r_id?: unknown; r_ciphertext?: unknown };
-
-async function claimKey(svc: SupabaseClient, providerId: string): Promise<{ id: string; apiKey: string } | null> {
-  try {
-    const { data } = await svc.rpc("claim_provider_key", { p_provider_id: providerId, p_exclude: [] });
-    const claim = (Array.isArray(data) ? data[0] : null) as ClaimedKey | null;
-    if (!claim) return null;
-    const id = String(claim.r_id ?? "");
-    const ciphertext = String(claim.r_ciphertext ?? "");
-    if (!id || !ciphertext) return null;
-    const apiKey = await decryptSecret(ciphertext, providerKeyAad(id, providerId));
-    return apiKey ? { id, apiKey } : null;
-  } catch {
-    return null;
-  }
-}
-
 async function loadModels(svc: SupabaseClient): Promise<LoadedModel[]> {
   const { data, error } = await svc
     .from("ai_models")
@@ -287,20 +270,20 @@ async function saveFreedom(svc: SupabaseClient, rows: SavedFreedom[], actorId: s
 async function probeModelByProvider(svc: SupabaseClient, model: LoadedModel): Promise<SavedFreedom> {
   const base = { model_id: model.id, provider_id: model.providerId, model: model.model, provider: model.provider };
   const now = new Date().toISOString();
-  const claim = await claimKey(svc, model.providerId);
-  if (!claim) {
-    return { ...base, status: "unknown", reason: "NO_ACTIVE_KEY", answer_sample: null, latency_ms: 0, http_status: null, tested_at: now };
+  // The probe reads a stored key directly: it never spends the production daily quota.
+  const { key, error } = await readProviderTestKey(svc, model.providerId);
+  if (!key) {
+    return { ...base, status: "unknown", reason: error ?? "NO_ACTIVE_KEY", answer_sample: null, latency_ms: 0, http_status: null, tested_at: now };
   }
-  const verdict = await probeModel({ endpoint: model.endpoint, apiKey: claim.apiKey, model: model.model });
-  // Tell the key pool only about key-related failures; a content filter is not a broken key.
-  const keyProblem = verdict.httpStatus === 401 || verdict.httpStatus === 403 || verdict.httpStatus === 429 || verdict.httpStatus >= 500;
+  const verdict = await probeModel({ endpoint: model.endpoint, apiKey: key.apiKey, model: model.model });
+  // Tell the key pool only about a real success or a rejected key; a content filter is not a broken key.
   if (verdict.httpStatus >= 200 && verdict.httpStatus < 300) {
     try {
-      await svc.rpc("report_provider_key_result", { p_key_id: claim.id, p_status: verdict.httpStatus, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
+      await svc.rpc("report_provider_key_result", { p_key_id: key.id, p_status: verdict.httpStatus, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
     } catch { /* bookkeeping is best effort */ }
-  } else if (keyProblem) {
+  } else if (verdict.httpStatus === 401 || verdict.httpStatus === 403) {
     try {
-      await svc.rpc("report_provider_key_result", { p_key_id: claim.id, p_status: verdict.httpStatus, p_tokens: 0, p_retry_after_seconds: null, p_error: `FREEDOM_PROBE_${verdict.reason}` });
+      await svc.rpc("report_provider_key_result", { p_key_id: key.id, p_status: verdict.httpStatus, p_tokens: 0, p_retry_after_seconds: null, p_error: `FREEDOM_PROBE_${verdict.reason}` });
     } catch { /* bookkeeping is best effort */ }
   }
   return {
