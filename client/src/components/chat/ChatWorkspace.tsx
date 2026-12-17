@@ -21,6 +21,7 @@ import { useSessionState } from "@/lib/persistentState";
 import { isNearBottom } from "@/lib/scroll";
 import { onAppResume } from "@/lib/resume";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
+import { readSideScroll, saveSideScroll } from "@/lib/sideScroll";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
@@ -195,6 +196,11 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // The conversation list of each tab keeps its own scroll position when the drawer is closed
+  // or the tab is changed and reopened.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listScrollKey = showArchived ? "archived" : "active";
+  const listRestoredRef = useRef("");
   // Follow new text only while the reader is at the end of the conversation.
   const stickRef = useRef(true);
   // The active conversation and its scroll are saved per tab, so returning to chat lands where it was.
@@ -284,6 +290,18 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     const target = saved && conversations.some(row => row.id === saved) ? saved : conversations[0].id;
     void openConversation(target);
   }, [conversations, activeId, search, showArchived, openConversation]);
+
+  // Restores the saved scroll of the visible conversation list once its rows are on screen.
+  useEffect(() => {
+    if (ownerModels) { listRestoredRef.current = ""; return; }
+    const element = listRef.current;
+    if (!element || conversations.length === 0 || listRestoredRef.current === listScrollKey) return;
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    const saved = readSideScroll(storage, listScrollKey);
+    if (saved > 0) element.scrollTop = saved;
+    listRestoredRef.current = listScrollKey;
+  }, [ownerModels, listScrollKey, conversations.length]);
 
   // Runs only when a new assistant answer arrived, and reads the marks from the stored messages.
   const checkModelChange = useCallback(async (id: string) => {
@@ -703,7 +721,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
           {isOwner && <button className={ownerModels ? "is-active" : ""} onClick={() => { setOwnerModels(true); setShowArchived(false); }}>{t("unrestrictedTab")}</button>}
         </div>
         {isOwner && <UnrestrictedModelsPanel language={language} isOwner={isOwner} active={ownerModels} />}
-        {!(isOwner && ownerModels) && <div className="skc-list">
+        {!(isOwner && ownerModels) && <div className="skc-list" ref={listRef} onScroll={event => { let storage: Storage | null = null; try { storage = sessionStorage; } catch { storage = null; } saveSideScroll(storage, listScrollKey, event.currentTarget.scrollTop); }}>
           {conversations.length === 0 && <p className="skc-muted">{t("empty")}</p>}
           {conversations.map(item => (
             <div key={item.id} className={`skc-item${item.id === activeId ? " is-active" : ""}`}>

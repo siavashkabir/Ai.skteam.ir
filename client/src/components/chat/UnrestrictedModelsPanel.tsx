@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LockOpen, RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
+import { readSideScroll, saveSideScroll } from "@/lib/sideScroll";
 
 type Language = "fa" | "en" | "tr";
 export type FreedomStatus = "unrestricted" | "restricted" | "unknown";
@@ -204,6 +205,8 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const scrollRestoredRef = useRef(false);
   const autoRef = useRef(false);
   const checkingRef = useRef(false);
   const aliveRef = useRef(true);
@@ -330,10 +333,29 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOwner]);
 
+  // The panel is its own scroll box. Save its place while scrolling and restore it when the owner
+  // comes back to this tab, after the list has loaded.
+  useEffect(() => {
+    if (!active) { scrollRestoredRef.current = false; return; }
+    const element = panelRef.current;
+    if (!element || !payload || scrollRestoredRef.current) return;
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    const saved = readSideScroll(storage, "unrestricted");
+    if (saved > 0) element.scrollTop = saved;
+    scrollRestoredRef.current = true;
+  }, [active, payload]);
+
   if (!isOwner) return null;
 
   return (
-    <div className={`unrestricted-panel${active ? "" : " is-hidden"}`} hidden={!active} aria-hidden={!active}>
+    <div
+      ref={panelRef}
+      className={`unrestricted-panel${active ? "" : " is-hidden"}`}
+      hidden={!active}
+      aria-hidden={!active}
+      onScroll={event => { let storage: Storage | null = null; try { storage = sessionStorage; } catch { storage = null; } saveSideScroll(storage, "unrestricted", event.currentTarget.scrollTop); }}
+    >
       <div className="unrestricted-head">
         <strong><LockOpen size={15} /> {text.title}</strong>
         <button type="button" className="unrestricted-check" onClick={() => void fullCheck()} disabled={checking || loading || !payload}>

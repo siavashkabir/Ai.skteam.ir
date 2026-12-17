@@ -121,3 +121,17 @@
   .skc-composer-wrap { position: sticky; bottom: 0; background: var(--white); z-index: 12; }
   .skc-plus-button, .skc-send { min-height: 44px; }
 }
+
+/* --- Sidebar scroll repair: every tab scrolls on its own, top controls stay in place ------- */
+.skc-side { min-height: 0; max-height: 100%; }
+.skc-side-top, .skc-search, .skc-tabs, .skc-credits { flex: 0 0 auto; }
+.skc-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); scrollbar-width: thin; scrollbar-color: rgba(127,127,127,.35) transparent; }
+.skc-list::-webkit-scrollbar { width: 6px; }
+.skc-list::-webkit-scrollbar-thumb { background: rgba(127,127,127,.35); border-radius: 99px; }
+.unrestricted-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); scrollbar-width: thin; scrollbar-color: rgba(127,127,127,.35) transparent; }
+.unrestricted-panel::-webkit-scrollbar { width: 6px; }
+.unrestricted-panel::-webkit-scrollbar-thumb { background: rgba(127,127,127,.35); border-radius: 99px; }
+@media (max-width: 860px) {
+  .skc-side { height: 100dvh; max-height: 100dvh; overflow: hidden; }
+  .skc-side-top { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
+}
