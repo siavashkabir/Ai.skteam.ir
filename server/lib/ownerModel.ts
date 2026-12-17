@@ -47,7 +47,37 @@ export function applyOwnerChoice(
 }
 
 /** Reads the saved owner chat choice. Missing row or auto mode means the normal chain is used. */
+const CHOICE_SELECT_ACTION = "owner.chat_model.select";
+const CHOICE_CLEAR_ACTION = "owner.chat_model.clear";
+
+type ChoiceLogRow = { action?: unknown; metadata?: unknown };
+
+function choiceFromLog(row: ChoiceLogRow | null | undefined): { selectionMode: "auto" | "manual"; selectedModelId: string | null; fallbackModelId: null } | null {
+  if (!row) return null;
+  if (row.action === CHOICE_CLEAR_ACTION) return { selectionMode: "auto", selectedModelId: null, fallbackModelId: null };
+  let metadata = row.metadata;
+  if (typeof metadata === "string") {
+    try { metadata = JSON.parse(metadata); } catch { metadata = null; }
+  }
+  const modelId = (metadata as { model_id?: unknown } | null)?.model_id;
+  if (typeof modelId !== "string" || !modelId) return { selectionMode: "auto", selectedModelId: null, fallbackModelId: null };
+  return { selectionMode: "manual", selectedModelId: modelId, fallbackModelId: null };
+}
+
 export async function readOwnerChoice(svc: SupabaseClient): Promise<OwnerModelChoice & { selectionMode: "auto" | "manual" }> {
+  // The latest owner choice log is the durable store: it works even when the database check
+  // constraint on ai_routing_policies does not accept the owner_chat category yet.
+  try {
+    const { data } = await svc
+      .from("audit_logs")
+      .select("action,metadata,created_at")
+      .in("action", [CHOICE_SELECT_ACTION, CHOICE_CLEAR_ACTION])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const fromLog = choiceFromLog((data ?? null) as ChoiceLogRow | null);
+    if (fromLog) return fromLog;
+  } catch { /* fall back to the policy row */ }
   try {
     const { data } = await svc
       .from("ai_routing_policies")
@@ -66,6 +96,40 @@ export async function readOwnerChoice(svc: SupabaseClient): Promise<OwnerModelCh
   }
 }
 
+/**
+ * Saves the owner chat choice. The audit row carries the choice and always works; the routing
+ * policy row is written too (best effort) for databases whose category check accepts owner_chat.
+ */
+export async function saveOwnerChoice(
+  svc: SupabaseClient,
+  input: { modelId: string | null; userId: string; model?: string | null },
+): Promise<{ ok: true } | { ok: false; detail?: string }> {
+  const now = new Date().toISOString();
+  const manual = Boolean(input.modelId);
+  const log = await svc.from("audit_logs").insert({
+    actor_id: input.userId,
+    action: manual ? CHOICE_SELECT_ACTION : CHOICE_CLEAR_ACTION,
+    metadata: manual ? { model_id: input.modelId, model: input.model ?? null } : { mode: "auto" },
+  });
+  const policy = await svc.from("ai_routing_policies").upsert({
+    category: OWNER_CHAT_CATEGORY,
+    selection_mode: manual ? "manual" : "auto",
+    selected_model_id: input.modelId,
+    fallback_model_id: null,
+    enabled: true,
+    updated_by: input.userId,
+    updated_at: now,
+  }, { onConflict: "category" });
+  if (log.error) {
+    const detail = [log.error.message, policy.error?.message].filter(Boolean).join(" | ");
+    console.error("owner model choice save failed", detail || "unknown");
+    // If the policy row saved, the choice is still durable through the fallback reader.
+    if (policy.error) return { ok: false, detail };
+  }
+  if (policy.error) console.warn("owner_chat routing policy not saved (check constraint?); audit log stores the choice", policy.error.message);
+  return { ok: true };
+}
+
 type ChosenRow = {
   catalog_key?: unknown;
   enabled?: unknown;
@@ -75,7 +139,9 @@ type ChosenRow = {
 
 /** Turns one `ai_models` row with its provider into a chat target, or null when it is not usable. */
 export function targetFromChosenRow(row: ChosenRow | null | undefined): Target | null {
-  if (!row || row.enabled !== true || row.availability_status !== "available") return null;
+  // The owner may pick an unrestricted model whose catalog row is not enabled yet; the probe
+  // already proved it answers with an active key, so only the provider connection must exist.
+  if (!row) return null;
   const model = typeof row.catalog_key === "string" ? row.catalog_key.trim() : "";
   const rawProvider = row.provider_connections;
   const provider = (Array.isArray(rawProvider) ? rawProvider[0] : rawProvider) as

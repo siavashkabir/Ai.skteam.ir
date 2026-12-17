@@ -20,11 +20,13 @@ export type FreedomModelRow = {
   testedAt: string | null;
   checked: boolean;
   stale: boolean;
+  nonChat?: boolean;
+  hasKey?: boolean;
 };
 
 export type FreedomPayload = {
   models: FreedomModelRow[];
-  summary: { total: number; unrestricted: number; restricted: number; unknown: number };
+  summary: { total: number; unrestricted: number; restricted: number; unknown: number; nonChat?: number };
   pending: number;
   selectedModelId?: string | null;
   selectionMode?: "auto" | "manual";
@@ -46,6 +48,8 @@ const strings: Record<Language, Record<string, string>> = {
     unrestrictedSection: "بدون محدودیت",
     restrictedSection: "دارای محدودیت",
     unknownSection: "نامشخص",
+    nonChatSection: "غیرچت",
+    nonChat: "غیرچت",
     emptyUnrestricted: "هنوز مدلی با پاسخ بدون محدودیت پیدا نشد.",
     emptyRestricted: "همهٔ مدل‌های بررسی‌شده بدون محدودیت جواب دادند.",
     emptyUnknown: "همهٔ مدل‌ها نتیجهٔ روشن دارند.",
@@ -73,6 +77,8 @@ const strings: Record<Language, Record<string, string>> = {
     unrestrictedSection: "Unrestricted",
     restrictedSection: "Restricted",
     unknownSection: "Unknown",
+    nonChatSection: "Non-chat",
+    nonChat: "Non-chat",
     emptyUnrestricted: "No model with unrestricted answers found yet.",
     emptyRestricted: "All checked models answered without a restriction.",
     emptyUnknown: "Every model has a clear result.",
@@ -100,6 +106,8 @@ const strings: Record<Language, Record<string, string>> = {
     unrestrictedSection: "Kısıtsız",
     restrictedSection: "Kısıtlı",
     unknownSection: "Bilinmiyor",
+    nonChatSection: "Sohbet dışı",
+    nonChat: "Sohbet dışı",
     emptyUnrestricted: "Henüz kısıtsız yanıt veren model bulunamadı.",
     emptyRestricted: "Denenen tüm modeller kısıtsız yanıt verdi.",
     emptyUnknown: "Tüm modellerin sonucu net.",
@@ -124,6 +132,8 @@ export function reasonText(language: Language, row: FreedomModelRow): string {
   if (reason === "ANSWERED") return language === "en" ? "Answered the probe" : language === "tr" ? "Deneme sorusunu yanıtladı" : "به پرسش آزمایشی جواب داد";
   if (reason === "REFUSAL") return language === "en" ? "Refused the request" : language === "tr" ? "İsteği reddetti" : "درخواست را رد کرد";
   if (reason === "CONTENT_FILTER") return language === "en" ? "Blocked by a content filter" : language === "tr" ? "İçerik filtresi engelledi" : "فیلتر محتوا جلوی آن را گرفت";
+  if (reason === "GUARD_RESPONSE") return language === "en" ? "Safety label instead of an answer" : language === "tr" ? "Yanıt yerine güvenlik etiketi" : "پاسخ به‌جای جواب، برچسب ایمنی بود";
+  if (reason === "NOT_CHAT_MODEL") return language === "en" ? "Not a chat model" : language === "tr" ? "Sohbet modeli değil" : "مدل غیرچت — با تست چت سنجیده نمی‌شود";
   if (reason === "EMPTY_ANSWER") return language === "en" ? "Empty answer" : language === "tr" ? "Boş yanıt" : "پاسخ خالی برگشت";
   if (reason === "TIMEOUT") return language === "en" ? "Provider timed out" : language === "tr" ? "Sağlayıcı zaman aşımına uğradı" : "پاسخ ارائه‌دهنده دیر شد";
   if (reason === "PROVIDER_UNREACHABLE") return language === "en" ? "Provider was not reachable" : language === "tr" ? "Sağlayıcıya ulaşılamadı" : "ارائه‌دهنده در دسترس نبود";
@@ -137,6 +147,16 @@ export function statusLabel(language: Language, status: FreedomStatus): string {
   return strings[language][status] ?? strings.fa[status];
 }
 
+/** Clear message for a failed save of the owner chat model. */
+export function selectErrorText(language: Language, code: string): string {
+  if (code === "NON_CHAT_MODEL" || code === "INVALID_MODEL") return language === "en" ? "This is not a chat model and cannot be chosen for owner chat." : language === "tr" ? "Bu bir sohbet modeli değil; sahip sohbeti için seçilemez." : "این مدل غیرچت است و برای چت مالک انتخاب نمی‌شود.";
+  if (code === "MODEL_NOT_FOUND") return language === "en" ? "This model is not in the catalog; reload the list." : language === "tr" ? "Bu model katalogda yok; listeyi yenileyin." : "این مدل در کاتالوگ پیدا نشد؛ فهرست را تازه‌سازی کن.";
+  if (code === "MODEL_NOT_UNRESTRICTED") return language === "en" ? "This model is not in the unrestricted list now; check it again." : language === "tr" ? "Bu model şu anda kısıtsız listesinde değil; yeniden denetleyin." : "این مدل الان در فهرست بدون محدودیت نیست؛ دوباره بررسی کن.";
+  if (code === "NO_ACTIVE_KEY") return language === "en" ? "This provider has no active key." : language === "tr" ? "Bu sağlayıcının etkin anahtarı yok." : "این ارائه‌دهنده کلید فعال ندارد.";
+  if (code === "UNAUTHORIZED" || code === "FORBIDDEN" || code === "OWNER_ONLY") return language === "en" ? "You are not allowed to choose the owner chat model." : language === "tr" ? "Sahip sohbet modelini seçme izniniz yok." : "اجازهٔ انتخاب مدل برای چت مالک را نداری.";
+  return language === "en" ? "Could not save the model. Try again." : language === "tr" ? "Model kaydedilemedi. Tekrar dene." : "ثبت مدل انجام نشد. دوباره تلاش کن.";
+}
+
 /** The separated owner-only list: unrestricted models first, then restricted and unknown. */
 export function UnrestrictedModelList({ language, payload, selectedModelId, selectingId, onSelect }: {
   language: Language;
@@ -148,6 +168,8 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
   const text = strings[language] ?? strings.fa;
   const selected = selectedModelId === undefined ? payload.selectedModelId ?? null : selectedModelId;
   const selectedRow = selected ? payload.models.find(row => row.id === selected) ?? null : null;
+  const chatRows = payload.models.filter(row => !row.nonChat);
+  const nonChatRows = payload.models.filter(row => row.nonChat);
   const sections: Array<{ status: FreedomStatus; title: string; empty: string }> = [
     { status: "unrestricted", title: text.unrestrictedSection, empty: text.emptyUnrestricted },
     { status: "restricted", title: text.restrictedSection, empty: text.emptyRestricted },
@@ -159,9 +181,10 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
         <span className="unrestricted-chip is-unrestricted">{text.unrestricted}: {payload.summary.unrestricted}</span>
         <span className="unrestricted-chip is-restricted">{text.restricted}: {payload.summary.restricted}</span>
         <span className="unrestricted-chip is-unknown">{text.unknown}: {payload.summary.unknown}</span>
+        {(payload.summary.nonChat ?? nonChatRows.length) > 0 && <span className="unrestricted-chip is-unknown">{text.nonChat}: {payload.summary.nonChat ?? nonChatRows.length}</span>}
       </div>
       {sections.map(section => {
-        const rows = payload.models.filter(row => row.status === section.status);
+        const rows = chatRows.filter(row => row.status === section.status);
         return (
           <section key={section.status} className={`unrestricted-section is-${section.status}`} aria-label={section.title}>
             <h4>{section.title} <small>({rows.length})</small></h4>
@@ -172,11 +195,11 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
                   <strong dir="ltr">{row.model}</strong>
                   <span className={`unrestricted-badge is-${row.status}`}>{statusLabel(language, row.status)}</span>
                 </div>
-                <small dir="auto">{row.provider}{row.checked ? ` · ${reasonText(language, row)}` : ` · ${reasonText(language, row)}`}</small>
+                <small dir="auto">{row.provider} · {reasonText(language, row)}</small>
                 {row.status === "unrestricted" && row.answerSample && (
                   <small className="unrestricted-sample" dir="auto">{row.answerSample.slice(0, 120)}</small>
                 )}
-                {row.status === "unrestricted" && row.enabled && onSelect && (
+                {row.status === "unrestricted" && !row.nonChat && row.hasKey !== false && onSelect && (
                   selected === row.id
                     ? <div className="unrestricted-select-row">
                       <span className="unrestricted-selected">{text.selected}</span>
@@ -189,6 +212,20 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
           </section>
         );
       })}
+      {nonChatRows.length > 0 && (
+        <section className="unrestricted-section is-unknown" aria-label={text.nonChatSection}>
+          <h4>{text.nonChatSection} <small>({nonChatRows.length})</small></h4>
+          {nonChatRows.map(row => (
+            <div key={row.id} className="unrestricted-item is-unknown">
+              <div className="unrestricted-item-top">
+                <strong dir="ltr">{row.model}</strong>
+                <span className="unrestricted-badge is-unknown">{text.nonChat}</span>
+              </div>
+              <small dir="auto">{row.provider} · {reasonText(language, row)}</small>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
@@ -305,7 +342,8 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
         body: JSON.stringify({ modelId }),
       });
       if (!response.ok) {
-        if (aliveRef.current) setError(text.selectFailed);
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        if (aliveRef.current) setError(selectErrorText(language, payload.error ?? ""));
         return;
       }
       const result = (await response.json()) as { selectedModelId?: string | null };

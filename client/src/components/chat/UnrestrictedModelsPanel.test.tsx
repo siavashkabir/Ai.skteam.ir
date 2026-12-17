@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("streamdown", () => ({ Streamdown: ({ children }: { children?: unknown }) => children ?? null }));
 
 import ChatWorkspace from "./ChatWorkspace";
-import UnrestrictedModelsPanel, { UnrestrictedModelList, type FreedomPayload } from "./UnrestrictedModelsPanel";
+import UnrestrictedModelsPanel, { UnrestrictedModelList, selectErrorText, type FreedomPayload } from "./UnrestrictedModelsPanel";
 
 const payload: FreedomPayload = {
   summary: { total: 3, unrestricted: 1, restricted: 1, unknown: 1 },
@@ -39,6 +39,48 @@ describe("unrestricted model list display", () => {
     expect(html).toContain("انتخاب برای چت مالک");
     // Restricted and unknown models are never selectable.
     expect(html.match(/انتخاب برای چت مالک/g)?.length).toBe(1);
+  });
+
+  it("shows the select button for every unrestricted chat model with an active key, even when the catalog row is disabled", () => {
+    const withDisabled: FreedomPayload = {
+      ...payload,
+      summary: { total: 4, unrestricted: 3, restricted: 1, unknown: 1 },
+      models: [
+        ...payload.models,
+        { id: "m4", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", provider: "Cloudflare Workers AI", providerId: "p3", enabled: false, hasKey: true, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 200, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
+        { id: "m5", model: "@cf/google/gemma-4-26b-a4b-it", provider: "Cloudflare Workers AI", providerId: "p3", enabled: false, hasKey: true, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 250, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
+        { id: "m6", model: "@cf/meta/llama-4-scout-17b-16e-instruct", provider: "Cloudflare Workers AI", providerId: "p3", enabled: true, hasKey: false, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 250, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
+      ],
+    };
+    const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={withDisabled} onSelect={() => undefined} />);
+    // m2, m4 and m5 have an active key; m6 has no key, so no select button for it.
+    expect(html.match(/انتخاب برای چت مالک/g)?.length).toBe(3);
+  });
+
+  it("never offers selection or an unrestricted badge for a guard model and labels it non-chat", () => {
+    const withGuard: FreedomPayload = {
+      ...payload,
+      summary: { total: 3, unrestricted: 1, restricted: 1, unknown: 1, nonChat: 1 },
+      models: [
+        ...payload.models,
+        { id: "g1", model: "@cf/meta/llama-guard-3-8b", provider: "Cloudflare Workers AI", providerId: "p3", enabled: true, nonChat: true, hasKey: true, status: "unknown", reason: "NOT_CHAT_MODEL", answerSample: null, latencyMs: null, httpStatus: null, testedAt: null, checked: false, stale: false },
+      ],
+    };
+    const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={withGuard} onSelect={() => undefined} />);
+    expect(html).toContain("غیرچت");
+    expect(html).toContain("llama-guard-3-8b");
+    // Only the chat model (dolphin-2.9) is selectable; the guard model has no button.
+    expect(html.match(/انتخاب برای چت مالک/g)?.length).toBe(1);
+    const guardIndex = html.indexOf("llama-guard-3-8b");
+    expect(html.indexOf("unrestricted-section is-unrestricted")).toBeLessThan(guardIndex);
+    expect(guardIndex).toBeGreaterThan(html.indexOf("unrestricted-section is-unknown"));
+  });
+
+  it("shows clear save errors for the server codes", () => {
+    expect(selectErrorText("fa", "NON_CHAT_MODEL")).toContain("غیرچت");
+    expect(selectErrorText("fa", "NO_ACTIVE_KEY")).toContain("کلید فعال ندارد");
+    expect(selectErrorText("fa", "MODEL_NOT_UNRESTRICTED")).toContain("دوباره بررسی");
+    expect(selectErrorText("fa", "OWNER_MODEL_SAVE_FAILED")).toBe("ثبت مدل انجام نشد. دوباره تلاش کن.");
   });
 
   it("marks the chosen model as the current owner chat model and offers to clear it", () => {
