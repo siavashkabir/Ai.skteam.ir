@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { applyOwnerChoice, readOwnerChoice, saveOwnerChoice, targetFromChosenRow } from "./ownerModel";
 import type { Target } from "./providers";
@@ -110,6 +110,34 @@ describe("owner chat model choice storage", () => {
   it("reports failure only when both the audit log and the policy row fail to save", async () => {
     const { client } = fakeSvc({ auditError: { message: "audit down" }, policyError: { message: "check constraint" } });
     expect(await saveOwnerChoice(client, { modelId: "m1", userId: "u1" })).toEqual({ ok: false, detail: "audit down | check constraint" });
+  });
+
+  it("does not hang when both database writes never answer, and reports failure after the timeout", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const hanging = {
+      from: () => ({
+        insert: () => new Promise(() => undefined),
+        upsert: () => new Promise(() => undefined),
+      }),
+    } as unknown as SupabaseClient;
+    const started = Date.now();
+    const result = await saveOwnerChoice(hanging, { modelId: "m1", userId: "u1" }, { timeoutMs: 25 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.detail).toContain("timed out");
+    expect(Date.now() - started).toBeLessThan(1000);
+    errorSpy.mockRestore();
+  });
+
+  it("still succeeds when the audit log saved but the policy write hangs", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const client = {
+      from: (table: string) => ({
+        insert: () => Promise.resolve({ error: null }),
+        upsert: () => (table === "ai_routing_policies" ? new Promise(() => undefined) : Promise.resolve({ error: null })),
+      }),
+    } as unknown as SupabaseClient;
+    expect(await saveOwnerChoice(client, { modelId: "m1", userId: "u1" }, { timeoutMs: 25 })).toEqual({ ok: true });
+    warnSpy.mockRestore();
   });
 
   it("reads the latest choice from the audit log and falls back to the policy row", async () => {

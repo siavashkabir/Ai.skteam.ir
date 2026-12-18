@@ -37,6 +37,37 @@ export type FreedomPayload = {
   batchSize?: number;
 };
 
+/** Time limit for saving the model choice and for one model-check request. */
+export const SELECT_TIMEOUT_MS = 25_000;
+export const CHECK_TIMEOUT_MS = 25_000;
+
+/**
+ * Runs one API request with a hard time limit. The timeout also aborts the fetch, so a slow
+ * request cannot hold the UI locked forever.
+ */
+async function boundedFetch(
+  endpoint: string,
+  init: RequestInit,
+  timeoutMs: number,
+  controller: AbortController,
+): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("TIMEOUT"));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      authenticatedFetch(endpoint, { ...init, signal: controller.signal }),
+      timeout,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 const strings: Record<Language, Record<string, string>> = {
   fa: {
     title: "مدل‌های بدون محدودیت",
@@ -228,7 +259,7 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
                   selected === row.id
                     ? <div className="unrestricted-select-row">
                       <span className="unrestricted-selected">{text.selected}</span>
-                      <button type="button" className="unrestricted-select is-clear" onClick={() => onSelect(null)} disabled={selectingId === row.id}>{text.clear}</button>
+                      <button type="button" className="unrestricted-select is-clear" onClick={() => onSelect(null)} disabled={selectingId === "auto"}>{text.clear}</button>
                     </div>
                     : <button type="button" className="unrestricted-select" onClick={() => onSelect(row.id)} disabled={Boolean(selectingId)}>{selectingId === row.id ? text.selecting : text.select}</button>
                 )}
@@ -259,7 +290,7 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
  * Owner-only panel inside the chat sidebar. It mounts only for the owner; it reads the stored
  * results and starts the automatic probe for missing or old models, without per-model clicks.
  */
-export default function UnrestrictedModelsPanel({ language, isOwner, active = true }: { language: Language; isOwner: boolean; active?: boolean }) {
+export default function UnrestrictedModelsPanel({ language, isOwner, active = true, selectTimeoutMs = SELECT_TIMEOUT_MS, checkTimeoutMs = CHECK_TIMEOUT_MS }: { language: Language; isOwner: boolean; active?: boolean; selectTimeoutMs?: number; checkTimeoutMs?: number }) {
   const text = strings[language] ?? strings.fa;
   const [payload, setPayload] = useState<FreedomPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -272,6 +303,8 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
   const autoRef = useRef(false);
   const checkingRef = useRef(false);
   const aliveRef = useRef(true);
+  const selectAbortRef = useRef<AbortController | null>(null);
+  const selectSeqRef = useRef(0);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -301,7 +334,7 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     try {
       let previous: number | null = null;
       for (let round = 0; round < 60; round += 1) {
-        const response = await authenticatedFetch("/api/admin/unrestricted-models/check", { method: "POST", body: JSON.stringify({}) });
+        const response = await boundedFetch("/api/admin/unrestricted-models/check", { method: "POST", body: JSON.stringify({}) }, checkTimeoutMs, new AbortController());
         if (!response.ok) {
           if (aliveRef.current) setError(text.checkFailed);
           break;
@@ -333,10 +366,10 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     setError("");
     try {
       for (let index = 0; index < ids.length; index += batch) {
-        const response = await authenticatedFetch("/api/admin/unrestricted-models/check", {
+        const response = await boundedFetch("/api/admin/unrestricted-models/check", {
           method: "POST",
           body: JSON.stringify({ modelIds: ids.slice(index, index + batch), force: true }),
-        });
+        }, checkTimeoutMs, new AbortController());
         if (!response.ok) {
           if (aliveRef.current) setError(text.checkFailed);
           break;
@@ -358,28 +391,42 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
   };
 
   const selectModel = async (modelId: string | null) => {
-    if (selectingId) return;
+    // A new choice waits while another save runs; clearing the choice always works and
+    // cancels the save that is still in flight.
+    if (modelId !== null && selectingId) return;
+    selectAbortRef.current?.abort();
+    const controller = new AbortController();
+    selectAbortRef.current = controller;
+    const seq = ++selectSeqRef.current;
     setSelectingId(modelId ?? "auto");
     setError("");
     try {
-      const response = await authenticatedFetch("/api/admin/unrestricted-models/select", {
+      const response = await boundedFetch("/api/admin/unrestricted-models/select", {
         method: "POST",
         body: JSON.stringify({ modelId }),
-      });
+      }, selectTimeoutMs, controller);
+      if (seq !== selectSeqRef.current || !aliveRef.current) return;
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        if (aliveRef.current) setError(selectErrorText(language, payload.error ?? ""));
+        if (aliveRef.current && seq === selectSeqRef.current) setError(selectErrorText(language, payload.error ?? ""));
+        void load();
         return;
       }
       const result = (await response.json()) as { selectedModelId?: string | null };
-      if (aliveRef.current) {
-        setSelectedId(result.selectedModelId ?? null);
-        setPayload(current => current ? { ...current, selectedModelId: result.selectedModelId ?? null } : current);
-      }
+      if (seq !== selectSeqRef.current || !aliveRef.current) return;
+      setSelectedId(result.selectedModelId ?? null);
+      setPayload(current => current ? { ...current, selectedModelId: result.selectedModelId ?? null } : current);
     } catch {
-      if (aliveRef.current) setError(text.selectFailed);
+      // A request cancelled by a newer clear must not show an error or touch the new state.
+      if (seq !== selectSeqRef.current || !aliveRef.current) return;
+      setError(text.selectFailed);
+      // Keep the server's real state instead of guessing.
+      void load();
     } finally {
-      if (aliveRef.current) setSelectingId(null);
+      if (seq === selectSeqRef.current && aliveRef.current) {
+        setSelectingId(null);
+        if (selectAbortRef.current === controller) selectAbortRef.current = null;
+      }
     }
   };
 

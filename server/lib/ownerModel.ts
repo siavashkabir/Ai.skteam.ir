@@ -96,37 +96,68 @@ export async function readOwnerChoice(svc: SupabaseClient): Promise<OwnerModelCh
   }
 }
 
+/** Upper limit for one owner-choice database write. A stuck write must not block the request. */
+export const OWNER_SAVE_TIMEOUT_MS = 8_000;
+
+type WriteOutcome = { error: { message?: string } | null };
+type TimedWrite = { value: WriteOutcome | null; error: string | null };
+
+/** Runs one database write with a time limit; a timeout becomes a clear error, not a hang. */
+async function timedWrite(work: PromiseLike<WriteOutcome>, timeoutMs: number, label: string): Promise<TimedWrite> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      Promise.resolve(work),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
+      }),
+    ]);
+    return { value: outcome, error: outcome?.error?.message ? String(outcome.error.message) : null };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : `${label} failed`;
+    return { value: null, error: message };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Saves the owner chat choice. The audit row carries the choice and always works; the routing
  * policy row is written too (best effort) for databases whose category check accepts owner_chat.
+ * Both writes run in parallel with a short timeout, so a slow or stuck database cannot block the
+ * select route and lock the owner panel.
  */
 export async function saveOwnerChoice(
   svc: SupabaseClient,
   input: { modelId: string | null; userId: string; model?: string | null },
+  options: { timeoutMs?: number } = {},
 ): Promise<{ ok: true } | { ok: false; detail?: string }> {
   const now = new Date().toISOString();
   const manual = Boolean(input.modelId);
-  const log = await svc.from("audit_logs").insert({
-    actor_id: input.userId,
-    action: manual ? CHOICE_SELECT_ACTION : CHOICE_CLEAR_ACTION,
-    metadata: manual ? { model_id: input.modelId, model: input.model ?? null } : { mode: "auto" },
-  });
-  const policy = await svc.from("ai_routing_policies").upsert({
-    category: OWNER_CHAT_CATEGORY,
-    selection_mode: manual ? "manual" : "auto",
-    selected_model_id: input.modelId,
-    fallback_model_id: null,
-    enabled: true,
-    updated_by: input.userId,
-    updated_at: now,
-  }, { onConflict: "category" });
+  const timeoutMs = options.timeoutMs ?? OWNER_SAVE_TIMEOUT_MS;
+  const [log, policy] = await Promise.all([
+    timedWrite(svc.from("audit_logs").insert({
+      actor_id: input.userId,
+      action: manual ? CHOICE_SELECT_ACTION : CHOICE_CLEAR_ACTION,
+      metadata: manual ? { model_id: input.modelId, model: input.model ?? null } : { mode: "auto" },
+    }) as PromiseLike<WriteOutcome>, timeoutMs, "audit log save"),
+    timedWrite(svc.from("ai_routing_policies").upsert({
+      category: OWNER_CHAT_CATEGORY,
+      selection_mode: manual ? "manual" : "auto",
+      selected_model_id: input.modelId,
+      fallback_model_id: null,
+      enabled: true,
+      updated_by: input.userId,
+      updated_at: now,
+    }, { onConflict: "category" }) as PromiseLike<WriteOutcome>, timeoutMs, "routing policy save"),
+  ]);
   if (log.error) {
-    const detail = [log.error.message, policy.error?.message].filter(Boolean).join(" | ");
+    const detail = [log.error, policy.error].filter(Boolean).join(" | ");
     console.error("owner model choice save failed", detail || "unknown");
     // If the policy row saved, the choice is still durable through the fallback reader.
     if (policy.error) return { ok: false, detail };
   }
-  if (policy.error) console.warn("owner_chat routing policy not saved (check constraint?); audit log stores the choice", policy.error.message);
+  if (policy.error) console.warn("owner_chat routing policy not saved (check constraint?); audit log stores the choice", policy.error);
   return { ok: true };
 }
 
