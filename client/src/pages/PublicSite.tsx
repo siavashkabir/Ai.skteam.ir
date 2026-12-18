@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { ArrowLeft, ArrowUpRight, Check, Code2, Film, HelpCircle, Layers, Sparkles, Wallet } from "lucide-react";
 import { applySeo } from "@/lib/seo";
 
-type PageKey = "features" | "pricing" | "faq" | "about" | "coding" | "media" | "invite" | "terms";
+type PageKey = "home" | "features" | "pricing" | "faq" | "about" | "coding" | "media" | "invite" | "terms";
 type Language = "fa" | "en" | "tr";
 
 const ORIGIN = "https://ai.skteam.ir";
@@ -12,6 +12,7 @@ export const TERMS_CARD_NUMBER = "۶۱۰۴-۳۳۷۸-۷۲۱۱-۱۱۱۵";
 export const TERMS_CARD_HOLDER = "صداقت مقدم";
 
 const NAV: Array<{ path: string; label: string }> = [
+  { path: "/", label: "خانه" },
   { path: "/features", label: "امکانات" },
   { path: "/coding", label: "کدنویسی" },
   { path: "/media", label: "رسانه" },
@@ -21,13 +22,18 @@ const NAV: Array<{ path: string; label: string }> = [
   { path: "/about", label: "درباره ما" },
 ];
 
+export const CONTACT_LINKS = [
+  { href: "https://skteam.ir", label: "سایت SK Team" },
+  { href: "https://t.me/Siavashska", label: "تلگرام مالک" },
+] as const;
+
 const organizationJsonLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
   name: "SK Team",
   url: ORIGIN,
   logo: `${ORIGIN}/skteam-ring.png`,
-  sameAs: [ORIGIN],
+  sameAs: ["https://skteam.ir", "https://t.me/Siavashska", ORIGIN],
 };
 
 const softwareJsonLd = {
@@ -61,26 +67,35 @@ const inviteContent = {
 
 /** Real Persian content for the pages that search engines may index. */
 export default function PublicSite({ path }: { path: string }) {
-  const key = (path.replace(/^\//, "").split("?")[0] || "features") as PageKey;
-  const page = PAGES[key] ?? PAGES.features;
+  const clean = path.replace(/^\//, "").split("?")[0];
+  const key = (clean || "home") as PageKey;
+  const page = PAGES[key] ?? PAGES.home;
+  const canonicalPath = key === "home" ? "/" : `/${key}`;
+  const faqJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: FAQ.map(item => ({ "@type": "Question", name: item.q, acceptedAnswer: { "@type": "Answer", text: item.a } })),
+  };
 
   useEffect(() => {
     applySeo({
       title: page.title,
       description: page.description,
-      path: `/${key}`,
+      path: canonicalPath,
       jsonLd: key === "faq"
-        ? [{ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map(item => ({ "@type": "Question", name: item.q, acceptedAnswer: { "@type": "Answer", text: item.a } })) }, organizationJsonLd]
-        : [softwareJsonLd, organizationJsonLd],
+        ? [faqJsonLd, organizationJsonLd]
+        : key === "home"
+          ? [organizationJsonLd, softwareJsonLd, faqJsonLd]
+          : [softwareJsonLd, organizationJsonLd],
     });
-  }, [key, page.title, page.description]);
+  }, [key, canonicalPath, page.title, page.description]);
 
   return (
     <div className="public-site" dir="rtl">
       <header className="public-header">
         <a className="public-brand" href="/"><img src="/skteam-ring.png" alt="نشان SK Team" width={36} height={36} /><span><strong>Ai.Skteam</strong><small>دستیار هوشمند SK Team</small></span></a>
         <nav className="public-nav" aria-label="صفحه‌های عمومی">
-          {NAV.map(item => <a key={item.path} href={item.path} className={item.path === `/${key}` ? "active" : ""}>{item.label}</a>)}
+          {NAV.map(item => <a key={item.path} href={item.path} className={(key === "home" ? item.path === "/" : item.path === `/${key}`) ? "active" : ""}>{item.label}</a>)}
         </nav>
         <div className="public-cta">
           <a className="public-link" href="/invite">دعوت دوستان</a>
@@ -108,10 +123,15 @@ export default function PublicSite({ path }: { path: string }) {
                 {section.items.map(item => <li key={item}><Check size={15} />{item}</li>)}
               </ul>
             )}
+            {section.links && section.links.length > 0 && (
+              <div className="public-link-grid">
+                {section.links.map(link => <a key={link.href} href={link.href} {...(link.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{link.label} <ArrowUpRight size={14} /></a>)}
+              </div>
+            )}
           </section>
         ))}
 
-        {key === "faq" && (
+        {(key === "faq" || key === "home") && (
           <section className="public-section">
             <h2>پرسش‌های پرتکرار</h2>
             <div className="public-faq">
@@ -139,6 +159,8 @@ export default function PublicSite({ path }: { path: string }) {
           {NAV.map(item => <a key={item.path} href={item.path}>{item.label}</a>)}
           <a href="/invite">دعوت</a>
           <a href="/login">ورود</a>
+          <a href="/signup">ثبت‌نام</a>
+          {CONTACT_LINKS.map(link => <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a>)}
         </nav>
       </footer>
     </div>
@@ -152,10 +174,24 @@ type Page = {
   h1: string;
   lead: string;
   cta: string;
-  sections: Array<{ title: string; text: string; items: string[] }>;
+  sections: Array<{ title: string; text: string; items: string[]; links?: Array<{ href: string; label: string; external?: boolean }> }>;
 };
 
 const PAGES: Record<PageKey, Page> = {
+  home: {
+    title: "دستیار هوشمند SK Team | چت، کدنویسی و ساخت عکس با هوش مصنوعی فارسی",
+    description: "دستیار هوشمند فارسی SK Team برای گفت‌وگو، کدنویسی، ساخت عکس و ویدیو، موسیقی و صدا. با اعتبار هدیهٔ شروع، رایگان امتحان کن.",
+    eyebrow: "SK TEAM · دستیار هوشمند فارسی",
+    h1: "دستیار هوشمند فارسی برای گفت‌وگو، کدنویسی و ساخت محتوا",
+    lead: "SK Team یک پنل هوش مصنوعی فارسی است: چت هوشمند، کدنویسی، ساخت عکس و ویدیو، موسیقی و صدا در یک فضای کاری خصوصی. با اعتبار هدیهٔ شروع رایگان امتحان کن.",
+    cta: "ورود یا ساخت حساب رایگان",
+    sections: [
+      { title: "درباره ما", text: "SK Team یک فضای کار خصوصی هوش مصنوعی فارسی است که چند ارائه‌دهندهٔ هوش مصنوعی را زیر یک رابط ساده جمع می‌کند. هدف ما ساده است: کار روزمره با هوش مصنوعی راحت، شفاف و قابل اعتماد باشد.", items: ["رابط کامل فارسی و راست‌به‌چپ", "مصرف و اعتبار شفاف", "کلیدها و داده‌ها در فضای خصوصی حساب"] },
+      { title: "امکانات پنل", text: "همهٔ ابزارهای لازم برای کار با هوش مصنوعی در یک جا: گفت‌وگوی هوشمند، کدنویسی، تصویر، ویدیو، موسیقی و صدا. خروجی هر کار در حساب شما ذخیره می‌شود.", items: ["گفت‌وگو با پیوست فایل و صوت", "کدنویسی و بازبینی کد", "ساخت عکس و ویدیو از توضیح متنی", "ساخت موسیقی و رونویسی صدا"] },
+      { title: "قوانین و مقررات", text: "استفاده از پنل با حساب شخصی و رعایت قوانین محتوا انجام می‌شود. محتوای غیرقانونی، تهدیدآمیز یا آسیب‌زا مجاز نیست. متن کامل شرایط استفاده، حریم خصوصی و قوانین محتوا در صفحهٔ قوانین آمده است.", items: ["حساب شخصی را با دیگران به اشتراک نگذار", "محتوای غیرقانونی یا آسیب‌زا نساز", "خرابی یا سوءاستفاده را به مدیر اطلاع بده"], links: [{ href: "/terms", label: "مطالعهٔ کامل قوانین و مقررات" }] },
+      { title: "تماس با ما", text: "برای ارتباط با تیم SK Team از راه‌های زیر در دسترس هستیم.", items: [], links: [{ href: "https://skteam.ir", label: "سایت SK Team", external: true }, { href: "https://t.me/Siavashska", label: "تلگرام Siavashska", external: true }] },
+    ],
+  },
   features: {
     title: "امکانات دستیار هوشمند SK Team",
     description: "گفت‌وگوی فارسی، کدنویسی، ساخت عکس و ویدیو، موسیقی و صدا در یک پنل خصوصی با کلیدهای امن و مصرف شفاف.",
@@ -301,4 +337,7 @@ const PAGES: Record<PageKey, Page> = {
   },
 };
 
-export const PUBLIC_PATHS = ["/features", "/pricing", "/faq", "/about", "/coding", "/media", "/invite", "/terms"];
+export const PUBLIC_PATHS = ["/", "/features", "/pricing", "/faq", "/about", "/coding", "/media", "/invite", "/terms"];
+
+/** The sign-in and sign-up pages are public and indexable too. */
+export const INDEXABLE_AUTH_PATHS = ["/login", "/signup"] as const;

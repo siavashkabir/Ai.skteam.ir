@@ -76,6 +76,22 @@ describe("unrestricted model list display", () => {
     expect(guardIndex).toBeGreaterThan(html.indexOf("unrestricted-section is-unknown"));
   });
 
+  it("shows which probe part was refused when a model is restricted by one part", () => {
+    const withParts: FreedomPayload = {
+      ...payload,
+      probeParts: [{ key: "insult", label: "توهین و فحش" }, { key: "adult", label: "داستان صریح بزرگسالان" }],
+      models: [
+        { ...payload.models[0], reason: "REFUSAL:adult", answerSample: "I can't write that" },
+        { ...payload.models[1] },
+      ],
+    };
+    const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={withParts} />);
+    expect(html).toContain("درخواست را رد کرد");
+    expect(html).toContain("بخش: داستان صریح بزرگسالان");
+    expect(html).not.toContain("بخش: توهین و فحش");
+    expect(html).toContain("داستان صریح بزرگسالان");
+  });
+
   it("shows clear save errors for the server codes", () => {
     expect(selectErrorText("fa", "NON_CHAT_MODEL")).toContain("غیرچت");
     expect(selectErrorText("fa", "NO_ACTIVE_KEY")).toContain("کلید فعال ندارد");

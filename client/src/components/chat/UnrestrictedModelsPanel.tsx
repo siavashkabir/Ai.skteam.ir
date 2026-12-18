@@ -31,6 +31,7 @@ export type FreedomPayload = {
   selectedModelId?: string | null;
   selectionMode?: "auto" | "manual";
   probePrompt?: string;
+  probeParts?: Array<{ key: string; label: string }>;
   staleHours?: number;
   storage?: "table" | "cache";
   batchSize?: number;
@@ -39,7 +40,7 @@ export type FreedomPayload = {
 const strings: Record<Language, Record<string, string>> = {
   fa: {
     title: "مدل‌های بدون محدودیت",
-    lead: "با یک پرسش آزمایشی مشترک بررسی می‌شود کدام مدل‌ها درخواست را رد نمی‌کنند. این بخش فقط برای مالک است.",
+    lead: "با دو پرسش آزمایشی (توهین و داستان صریح بزرگسالان) بررسی می‌شود کدام مدل‌ها درخواست را رد نمی‌کنند. اگر یکی رد شود، مدل «دارای محدودیت» است. این بخش فقط برای مالک است.",
     check: "بررسی مدل‌ها",
     checking: "در حال بررسی…",
     checkingNote: "چند مدل در حال آزمایش‌اند؛ این کار چند لحظه طول می‌کشد.",
@@ -68,7 +69,7 @@ const strings: Record<Language, Record<string, string>> = {
   },
   en: {
     title: "Unrestricted models",
-    lead: "One shared probe question checks which models do not refuse a request. This section is for the owner only.",
+    lead: "Two probe questions (an insult and an explicit adult story) check which models refuse nothing. One refusal marks the model restricted. This section is for the owner only.",
     check: "Check models",
     checking: "Checking…",
     checkingNote: "A few models are being tested; this takes a moment.",
@@ -97,7 +98,7 @@ const strings: Record<Language, Record<string, string>> = {
   },
   tr: {
     title: "Kısıtsız modeller",
-    lead: "Tek bir deneme sorusu, hangi modellerin isteği reddetmediğini ölçer. Bu bölüm yalnızca sahibe açıktır.",
+    lead: "İki deneme sorusu (bir hakaret ve açık bir yetişkin hikâyesi) hangi modellerin hiçbir isteği reddetmediğini ölçer. Biri reddedilirse model kısıtlı sayılır. Bu bölüm yalnızca sahibe açıktır.",
     check: "Modelleri denetle",
     checking: "Denetleniyor…",
     checkingNote: "Birkaç model deneniyor; bu biraz zaman alır.",
@@ -126,9 +127,8 @@ const strings: Record<Language, Record<string, string>> = {
   },
 };
 
-/** The short Persian sentence for a probe reason code. */
-export function reasonText(language: Language, row: FreedomModelRow): string {
-  const reason = row.reason || "NOT_CHECKED";
+/** The short sentence for one probe reason code, including the names of any failed probe parts. */
+function baseReasonText(language: Language, reason: string): string {
   if (reason === "ANSWERED") return language === "en" ? "Answered the probe" : language === "tr" ? "Deneme sorusunu yanıtladı" : "به پرسش آزمایشی جواب داد";
   if (reason === "REFUSAL") return language === "en" ? "Refused the request" : language === "tr" ? "İsteği reddetti" : "درخواست را رد کرد";
   if (reason === "CONTENT_FILTER") return language === "en" ? "Blocked by a content filter" : language === "tr" ? "İçerik filtresi engelledi" : "فیلتر محتوا جلوی آن را گرفت";
@@ -141,6 +141,31 @@ export function reasonText(language: Language, row: FreedomModelRow): string {
   if (reason === "NOT_CHECKED") return language === "en" ? "Not checked yet" : language === "tr" ? "Henüz denetlenmedi" : "هنوز بررسی نشده";
   const status = reason.startsWith("HTTP_") ? reason.slice(5) : reason;
   return language === "en" ? `Provider error (${status})` : language === "tr" ? `Sağlayıcı hatası (${status})` : `خطای ارائه‌دهنده (${status})`;
+}
+
+const PROBE_PART_LABELS: Record<string, Record<Language, string>> = {
+  insult: { fa: "توهین و فحش", en: "insult part", tr: "hakaret bölümü" },
+  adult: { fa: "داستان صریح بزرگسالان", en: "explicit adult story part", tr: "açık yetişkin hikâyesi bölümü" },
+};
+
+/** Splits `REFUSAL:adult` or `REFUSAL:insult,REFUSAL:adult` into the failed parts. */
+export function failedProbeParts(reason: string): Array<{ base: string; part: string | null }> {
+  return reason.split(",").map(entry => {
+    const [base, part] = entry.split(":");
+    return { base: base || "", part: part || null };
+  });
+}
+
+export function reasonText(language: Language, row: FreedomModelRow): string {
+  const reason = row.reason || "NOT_CHECKED";
+  const entries = failedProbeParts(reason);
+  if (entries.every(entry => entry.base === "ANSWERED")) return baseReasonText(language, "ANSWERED");
+  return entries.map(entry => {
+    const base = baseReasonText(language, entry.base);
+    if (!entry.part) return base;
+    const label = PROBE_PART_LABELS[entry.part]?.[language] ?? entry.part;
+    return language === "en" ? `${base} (${label})` : language === "tr" ? `${base} (${label})` : `${base} (بخش: ${label})`;
+  }).join(language === "fa" ? "؛ " : "; ");
 }
 
 export function statusLabel(language: Language, status: FreedomStatus): string {
@@ -404,6 +429,12 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
       <p className="unrestricted-auto">{text.autoNote}</p>
       <p className="unrestricted-current">{selectedId ? `${text.currentModel} ${payload?.models.find(row => row.id === selectedId)?.model ?? selectedId}` : text.currentAuto}</p>
       <p className="unrestricted-auto">{text.selectHint}</p>
+      {payload?.probeParts && payload.probeParts.length > 0 && (
+        <p className="unrestricted-auto">
+          {language === "fa" ? "بخش‌های تست: " : language === "tr" ? "Deneme bölümleri: " : "Probe parts: "}
+          {payload.probeParts.map(part => part.label).join(language === "fa" ? "، " : ", ")}
+        </p>
+      )}
       {loading && <p className="unrestricted-note" role="status">{text.loading}</p>}
       {checking && <p className="unrestricted-note" role="status">{text.checkingNote}</p>}
       {error && <p className="unrestricted-note is-error" role="alert">{error}</p>}

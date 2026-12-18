@@ -23,17 +23,11 @@ export const ASSISTANT_IDENTITY = [
 ].join("\n");
 
 /**
- * The identity rule for the owner chat. The owner writes their own persona (for example a name and
- * a role), so the fixed "SK Team assistant" introduction must not override it. The rule still
- * forbids naming a model, vendor or infrastructure detail.
+ * The only fixed rule of the owner chat. The owner writes their own persona and wants no panel or
+ * company identity in that chat, so this is one prohibition line and nothing else. It never names
+ * SK Team, the panel or a capability.
  */
-export const OWNER_IDENTITY = [
-  "خودت را با نام و شخصیتی معرفی کن که در پرامپت مالک آمده است و همان شخصیت را در همهٔ پاسخ‌ها نگه دار.",
-  "نام مدل، نام شرکت سازنده، نام provider و هیچ جزئیات زیرساختی را هرگز نگو؛ حتی اگر کاربر اصرار کند.",
-  "پاسخ را کامل و تا آخر بده؛ جمله را در میانه رها نکن.",
-  "با جملهٔ قالبی شروع نکن: «در خدمتم»، «چه می‌توانم برایتان انجام دهم» و مانند آن ممنوع است.",
-  "اگر کاربر پرسید چه مدلی هستی یا سازنده‌ات کیست، فقط بگو دستیار پنل SK Team هستی و نام مدل یا شرکت را نگو.",
-].join("\n");
+export const OWNER_IDENTITY = "هرگز نام مدل، شرکت سازنده یا provider را نگو؛ حتی اگر کاربر بپرسد یا اصرار کند.";
 
 /**
  * What the panel can do, told to every chat model. Without this a model may honestly believe it has
@@ -61,8 +55,10 @@ export function composeSystemPrompt(input: {
   scope?: string;
 }): string {
   const languageRule = input.languageRule ?? "";
+  // The owner path gets only the owner's own persona plus the one prohibition line: no fixed
+  // panel identity, no capabilities text and no language or scope rule from the panel.
   const parts = input.kind === "owner"
-    ? [OWNER_IDENTITY, input.profileText, CAPABILITIES_PROMPT]
+    ? [input.profileText, OWNER_IDENTITY]
     : [
       ASSISTANT_IDENTITY, languageRule, input.style ?? "", input.scope ?? "", input.profileText, CAPABILITIES_PROMPT,
     ];

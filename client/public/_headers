@@ -15,14 +15,18 @@
 /index.html
   Cache-Control: public, max-age=300
 
-# Sign-in and panel pages stay out of search results.
-/login
-  X-Robots-Tag: noindex, nofollow
-/signup
-  X-Robots-Tag: noindex, nofollow
+# The sign-in and sign-up pages are public and indexable; only the admin panel stays out.
 /admin
   X-Robots-Tag: noindex, nofollow
 /admin/*
+  X-Robots-Tag: noindex, nofollow
+/chat
+  X-Robots-Tag: noindex, nofollow
+/studio
+  X-Robots-Tag: noindex, nofollow
+/settings
+  X-Robots-Tag: noindex, nofollow
+/files
   X-Robots-Tag: noindex, nofollow
 
 # The coding agent (WebContainers) needs cross-origin isolation, only on its own routes.

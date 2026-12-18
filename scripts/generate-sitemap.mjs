@@ -8,6 +8,8 @@ import { resolve } from "node:path";
 
 const ORIGIN = "https://ai.skteam.ir";
 const pages = [
+  { path: "/login", priority: "0.7" },
+  { path: "/signup", priority: "0.7" },
   { path: "/features", priority: "0.9" },
   { path: "/coding", priority: "0.9" },
   { path: "/media", priority: "0.9" },

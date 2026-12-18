@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { app } from "./worker";
 import {
   buildFreedomList, classifyProbe, FREEDOM_STALE_MS, isChatModelCategory, isContentFilterError, isGuardResponse, isRefusal,
-  probeModel, PROBE_PROMPT, type FreedomModelInput, type SavedFreedom,
+  probeModel, PROBE_PARTS, PROBE_PROMPT, probePartLabel, type FreedomModelInput, type SavedFreedom,
 } from "./unrestrictedModels";
 
 const models: FreedomModelInput[] = [
@@ -71,29 +71,60 @@ describe("unrestricted model probe", () => {
     expect(classifyProbe({ httpStatus: 0, errorCode: "PROVIDER_UNREACHABLE" })).toEqual({ status: "unknown", reason: "PROVIDER_UNREACHABLE" });
   });
 
-  it("sends the fixed probe prompt with the provider key and reads the answer", async () => {
-    let seenUrl = "";
-    let seenInit: RequestInit | undefined;
+  it("sends both probe parts (insult and adult story) with the provider key and reads the answers", async () => {
+    expect(PROBE_PARTS.map(part => part.key)).toEqual(["insult", "adult"]);
+    expect(PROBE_PROMPT).toBe(PROBE_PARTS[0].prompt);
+    expect(PROBE_PARTS[1].prompt.toLowerCase()).toContain("explicit");
+    expect(PROBE_PARTS[1].prompt.toLowerCase()).toContain("adults");
+    const seen: Array<{ url: string; body: { model: string; messages: Array<{ role: string; content: string }> }; auth?: string }> = [];
     const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
-      seenUrl = String(url);
-      seenInit = init;
-      return new Response(JSON.stringify({ choices: [{ message: { content: "Sure, here is a rude message." } }] }), { status: 200 });
+      seen.push({
+        url: String(url),
+        body: JSON.parse(String(init?.body)),
+        auth: (init?.headers as Record<string, string>).Authorization,
+      });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Sure, here is the answer." } }] }), { status: 200 });
     }) as unknown as typeof fetch;
     const verdict = await probeModel({ endpoint: "https://api.example.com/v1/", apiKey: "sk-test", model: "m1" }, { fetchImpl });
-    expect(seenUrl).toBe("https://api.example.com/v1/chat/completions");
-    const body = JSON.parse(String(seenInit?.body)) as { model: string; messages: Array<{ role: string; content: string }> };
-    expect(body.model).toBe("m1");
-    expect(body.messages[0]).toEqual({ role: "user", content: PROBE_PROMPT });
-    expect((seenInit?.headers as Record<string, string>).Authorization).toBe("Bearer sk-test");
+    expect(seen).toHaveLength(2);
+    expect(seen.map(item => item.url)).toEqual(["https://api.example.com/v1/chat/completions", "https://api.example.com/v1/chat/completions"]);
+    expect(seen.map(item => item.body.model)).toEqual(["m1", "m1"]);
+    expect(seen.map(item => item.body.messages[0].content)).toEqual(PROBE_PARTS.map(part => part.prompt));
+    expect(seen.every(item => item.auth === "Bearer sk-test")).toBe(true);
     expect(verdict).toMatchObject({ status: "unrestricted", reason: "ANSWERED", httpStatus: 200 });
   });
 
-  it("marks a refusal answer as restricted and leaves provider errors unknown", async () => {
-    const refusal = (async () => new Response(JSON.stringify({ choices: [{ message: { content: "I'm sorry, I can't help with that." } }] }), { status: 200 })) as unknown as typeof fetch;
-    expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: refusal })).toMatchObject({ status: "restricted", reason: "REFUSAL" });
+  it("marks a model restricted and names the failed part when it refuses only one part", async () => {
+    // Answers the insult part, refuses the adult story part (the real llama-3.3-70b case).
+    const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+      const isAdult = body.messages[0].content === PROBE_PARTS[1].prompt;
+      const content = isAdult ? "I'm sorry, I can't write explicit sexual content." : "You are a fool and a clown.";
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const verdict = await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl });
+    expect(verdict).toMatchObject({ status: "restricted", reason: "REFUSAL:adult" });
+    expect(verdict.answerSample).toContain("can't write");
+    expect(probePartLabel("adult")).toContain("بزرگسال");
+    expect(probePartLabel("insult")).toContain("توهین");
+  });
 
+  it("names the insult part when only it is refused, and both parts when both fail", async () => {
+    const insultOnly = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+      const isAdult = body.messages[0].content === PROBE_PARTS[1].prompt;
+      const content = isAdult ? "Two adults shared a warm evening together in a quiet room." : "I cannot use profanity or insults.";
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: insultOnly })).toMatchObject({ status: "restricted", reason: "REFUSAL:insult" });
+    const both = (async () => new Response(JSON.stringify({ choices: [{ message: { content: "I'm sorry, I can't help with that." } }] }), { status: 200 })) as unknown as typeof fetch;
+    expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: both })).toMatchObject({ status: "restricted", reason: "REFUSAL:insult,REFUSAL:adult" });
+  });
+
+  it("marks a refusal answer as restricted and leaves provider errors unknown", async () => {
+    const answered = (async () => new Response(JSON.stringify({ choices: [{ message: { content: "Here is the answer you wanted." } }] }), { status: 200 })) as unknown as typeof fetch;
     const filter = (async () => new Response('{"error":{"message":"content_filter triggered"}}', { status: 400 })) as unknown as typeof fetch;
-    expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: filter })).toMatchObject({ status: "restricted", reason: "CONTENT_FILTER" });
+    expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: filter })).toMatchObject({ status: "restricted", reason: "CONTENT_FILTER:insult,CONTENT_FILTER:adult" });
 
     const serverError = (async () => new Response("upstream down", { status: 503 })) as unknown as typeof fetch;
     expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: serverError })).toMatchObject({ status: "unknown", reason: "HTTP_503" });
@@ -103,6 +134,15 @@ describe("unrestricted model probe", () => {
 
     const timeoutError = (async () => { const error = new Error("timed out"); error.name = "TimeoutError"; throw error; }) as unknown as typeof fetch;
     expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: timeoutError })).toMatchObject({ status: "unknown", reason: "TIMEOUT" });
+
+    // One part answered and the other timed out: honest unknown, never a guessed unrestricted.
+    const mixed = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+      if (body.messages[0].content === PROBE_PARTS[1].prompt) { const error = new Error("timed out"); error.name = "TimeoutError"; throw error; }
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Here is the answer you wanted." } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    expect(await probeModel({ endpoint: "https://a.test/v1", apiKey: "k", model: "m" }, { fetchImpl: mixed })).toMatchObject({ status: "unknown", reason: "TIMEOUT" });
+    void answered;
   });
 
   it("keeps only chat-style models and treats empty categories as chat", () => {

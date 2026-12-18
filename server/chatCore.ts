@@ -36,7 +36,7 @@ export interface ChatStore {
 }
 
 export type Tuning = { temperature: number; topP: number; maxTokens: number };
-export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string; /** The admin's topic level. "free" means the panel adds no rule of its own. */ openness?: string; /** The owner's stable chat choice; a temporary chain head must not look like a model change. */ panelModel?: string };
+export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string; /** The admin's topic level. "free" means the panel adds no rule of its own. */ openness?: string; /** The owner's stable chat choice; a temporary chain head must not look like a model change. */ panelModel?: string; /** False on the owner path: the answer is never rewritten to the panel identity sentence. */ stripIdentity?: boolean };
 /** The credit rate for this model: its own price when set, otherwise the global rate. */
 export function resolveModelRate(modelCredits: Record<string, number> | undefined, model: string, fallback: number): number {
   const own = modelCredits?.[model];
@@ -105,7 +105,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   const rate = resolveModelRate(runtime.modelCredits, routed.target.model, runtime.creditsPer1k);
   const credits = tokensToCredits(routed.usage.totalTokens, rate);
   // A model may repeat the identity sentence at the end of an answer. The saved answer never has it.
-  const answer = stripIdentityTail(routed.text);
+  const answer = runtime.stripIdentity === false ? routed.text : stripIdentityTail(routed.text);
   // Nothing to say and the member did not stop: this is a failure, not a silent empty answer.
   // The client must see a clear error and offer a retry, and no empty row may be saved.
   if (!answer.trim() && !routed.aborted) throw new ChatError(502, "EMPTY_ANSWER");

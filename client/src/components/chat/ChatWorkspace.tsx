@@ -17,8 +17,8 @@ import ShareDialog from "./ShareDialog";
 import { mascotMood } from "@/lib/mascotMood";
 import { shouldWarnModelChange } from "@/lib/modelWarning";
 import { useTypewriter } from "@/lib/useTypewriter";
-import { useSessionState } from "@/lib/persistentState";
 import { isNearBottom } from "@/lib/scroll";
+import { chatRoleOf, readChatDraft, saveChatDraft } from "@/lib/scrollMemory";
 import { onAppResume } from "@/lib/resume";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 import { readSideScroll, saveSideScroll } from "@/lib/sideScroll";
@@ -161,7 +161,30 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const [mountedAt] = useState(() => Date.now());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // The half-written message survives leaving the chat for another page or opening the mobile menu.
-  const [draft, setDraft] = useSessionState<string>("sk-chat-draft", "");
+  // The half-written message is stored per role, so owner, admin and member each get their own.
+  const chatRole = chatRoleOf(isAdmin, Boolean(isOwner));
+  const draftRoleRef = useRef(chatRole);
+  const [draft, setDraftState] = useState<string>(() => {
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    return readChatDraft(storage, chatRole);
+  });
+  const setDraft = useCallback((value: string) => {
+    setDraftState(value);
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    saveChatDraft(storage, draftRoleRef.current, value);
+  }, []);
+  useEffect(() => {
+    if (draftRoleRef.current === chatRole) return;
+    draftRoleRef.current = chatRole;
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    setDraftState(current => {
+      if (current) { saveChatDraft(storage, chatRole, current); return current; }
+      return readChatDraft(storage, chatRole);
+    });
+  }, [chatRole]);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   // The owner gets a separate sidebar tab for the unrestricted-model list.

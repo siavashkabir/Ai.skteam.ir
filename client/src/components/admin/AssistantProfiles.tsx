@@ -29,7 +29,7 @@ const DEFAULTS: Record<"member" | "admin" | "owner", Profile> = {
   },
   owner: {
     kind: "owner", display_name: "دستیار مالک پنل SK Team",
-    system_prompt: "تو دستیار شخصی و صریح مالک پنل SK Team هستی. بی‌فیلتر، باز و مستقیم به خود مالک جواب بده؛ هیچ محدودیت موضوعی یا لحن ملایم‌شده‌ای از طرف پنل اعمال نکن. اگر پرسش فنی یا مدیریتی است، دقیق و کامل راهنمایی کن.",
+    system_prompt: "تو دستیار شخصی و صریح مالک هستی. بی‌فیلتر، باز و مستقیم به خود مالک جواب بده؛ هیچ محدودیت موضوعی یا لحن ملایم‌شده‌ای اعمال نکن. اگر پرسش فنی یا مدیریتی است، دقیق و کامل راهنمایی کن.",
     tone: "professional", response_style: "detailed", language_policy: "user-language",
     temperature: 1.6, top_p: 0.95, max_tokens: 4096, history_mode: "full",
     audience: "", openness: "free",

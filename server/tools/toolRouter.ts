@@ -10,7 +10,34 @@ const IMAGE = /(عکس|تصویر|نقاشی|لوگو|پوستر|بنر|image|pi
 const CODE = /(کد|کدنویسی|برنامه‌نویسی|اسکریپت|فایل|مخزن|ریپو|باگ|code|coding|script|repo|repository|bug|function)/i;
 
 /** A generation verb: without it, a question about images is a normal chat answer. */
-const ACTION = /(بساز|بسازید|بکش|بکشید|تولید|درست کن|ویرایش|تغییر بده|create|generate|make|draw|edit|render|build)/i;
+const ACTION = /(بساز|بسازید|بکش|بکشید|تولید|درست کن|ویرایش|تغییر بده|بفرست|بفرستید|بده|بدهید|create|generate|make|draw|edit|render|build)/i;
+
+/** A request for a real face or for a picture of the user or the assistant. */
+const FACE = /(چهره|صورت|سلفی|پرتره|خودم|خودت|خودمان|من و تو|منو تو|عکس من|عکس تو|selfie|portrait|my face|your face|me and you|you and me|us together)/i;
+
+/** Short honest replies for the chat tool. They never name a provider, a company or a model. */
+export const IMAGE_UNAVAILABLE_FA = "ساخت عکس الان از این تب انجام نمی‌شود. از بخش «ساخت عکس» در استودیو امتحان کن.";
+export const IMAGE_FACE_FA = "نمی‌توانم چهرهٔ واقعی افراد را بسازم؛ من چهره‌ای ندارم و ساخت چهرهٔ واقعی از این تب انجام نمی‌شود. اگر بخواهی، می‌توانم یک تصویر خیالی از دو شخصیت بدون چهرهٔ واقعی بسازم.";
+
+/** True when the request asks for a face, a selfie or a picture of the user and the assistant. */
+export function mentionsFaceOrPerson(text: string): boolean {
+  return FACE.test(text);
+}
+
+/** True when the prompt really is English, so a raw Persian request never reaches the image tool. */
+export function isEnglishImagePrompt(text: string): boolean {
+  const value = text.trim();
+  if (value.length < 8) return false;
+  if (/[\u0600-\u06FF\u0750-\u077F]/.test(value)) return false;
+  return /[A-Za-z]{3,}/.test(value) && value.split(/\s+/).length >= 2;
+}
+
+/** A neutral, provider-free file name for a chat media answer. */
+export function neutralMediaName(kind: string, mimeType: string, randomHex?: string): string {
+  const ext = mimeType.includes("png") ? "png" : mimeType.includes("jpeg") || mimeType.includes("jpg") ? "jpg" : mimeType.includes("webp") ? "webp" : mimeType.includes("mp4") ? "mp4" : mimeType.includes("mpeg") || mimeType.includes("mp3") ? "mp3" : mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "bin";
+  const token = (randomHex ?? crypto.randomUUID().replace(/-/g, "")).slice(0, 10);
+  return `skteam-${kind}-${token}.${ext}`;
+}
 
 /** "این عکس را ویرایش کن": an image with no generation verb is still an edit request. */
 const EDIT = /(ویرایش|تغییر|edit|change|remix)/i;

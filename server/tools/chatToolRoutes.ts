@@ -4,7 +4,7 @@ import { isUuid, readBody, requireMember } from "../lib/api";
 import { createServiceRoleClient } from "../supabase";
 import { estimateMediaCredits, type MediaKind } from "../media/cost";
 import { runMediaJob } from "../media/mediaRunner";
-import { classifyRequest, toolErrorFa, type ToolKind } from "./toolRouter";
+import { classifyRequest, IMAGE_FACE_FA, IMAGE_UNAVAILABLE_FA, isEnglishImagePrompt, mentionsFaceOrPerson, neutralMediaName, toolErrorFa, type ToolKind } from "./toolRouter";
 import { decryptSecret } from "../providerSecrets";
 import { runPromptForJob } from "../chat";
 import { filePathFromText, runChatCodeEdit } from "../coding/chatCodeEdit";
@@ -15,6 +15,24 @@ const TO_KIND: Record<"image" | "video" | "music", MediaKind> = {
   video: "video.generate",
   music: "music.generate",
 };
+
+/** Plain system prompt for turning a request into a clear English image prompt. */
+export const IMAGE_PROMPT_SYSTEM = [
+  "You rewrite the user's image request into one clear, concrete English image-generation prompt.",
+  "Keep the subject, setting, style and mood the user asked for. Do not add new subjects.",
+  "Reply with the English prompt only: one line, no quotes, no explanation, no markdown.",
+].join(" ");
+
+/** Turns the user's request into an English image prompt before anything is generated. */
+async function toEnglishImagePrompt(ownerId: string, text: string): Promise<string | null> {
+  try {
+    const result = await runPromptForJob({ ownerId, category: "chat", prompt: text, system: IMAGE_PROMPT_SYSTEM });
+    const prompt = result.text.trim().replace(/^["`]+|["`]+$/g, "").split("\n")[0]?.trim() ?? "";
+    return isEnglishImagePrompt(prompt) ? prompt : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The chat asks this route before it calls the model. Media requests run the real media runner
@@ -114,6 +132,39 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
     }
     await session.client.from("messages").insert({ conversation_id: conversationId, author_id: session.user.id, actor: "member", body: text });
 
+    // A picture of a real face ("me and you") cannot be built honestly: say so and make nothing
+    // unrelated. The text-only owner model never gets to invent a picture or a provider name.
+    if (decision.tool === "image" && mentionsFaceOrPerson(text)) {
+      const refusal = IMAGE_FACE_FA;
+      const { data: saved, error: saveError } = await svc.from("messages").insert({
+        conversation_id: conversationId,
+        actor: "assistant",
+        body: refusal,
+        metadata: { tool: "image", faceUnavailable: true },
+      }).select("id,created_at").single();
+      if (saveError || !saved) return c.json({ error: "MESSAGE_SAVE_FAILED" }, 502);
+      await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
+      return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: refusal, media: null }, ok: false });
+    }
+
+    // The image tool gets a clean English prompt, never the raw Persian sentence.
+    let generationPrompt = decision.prompt;
+    if (decision.tool === "image") {
+      const english = await toEnglishImagePrompt(session.user.id, decision.prompt);
+      if (!english) {
+        const { data: saved, error: saveError } = await svc.from("messages").insert({
+          conversation_id: conversationId,
+          actor: "assistant",
+          body: IMAGE_UNAVAILABLE_FA,
+          metadata: { tool: "image", unavailable: true },
+        }).select("id,created_at").single();
+        if (saveError || !saved) return c.json({ error: "MESSAGE_SAVE_FAILED" }, 502);
+        await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
+        return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: IMAGE_UNAVAILABLE_FA, media: null }, ok: false });
+      }
+      generationPrompt = english;
+    }
+
     const kind = TO_KIND[decision.tool];
     const estimate = estimateMediaCredits(kind);
     const { data: job, error: jobError } = await svc.from("media_jobs").insert({
@@ -121,7 +172,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       kind,
       status: "queued",
       idempotency_key: `chat:${conversationId}:${crypto.randomUUID()}`,
-      prompt: decision.prompt,
+      prompt: generationPrompt,
       params: { spec: {} },
       estimated_credits: estimate,
     }).select("id,owner_id,kind,status,prompt,params").single();
@@ -151,15 +202,20 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
     let reply: string;
     if (outcome.status === "succeeded") {
       const { data: signed } = await svc.storage.from("sk-private-files").createSignedUrl(outcome.storagePath, 3600);
+      const shortKind = decision.tool === "image" ? "image" : decision.tool === "video" ? "video" : "audio";
       media = {
         url: signed?.signedUrl ?? "",
-        name: `media-${outcome.provider.replace(/\s+/g, "-").toLowerCase()}-${job.id.slice(0, 8)}.${outcome.mimeType.split("/")[1] ?? "bin"}`,
+        name: neutralMediaName(shortKind, outcome.mimeType),
         mimeType: outcome.mimeType,
         jobId: job.id,
       };
-      reply = `فایل ساخته شد با ${outcome.provider}.`;
+      // The chat answer names no provider, company or model, and only claims what really exists.
+      reply = decision.tool === "image" ? "عکس ساخته شد." : decision.tool === "video" ? "ویدیو ساخته شد." : "آهنگ ساخته شد.";
+    } else if (decision.tool === "image") {
+      // The image tool is not available right now: send the owner to the image section instead.
+      reply = IMAGE_UNAVAILABLE_FA;
     } else {
-      reply = toolErrorFa(decision.tool as ToolKind, outcome.detail);
+      reply = toolErrorFa(decision.tool as ToolKind, null);
     }
 
     const body_text = media?.url ? `${reply}\n\n[دانلود ${media.name}](${media.url})` : reply;

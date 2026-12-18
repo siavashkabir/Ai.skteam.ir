@@ -317,7 +317,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .insert({
         owner_id: auth.user.id,
         object_key: path,
-        original_name: `media-${String(output.kind)}-${String(output.id).slice(0, 8)}${extension}`,
+        original_name: `skteam-${String(output.kind)}-${String(output.id).slice(0, 8)}${extension}`,
         mime_type: output.mime_type,
         size_bytes: Number(output.size_bytes ?? 0) || 0,
       })

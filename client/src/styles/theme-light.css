@@ -93,3 +93,20 @@ html.theme-light .sk-media-card, html.theme-light .sk-media-queue { background: 
 .neon-dashboard .skc-main { background: #0a0c10; }
 .neon-dashboard .skc-bubble { background: linear-gradient(135deg, #1e6bff, #22d3ee); color: #fff; border: 0; }
 .neon-dashboard .skc-answer { background: #151a22; border-radius: 14px; padding: 12px 14px; color: #e8eef6; }
+
+/* Auth pages in the light theme: dark ink on white cards, readable links and switch. */
+html.theme-light .auth-shell { color: #111827; background: radial-gradient(circle at 10% 10%, rgba(30,107,255,.08), transparent 35%), #f5f7fa; }
+html.theme-light .auth-card { color: #111827; background: #ffffff; border-color: #d9dee7; box-shadow: 0 18px 50px rgba(17,24,39,.08); }
+html.theme-light .auth-card h1 { color: #111827; }
+html.theme-light .auth-card p, html.theme-light .auth-hint { color: #445061; }
+html.theme-light .auth-card .eyebrow { color: #0b6a8f; }
+html.theme-light .auth-shell .auth-form label { color: #1d2636; }
+html.theme-light .auth-form input { color: #111827; background: #ffffff; border-color: #d9dee7; }
+html.theme-light .auth-switch { color: #0f5f86; border-color: #9fd4e8; background: #f2f8fc; }
+html.theme-light .auth-switch:hover { background: #e6f3fb; }
+html.theme-light .auth-card .auth-links a, html.theme-light .auth-forgot a { color: #0b6a8f; }
+html.theme-light .auth-legal { color: #51606f; }
+html.theme-light .auth-legal a { color: #0b6a8f; }
+html.theme-light .auth-notice { color: #0f4c5c; background: #e6f6fb; }
+html.theme-light .auth-notice.success { color: #114d3d; background: #e3f7ef; }
+html.theme-light .auth-notice.error { color: #8a2c20; background: #fdebe7; }

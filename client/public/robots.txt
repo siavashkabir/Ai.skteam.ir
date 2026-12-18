@@ -1,11 +1,13 @@
 User-agent: *
 Allow: /
+Allow: /login
+Allow: /signup
 Disallow: /admin
 Disallow: /api/
-Disallow: /login
-Disallow: /signup
 Disallow: /chat
 Disallow: /studio
+Disallow: /files
+Disallow: /settings
 Disallow: /coding?
 Disallow: /invite?
 

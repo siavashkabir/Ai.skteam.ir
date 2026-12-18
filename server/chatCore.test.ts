@@ -117,6 +117,16 @@ describe("chat turn", () => {
     expect(state.createdWith).toBe("p1");
   });
 
+  it("strips the panel identity tail for a member but never rewrites the owner answer", async () => {
+    const sentence = "دستیار هوشمند پنل SK Team هستم";
+    const member = fakeStore();
+    const memberTurn = await prepareChatTurn({ store: member.store, runtime: runtimeOf(), router: answer(`پاسخ من. ${sentence}`), body: { conversationId: "c1", message: "hi" } });
+    expect((await executeChatTurn(memberTurn, { signal: neverAborted() })).text).toBe("پاسخ من.");
+    const owner = fakeStore();
+    const ownerTurn = await prepareChatTurn({ store: owner.store, runtime: runtimeOf({ stripIdentity: false }), router: answer(`پاسخ من. ${sentence}`), body: { conversationId: "c1", message: "hi" } });
+    expect((await executeChatTurn(ownerTurn, { signal: neverAborted() })).text).toBe(`پاسخ من. ${sentence}`);
+  });
+
   it("keeps using the persona stored on an existing conversation, and rejects an unknown persona", async () => {
     const existing = fakeStore({ personas: { p9: "You are a poet." }, conversationPersona: "p9" });
     let first = "";

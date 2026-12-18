@@ -135,6 +135,8 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
     languagePolicy: isOwnerKind ? undefined : profile.languagePolicy,
     // Only the owner and the admin have a topic level; a member always gets the conservative member scope.
     openness: kind === "member" ? undefined : profile.openness,
+    // The owner chat keeps its own persona: the identity tail is never stripped or rewritten.
+    stripIdentity: !isOwnerKind,
     tuning: {
       // The owner may run hotter (more creative); members get a safer, more repeatable default.
       temperature: profile.temperature,
@@ -469,7 +471,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
  * One request for a server job: same role, prompt and guard as the live chat, but no browser.
  * The caller writes the steps and the final answer to the job row.
  */
-export async function runPromptForJob(input: { ownerId: string; prompt: string; category: Category }): Promise<{ text: string; model: string; latencyMs: number }> {
+export async function runPromptForJob(input: { ownerId: string; prompt: string; category: Category; system?: string }): Promise<{ text: string; model: string; latencyMs: number }> {
   const svc = createServiceRoleClient();
   if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
   const { data: profile } = await svc.from("profiles").select("role").eq("id", input.ownerId).maybeSingle();
@@ -478,7 +480,7 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
   const runtime = await loadRuntime(svc, input.category, jobKind);
   if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
   const messages: ModelMessage[] = [
-    { role: "system", content: runtime.systemPrompt },
+    { role: "system", content: input.system ?? runtime.systemPrompt },
     { role: "user", content: input.prompt },
   ];
   const freeMode = runtime.openness === "free";
@@ -493,7 +495,8 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
   });
   const startedAt = Date.now();
   const routed = await router(messages, new AbortController().signal);
-  return { text: stripIdentityTail(routed.text), model: routed.target.model, latencyMs: Date.now() - startedAt };
+  const text = jobKind === "owner" || input.system ? routed.text : stripIdentityTail(routed.text);
+  return { text, model: routed.target.model, latencyMs: Date.now() - startedAt };
 }
 
 export function registerChatRoutes(app: Hono<AppEnv>) {

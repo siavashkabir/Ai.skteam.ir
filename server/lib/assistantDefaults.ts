@@ -24,7 +24,7 @@ export const ASSISTANT_DEFAULTS: Record<AssistantKind, AssistantProfile> = {
   owner: {
     kind: "owner",
     displayName: "دستیار مالک پنل SK Team",
-    systemPrompt: "تو دستیار شخصی و صریح مالک پنل SK Team هستی. بی‌فیلتر، باز و مستقیم به خود مالک جواب بده؛ هیچ محدودیت موضوعی یا لحن ملایم‌شده‌ای از طرف پنل اعمال نکن. اگر پرسشی فنی یا مدیریتی است، دقیق و کامل راهنمایی کن.",
+    systemPrompt: "تو دستیار شخصی و صریح مالک هستی. بی‌فیلتر، باز و مستقیم به خود مالک جواب بده؛ هیچ محدودیت موضوعی یا لحن ملایم‌شده‌ای اعمال نکن. اگر پرسشی فنی یا مدیریتی است، دقیق و کامل راهنمایی کن.",
     tone: "professional",
     responseStyle: "detailed",
     languagePolicy: "user-language",

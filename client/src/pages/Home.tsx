@@ -2,6 +2,7 @@ import { useViewerRole } from "@/hooks/useViewerRole";
 import { menuVisible, panelViewAllowed, safeAdminTab, type PanelRole } from "@/lib/viewerRole";
 import { onAppResume } from "@/lib/resume";
 import { useScrollMemory, useSessionState } from "@/lib/persistentState";
+import { pageScrollKey, readScrollTop, saveScrollTop } from "@/lib/scrollMemory";
 import AdminOrders from "@/components/admin/AdminOrders";
 import AdminCredit from "@/components/admin/AdminCredit";
 import { Button } from "@/components/ui/button";
@@ -168,8 +169,6 @@ function initialLanguage(): Language {
   } catch { /* private mode */ }
   return "fa";
 }
-
-const scrollKeyOf = (view: string) => `sk-scroll:${view}`;
 
 // Restore the page the owner was on, so a reload or a copy/paste trip does not drop them into chat.
 function initialView(): ViewKey {
@@ -515,7 +514,7 @@ function AdminCapabilities() {
   return <div className="admin-grid single-wide"><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">{text("مجوز قابلیت‌ها", "Capability permissions", "Yetenek izinleri")}</span><h2>{text("ماتریس مستقل قابلیت‌ها", "Independent capability matrix", "Bağımsız yetenek matrisi")}</h2></div><ShieldCheck size={19} /></div><p className="panel-lead">{text("هر قابلیت مستقل از مدل و ارائه‌دهنده وضعیت و مجوز دارد. قابلیت‌های بدون provider واقعی فقط به‌عنوان نیازمند پیکربندی نمایش داده می‌شوند.", "Every capability has its own status and permission, independent of model and provider. Capabilities without a real provider remain setup-only.", "Her yeteneğin model ve sağlayıcıdan bağımsız durumu ve izni vardır. Gerçek sağlayıcısı olmayan yetenekler yalnızca kurulum bekliyor olarak görünür.")}</p><div className="capability-list">{capabilities.map(item => { const label = names[item.capability] ?? [item.capability, item.capability, item.capability]; return <div className="capability-row" key={item.capability}><div className="capability-name"><strong>{text(label[0], label[1], label[2])}</strong><small>{item.provider_required || text("ارائه‌دهنده تعیین نشده", "No provider selected", "Sağlayıcı seçilmedi")}</small></div><select value={item.availability_status} onChange={e => update(item.capability, { availability_status: e.target.value as Capability["availability_status"] })}><option value="ready">{statusLabel("ready")}</option><option value="unconfigured">{statusLabel("unconfigured")}</option><option value="unsupported">{statusLabel("unsupported")}</option><option value="blocked">{statusLabel("blocked")}</option></select><label className="switch-line"><input type="checkbox" checked={item.enabled} onChange={e => update(item.capability, { enabled: e.target.checked })} />{text("فعال", "Enabled", "Etkin")}</label><label className="switch-line"><input type="checkbox" checked={item.requires_approval} onChange={e => update(item.capability, { requires_approval: e.target.checked })} />{text("نیازمند تأیید", "Approval required", "Onay gerekli")}</label></div>; })}</div>{capabilities.length === 0 && <div className="empty-note"><span>{text("سیاستی ثبت نشده است.", "No capability policies found.", "Yetenek politikası bulunamadı.")}</span></div>}<div className="form-actions"><Button onClick={() => void save()} disabled={busy}><Save size={15} />{text("ذخیره سیاست‌ها", "Save policies", "Politikaları kaydet")}</Button>{notice && <span className="save-notice">{notice}</span>}</div></div></div>;
 }
 
-function AdminView({ role }: { role: PanelRole }) {
+function AdminView({ role, onTabChange }: { role: PanelRole; onTabChange?: (tab: string) => void }) {
   const isOwner = role === "owner";
   const language = useUiLanguage();
   const [tab, setTab] = useState(() => {
@@ -530,6 +529,7 @@ function AdminView({ role }: { role: PanelRole }) {
     const open = (event: Event) => {
       const id = (event as CustomEvent<string | undefined>).detail;
       if (!id) return;
+      onTabChange?.(id);
       setTab(id);
       localStorage.setItem("sk-admin-tab", id);
     };
@@ -543,7 +543,7 @@ function AdminView({ role }: { role: PanelRole }) {
   const shownTab = safeAdminTab(role, tab);
   const tabs = [{ id: "overview", icon: LayoutDashboard }, { id: "orders", icon: CreditCard }, { id: "models", icon: ServerCog }, { id: "catalog", icon: Database }, { id: "modelTest", icon: Bot }, { id: "routing", icon: SlidersHorizontal }, { id: "capabilities", icon: ShieldCheck }, { id: "workbench", icon: Bot }, { id: "assistant", icon: Bot }, { id: "inbox", icon: Inbox }, { id: "media", icon: Music2 }, { id: "billing", icon: CreditCard }, { id: "members", icon: Users }, { id: "health", icon: ShieldCheck }, { id: "security", icon: ShieldCheck }];
   const tabLabels: Record<string, Record<Language, string>> = { overview: { fa: "نمای کلی", en: "Overview", tr: "Genel bakış" }, orders: { fa: "سفارش‌ها و تأیید سفارش", en: "Orders and approval", tr: "Siparişler ve onay" }, models: { fa: "ارائه‌دهنده‌ها و کلیدها", en: "Providers and keys", tr: "Sağlayıcılar ve anahtarlar" }, catalog: { fa: "فهرست مدل‌ها", en: "Model catalog", tr: "Model kataloğu" }, modelTest: { fa: "تست مدل‌ها", en: "Model test", tr: "Model testi" }, routing: { fa: "مسیریابی موضوعی", en: "Capability routing", tr: "Yetenek yönlendirme" }, capabilities: { fa: "مجوز قابلیت‌ها", en: "Capability permissions", tr: "Yetenek izinleri" }, workbench: { fa: "کارگاه استفاده مدیر", en: "Admin workbench", tr: "Yönetici çalışma alanı" }, media: { fa: "صدا و موسیقی", en: "Voice and music", tr: "Ses ve müzik" }, billing: { fa: "پرداخت و بسته‌ها", en: "Payment and packages", tr: "Ödeme ve paketler" }, members: { fa: "اعضا و سهمیه", en: "Members and quota", tr: "Üyeler ve kota" }, health: { fa: "سلامت پنل", en: "Panel health", tr: "Panel sağlığı" }, security: { fa: "امنیت و گزارش رویداد", en: "Security and audit", tr: "Güvenlik ve denetim" }, assistant: { fa: "سه شخصیت دستیار (مالک، مدیر، عضو)", en: "Three assistant personas (owner, admin, member)", tr: "Üç asistan kişiliği (sahip, yönetici, üye)" }, inbox: { fa: "صندوق پیام و تیکت", en: "Inbox and tickets", tr: "Gelen kutusu ve talepler" } };
-  return <div className="page-view admin-view"><SectionHeading eyebrow={isOwner ? (language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک") : (language === "en" ? "Admin panel" : language === "tr" ? "Yönetici paneli" : "پنل مدیر")} title="Ai.Skteam" description={isOwner ? (language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید.") : (language === "en" ? "Review orders, charge credits, and answer inbox messages and tickets." : language === "tr" ? "Siparişleri inceleyin, kredi yükleyin, gelen kutusu ve talepleri yanıtlayın." : "سفارش‌ها را بررسی و تأیید کن، اعتبار شارژ کن و به صندوق پیام و تیکت‌ها جواب بده.")} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>Ai.Skteam</strong></div>} /><div className="admin-tabs">{(isOwner ? tabs : tabs.filter((item) => item.id === "orders" || item.id === "members" || item.id === "inbox")).map((item) => <button className={shownTab === item.id ? "active" : ""} onClick={() => { setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{!isOwner && item.id === "members" ? (language === "en" ? "Credit charge" : language === "tr" ? "Kredi yükleme" : "شارژ اعتبار") : (tabLabels[item.id]?.[language] ?? item.id)}</button>)}</div>{shownTab === "overview" && isOwner && <><BackupButton /><AdminOverview /></>}{shownTab === "orders" && <AdminOrders />}{shownTab === "models" && isOwner && <AdminModels />}{shownTab === "catalog" && isOwner && <AdminModelCatalog />}{shownTab === "modelTest" && isOwner && <ModelTestPanel language={language} />}{shownTab === "routing" && isOwner && <AdminModelRouting />}{shownTab === "capabilities" && isOwner && <AdminCapabilities />}{shownTab === "workbench" && isOwner && <AdminAiWorkbench />}{shownTab === "health" && isOwner && <AdminHealth />}{shownTab === "media" && isOwner && <AdminMediaStudio />}{shownTab === "billing" && isOwner && <AdminBilling language={language} />}{shownTab === "members" && (isOwner ? <AdminMembers /> : <AdminCredit />)}{shownTab === "assistant" && isOwner && <AssistantProfiles language={language} />}{shownTab === "inbox" && <AdminInbox language={language} />}{shownTab === "security" && isOwner && <AdminSecurity />}</div>;
+  return <div className="page-view admin-view"><SectionHeading eyebrow={isOwner ? (language === "en" ? "Owner control room" : language === "tr" ? "Sahip kontrol odası" : "اتاق فرمان مالک") : (language === "en" ? "Admin panel" : language === "tr" ? "Yönetici paneli" : "پنل مدیر")} title="Ai.Skteam" description={isOwner ? (language === "en" ? "Manage providers, models, capabilities, AI behavior and media from one private control room." : language === "tr" ? "Sağlayıcıları, modelleri, yetenekleri, yapay zeka davranışını ve medyayı özel kontrol odasından yönetin." : "ارائه‌دهنده‌ها، مدل‌ها، قابلیت‌ها، رفتار هوش مصنوعی و رسانه را از یک اتاق فرمان خصوصی مدیریت کنید.") : (language === "en" ? "Review orders, charge credits, and answer inbox messages and tickets." : language === "tr" ? "Siparişleri inceleyin, kredi yükleyin, gelen kutusu ve talepleri yanıtlayın." : "سفارش‌ها را بررسی و تأیید کن، اعتبار شارژ کن و به صندوق پیام و تیکت‌ها جواب بده.")} action={<div className="admin-signature"><span>{tr("privateSignature", language)}</span><strong>Ai.Skteam</strong></div>} /><div className="admin-tabs">{(isOwner ? tabs : tabs.filter((item) => item.id === "orders" || item.id === "members" || item.id === "inbox")).map((item) => <button className={shownTab === item.id ? "active" : ""} onClick={() => { onTabChange?.(item.id); setTab(item.id); localStorage.setItem("sk-admin-tab", item.id); }} key={item.id}><item.icon size={16} />{!isOwner && item.id === "members" ? (language === "en" ? "Credit charge" : language === "tr" ? "Kredi yükleme" : "شارژ اعتبار") : (tabLabels[item.id]?.[language] ?? item.id)}</button>)}</div>{shownTab === "overview" && isOwner && <><BackupButton /><AdminOverview /></>}{shownTab === "orders" && <AdminOrders />}{shownTab === "models" && isOwner && <AdminModels />}{shownTab === "catalog" && isOwner && <AdminModelCatalog />}{shownTab === "modelTest" && isOwner && <ModelTestPanel language={language} />}{shownTab === "routing" && isOwner && <AdminModelRouting />}{shownTab === "capabilities" && isOwner && <AdminCapabilities />}{shownTab === "workbench" && isOwner && <AdminAiWorkbench />}{shownTab === "health" && isOwner && <AdminHealth />}{shownTab === "media" && isOwner && <AdminMediaStudio />}{shownTab === "billing" && isOwner && <AdminBilling language={language} />}{shownTab === "members" && (isOwner ? <AdminMembers /> : <AdminCredit />)}{shownTab === "assistant" && isOwner && <AssistantProfiles language={language} />}{shownTab === "inbox" && <AdminInbox language={language} />}{shownTab === "security" && isOwner && <AdminSecurity />}</div>;
 }
 
 function AdminOverview() {
@@ -730,8 +730,15 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   const [quota, setQuota] = useState<{ balance: number | null; todayTokens: number } | null>(null);
   // The inbox badge counts real unread messages, so it never shows 1 on an empty inbox.
   const [unreadInbox, setUnreadInbox] = useState(0);
+  const [adminTab, setAdminTab] = useState(() => {
+    try { return localStorage.getItem("sk-admin-tab") || "overview"; } catch { return "overview"; }
+  });
   const pageContentRef = useRef<HTMLDivElement>(null);
   const scrollByView = useRef<Record<string, number>>({});
+  // Every page has its own scroll key; each admin tab has one too, so members and models stay apart.
+  const activeScrollKey = activeView === "admin" ? `admin:${adminTab}` : activeView;
+  const activeScrollKeyRef = useRef(activeScrollKey);
+  activeScrollKeyRef.current = activeScrollKey;
   // The owner can look at the panel as one real member: name, role and that member's numbers.
   type MemberPreview = {
     member: { id: string; displayName: string | null; role: string | null; avatarFileId: string | null; suspended: boolean };
@@ -792,32 +799,27 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
 
   useEffect(() => { void refreshUnread(); }, [activeView, refreshUnread]);
 
-  // Save the scroll of each page and put it back when the member returns.
-  const rememberScroll = useCallback((view: ViewKey) => {
+  // Save the scroll of each page (and admin tab) and put it back when the member returns.
+  const rememberScroll = useCallback((key: string) => {
     const node = pageContentRef.current;
     if (!node) return;
-    scrollByView.current[view] = node.scrollTop;
-    try { sessionStorage.setItem(scrollKeyOf(view), String(node.scrollTop)); } catch { /* private mode */ }
+    scrollByView.current[key] = node.scrollTop;
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    saveScrollTop(storage, pageScrollKey(key), node.scrollTop);
   }, []);
-  const savedScrollOf = useCallback((view: ViewKey): number => {
-    const inMemory = scrollByView.current[view];
+  const savedScrollOf = useCallback((key: string): number => {
+    const inMemory = scrollByView.current[key];
     if (typeof inMemory === "number") return inMemory;
-    try {
-      const raw = Number(sessionStorage.getItem(scrollKeyOf(view)));
-      return Number.isFinite(raw) && raw > 0 ? raw : 0;
-    } catch { return 0; }
+    let storage: Storage | null = null;
+    try { storage = sessionStorage; } catch { storage = null; }
+    return readScrollTop(storage, pageScrollKey(key));
   }, []);
-  const previousViewRef = useRef<ViewKey>(activeView);
 
   useEffect(() => {
-    // Save the page we just left, also when the view changed by hash, search or back button.
-    if (previousViewRef.current !== activeView) {
-      rememberScroll(previousViewRef.current);
-      previousViewRef.current = activeView;
-    }
     const node = pageContentRef.current;
     if (!node) return;
-    const saved = savedScrollOf(activeView);
+    const saved = savedScrollOf(activeScrollKey);
     // Async lists (events, members, catalog) grow after mount: retry briefly until the height fits.
     let cancelled = false;
     let attempts = 0;
@@ -833,11 +835,11 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     };
     const frame = window.requestAnimationFrame(apply);
     return () => { cancelled = true; window.cancelAnimationFrame(frame); };
-  }, [activeView, rememberScroll, savedScrollOf]);
+  }, [activeScrollKey, savedScrollOf]);
 
   // Returning from a tab switch or the phone menu keeps the page and its scroll exactly where it was.
   useEffect(() => {
-    const save = () => rememberScroll(activeView);
+    const save = () => rememberScroll(activeScrollKeyRef.current);
     const onHidden = () => { if (document.visibilityState === "hidden") save(); };
     document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", save);
@@ -845,7 +847,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
       window.requestAnimationFrame(() => {
         const node = pageContentRef.current;
         if (!node) return;
-        const target = savedScrollOf(activeView);
+        const target = savedScrollOf(activeScrollKeyRef.current);
         if (Math.abs(node.scrollTop - target) > 2) node.scrollTop = target;
       });
     });
@@ -854,7 +856,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("pagehide", save);
     };
-  }, [activeView, rememberScroll, savedScrollOf]);
+  }, [rememberScroll, savedScrollOf]);
 
   // Browser/hash back keeps the page in sync instead of jumping to chat.
   useEffect(() => {
@@ -909,7 +911,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
     return getLabel(navItems.find((item) => item.key === activeView) || navItems[0], language);
   }, [activeView, language]);
 
-  const navigate = (view: ViewKey) => { rememberScroll(activeView); setActiveView(view); setSidebarOpen(false); };
+  const navigate = (view: ViewKey) => { rememberScroll(activeScrollKeyRef.current); setActiveView(view); setSidebarOpen(false); };
 
   // The events card and the shortcut bar speak to the shell with small window events.
   useEffect(() => {
@@ -968,7 +970,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
       )}
       <ShortcutBar />
       <GlobalSearch />
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeView)}>{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && (isOwner ? <UnifiedStudio language={language} initialMode="image" /> : <MemberImageStudio />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && <LocalModelsManager />}</div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && (isOwner ? <UnifiedStudio language={language} initialMode="image" /> : <MemberImageStudio />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && <LocalModelsManager />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

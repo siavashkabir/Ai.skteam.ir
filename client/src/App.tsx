@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
-import AuthPage from "./pages/Auth";
+import AuthPage, { ForgotPasswordPage, ResetPasswordPage } from "./pages/Auth";
 import Landing from "./pages/Landing";
 import PublicSite, { PUBLIC_PATHS } from "./pages/PublicSite";
 import { applySeo, seoForPanel } from "./lib/seo";
@@ -112,10 +112,19 @@ function AuthGate() {
   // tell search engines not to index them.
   // A signed-in member who opens /invite, /coding or /media gets the app section, not the public page.
   const memberSection = session !== null && ["/invite", "/coding", "/media"].includes(pathname);
-  if (isPublicPage && !memberSection) return <PublicSite path={pathname} />;
+  // The public home page is indexable too; a signed-in user still gets the panel at "/".
+  if (isPublicPage && !memberSection && !(pathname === "/" && session !== null)) return <PublicSite path={pathname} />;
+  if (pathname === "/forgot-password") return <ForgotPasswordPage />;
+  if (pathname === "/reset-password") return <ResetPasswordPage />;
   if (!session) {
     if (pathname === "/login" || pathname === "/signup") {
-      applySeo({ title: "ورود یا ساخت حساب | SK Team", description: "ورود به پنل خصوصی دستیار هوشمند SK Team.", path: pathname, robots: "noindex, nofollow" });
+      // Sign-in and sign-up are public pages that search engines may index.
+      applySeo({
+        title: pathname === "/signup" ? "ساخت حساب جدید | دستیار هوشمند SK Team" : "ورود به پنل | دستیار هوشمند SK Team",
+        description: "ورود یا ساخت حساب در دستیار هوشمند فارسی SK Team برای گفت‌وگو، کدنویسی و ساخت عکس و ویدیو با هوش مصنوعی.",
+        path: pathname,
+        robots: "index, follow",
+      });
       return <AuthPage initialMode={pathname === "/signup" ? "signup" : "signin"} />;
     }
     return <PublicEntry />;
