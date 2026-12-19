@@ -148,14 +148,15 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
     if (!connection) return c.json({ error: "PROVIDER_NOT_FOUND" }, 404);
     const result = await testMediaConnection(svc, connection as MediaConnection, kind);
     const adapter = adapterFor(connection as MediaConnection);
-    const update: Record<string, unknown> = {
-      health_status: result.ok ? "healthy" : "error",
-      last_tested_at: new Date().toISOString(),
-      last_error: result.ok ? null : result.detail.slice(0, 300),
-    };
-    // Media-only adapters that fail their real generation test are switched off and marked so the
-    // owner panel never shows them green and the media chain does not try them again.
-    if (!result.ok && ["everypixel", "musicapi"].includes(adapter.id)) {
+    // Shared chat+media providers (OpenAI, Gemini, Cloudflare) keep their chat health when an image
+    // model is not configured; only media-only providers are switched off and marked ineffective.
+    const mediaOnly = ["everypixel", "musicapi"].includes(adapter.id) || adapter.generation === false;
+    const update: Record<string, unknown> = { last_tested_at: new Date().toISOString() };
+    if (mediaOnly) {
+      update.health_status = result.ok && adapter.generation !== false ? "healthy" : "error";
+      update.last_error = result.ok && adapter.generation !== false ? null : result.detail.slice(0, 300);
+    }
+    if (mediaOnly && !result.ok && adapter.generation !== false) {
       update.enabled = false;
       update.metadata = {
         ...((connection.metadata ?? {}) as Record<string, unknown>),
