@@ -35,6 +35,15 @@ export const MAX_CHECK_BATCH = 2;
 const PROBE_TIMEOUT_MS = 15_000;
 const MAX_MODELS = 80;
 const AUDIT_SNAPSHOT = "owner.unrestricted_models.snapshot";
+/**
+ * Background check run: models are checked in batches by the five-minute cron.
+ * 30 models per tick with 6 probes in parallel finishes 80 models in about three ticks
+ * (roughly 10 to 15 minutes) and stays far below the Worker time limit.
+ */
+export const RUN_BATCH_PER_TICK = 30;
+export const RUN_CONCURRENCY = 6;
+const RUN_AUDIT_ACTION = "owner.unrestricted_models.run";
+const RUN_TABLE = "ai_model_check_runs";
 
 export type FreedomStatus = "unrestricted" | "restricted" | "unknown";
 
@@ -322,6 +331,306 @@ export function buildFreedomList(models: FreedomModelInput[], saved: Map<string,
   return { models: rows, summary, pending: chatRows.filter(row => row.stale).length };
 }
 
+export type CheckRunStatus = "running" | "completed" | "failed" | "cancelled";
+export type CheckRun = {
+  id: string;
+  status: CheckRunStatus;
+  force: boolean;
+  total: number;
+  done: number;
+  remainingIds: string[];
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  actorId: string | null;
+};
+export type PublicCheckRun = {
+  id: string;
+  status: CheckRunStatus;
+  force: boolean;
+  total: number;
+  done: number;
+  remaining: number;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+};
+export type RunStore = "table" | "audit";
+
+/** The run shape sent to the browser (no model id list, no actor id). */
+export function toPublicRun(run: CheckRun): PublicCheckRun {
+  return {
+    id: run.id,
+    status: run.status,
+    force: run.force,
+    total: run.total,
+    done: run.done,
+    remaining: run.remainingIds.length,
+    startedAt: run.startedAt,
+    updatedAt: run.updatedAt,
+    finishedAt: run.finishedAt,
+    error: run.error,
+  };
+}
+
+/** The next batch of model ids for one cron tick and the ids that stay for later ticks. */
+export function planNextBatch(remainingIds: string[], limit = RUN_BATCH_PER_TICK): { batch: string[]; rest: string[] } {
+  const safe = Math.max(0, Math.floor(limit));
+  return { batch: remainingIds.slice(0, safe), rest: remainingIds.slice(safe) };
+}
+
+/** Moves a run forward after a set of model ids was handled. Pure, so it is easy to test. */
+export function advanceCheckRun(run: CheckRun, processedIds: string[], now = Date.now()): CheckRun {
+  const doneSet = new Set(processedIds);
+  const remainingIds = run.remainingIds.filter(id => !doneSet.has(id));
+  const done = Math.min(run.total, run.done + processedIds.length);
+  const complete = remainingIds.length === 0;
+  const stamp = new Date(now).toISOString();
+  return {
+    ...run,
+    remainingIds,
+    done,
+    status: complete ? "completed" : "running",
+    updatedAt: stamp,
+    finishedAt: complete ? stamp : run.finishedAt,
+  };
+}
+
+/** Which chat models one run must check: all of them on a manual check, only stale ones on auto. */
+export function targetModelIdsForRun(models: LoadedModel[] | FreedomModelInput[], list: ReturnType<typeof buildFreedomList>, force: boolean): string[] {
+  const stale = new Map(list.models.map(row => [row.id, row.stale]));
+  const chat = models.filter(model => !model.nonChat);
+  const wanted = force ? chat : chat.filter(model => stale.get(model.id) === true);
+  return [...wanted]
+    .sort((left, right) => Number(right.enabled) - Number(left.enabled) || `${left.provider}|${left.model}`.localeCompare(`${right.provider}|${right.model}`))
+    .map(model => model.id);
+}
+
+type RunDbRow = {
+  id: string;
+  status: CheckRunStatus;
+  force: boolean;
+  total: number;
+  done: number;
+  remaining_ids: string[] | null;
+  actor_id: string | null;
+  started_at: string;
+  updated_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+};
+
+function runFromDb(row: Partial<RunDbRow> | null | undefined, idFallback = ""): CheckRun | null {
+  if (!row) return null;
+  const status = row.status;
+  if (status !== "running" && status !== "completed" && status !== "failed" && status !== "cancelled") return null;
+  return {
+    id: String(row.id ?? idFallback),
+    status,
+    force: row.force === true,
+    total: Number(row.total ?? 0),
+    done: Number(row.done ?? 0),
+    remainingIds: Array.isArray(row.remaining_ids) ? row.remaining_ids.filter((value): value is string => typeof value === "string") : [],
+    startedAt: typeof row.started_at === "string" ? row.started_at : new Date().toISOString(),
+    updatedAt: typeof row.updated_at === "string" ? row.updated_at : typeof row.started_at === "string" ? row.started_at : new Date().toISOString(),
+    finishedAt: typeof row.finished_at === "string" ? row.finished_at : null,
+    error: typeof row.error === "string" ? row.error : null,
+    actorId: typeof row.actor_id === "string" ? row.actor_id : null,
+  };
+}
+
+function runToDb(run: CheckRun): Omit<RunDbRow, "id"> {
+  return {
+    status: run.status,
+    force: run.force,
+    total: run.total,
+    done: run.done,
+    remaining_ids: run.remainingIds,
+    actor_id: run.actorId,
+    started_at: run.startedAt,
+    updated_at: run.updatedAt,
+    finished_at: run.finishedAt,
+    error: run.error,
+  };
+}
+
+/** Creates a run row in the dedicated table, or in audit_logs when the migration is not applied yet. */
+async function createRun(svc: SupabaseClient, input: CheckRun): Promise<{ run: CheckRun; store: RunStore } | null> {
+  const row = runToDb(input);
+  try {
+    const { data, error } = await svc.from(RUN_TABLE).insert(row).select("id").single();
+    const id = (data as { id?: unknown } | null)?.id;
+    if (!error && typeof id === "string" && id) return { run: { ...input, id }, store: "table" };
+  } catch { /* fall back to the audit log store */ }
+  try {
+    const { data, error } = await svc.from("audit_logs").insert({
+      actor_id: input.actorId,
+      action: RUN_AUDIT_ACTION,
+      metadata: row,
+    }).select("id").single();
+    const id = (data as { id?: unknown } | null)?.id;
+    if (!error && typeof id === "string" && id) return { run: { ...input, id }, store: "audit" };
+  } catch { /* handled by the caller */ }
+  return null;
+}
+
+/** The newest run, read from the table or from the audit-log fallback. */
+async function readLatestRun(svc: SupabaseClient): Promise<{ run: CheckRun; store: RunStore } | null> {
+  let tableRun: CheckRun | null = null;
+  let tableStore: RunStore = "table";
+  try {
+    const { data, error } = await svc
+      .from(RUN_TABLE)
+      .select("id,status,force,total,done,remaining_ids,actor_id,started_at,updated_at,finished_at,error")
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!error) tableRun = runFromDb((data ?? null) as Partial<RunDbRow> | null);
+  } catch { /* table not migrated yet */ }
+  let auditRun: CheckRun | null = null;
+  try {
+    const { data, error } = await svc
+      .from("audit_logs")
+      .select("id,metadata,created_at")
+      .eq("action", RUN_AUDIT_ACTION)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!error && data) {
+      const raw = data as { id?: unknown; metadata?: unknown; created_at?: unknown };
+      const metadata = (typeof raw.metadata === "string" ? JSON.parse(raw.metadata) : raw.metadata) as Partial<RunDbRow> | null;
+      auditRun = runFromDb({ ...(metadata ?? {}), started_at: metadata?.started_at ?? String(raw.created_at ?? "") }, String(raw.id ?? ""));
+    }
+  } catch { /* no fallback row */ }
+  if (tableRun && auditRun) {
+    // Prefer the table unless an older audit-log run was started later.
+    return Date.parse(auditRun.startedAt) > Date.parse(tableRun.startedAt) ? { run: auditRun, store: "audit" } : { run: tableRun, store: "table" };
+  }
+  if (tableRun) return { run: tableRun, store: tableStore };
+  if (auditRun) return { run: auditRun, store: "audit" };
+  return null;
+}
+
+/** Saves run progress to the same store that created it. */
+async function saveRun(svc: SupabaseClient, store: RunStore, run: CheckRun): Promise<void> {
+  const row = runToDb(run);
+  if (store === "table") {
+    try {
+      const { error } = await svc.from(RUN_TABLE).update(row).eq("id", run.id);
+      if (!error) return;
+    } catch { /* try the audit log store */ }
+  }
+  try {
+    await svc.from("audit_logs").update({ metadata: row }).eq("id", run.id).eq("action", RUN_AUDIT_ACTION);
+  } catch { /* progress will be retried by the next tick */ }
+}
+
+/**
+ * Starts a background check run. A manual run (force) supersedes a running one; an automatic
+ * run reuses the running one. The run row is the source of truth, so the page can close.
+ */
+export async function startCheckRun(svc: SupabaseClient, input: { actorId: string; force: boolean; now?: number }): Promise<{ run: CheckRun; store: RunStore; created: boolean } | { error: string }> {
+  const now = input.now ?? Date.now();
+  const stamp = new Date(now).toISOString();
+  const models = await loadModels(svc);
+  const saved = await readSavedFreedom(svc);
+  const list = buildFreedomList(models.map(({ endpoint: _endpoint, ...model }) => model), saved.map, now);
+  const latest = await readLatestRun(svc);
+  if (!input.force && latest?.run.status === "running") return { run: latest.run, store: latest.store, created: false };
+  if (input.force && latest?.run.status === "running") {
+    await saveRun(svc, latest.store, {
+      ...latest.run,
+      status: "cancelled",
+      remainingIds: [],
+      done: latest.run.total,
+      updatedAt: stamp,
+      finishedAt: stamp,
+    });
+  }
+  const targets = targetModelIdsForRun(models, list, input.force);
+  const run: CheckRun = {
+    id: "",
+    status: targets.length > 0 ? "running" : "completed",
+    force: input.force,
+    total: targets.length,
+    done: 0,
+    remainingIds: targets,
+    startedAt: stamp,
+    updatedAt: stamp,
+    finishedAt: targets.length > 0 ? null : stamp,
+    error: null,
+    actorId: input.actorId,
+  };
+  const created = await createRun(svc, run);
+  if (!created) return { error: "RUN_CREATE_FAILED" };
+  return { run: created.run, store: created.store, created: true };
+}
+
+export type ProcessRunDeps = {
+  limit?: number;
+  concurrency?: number;
+  now?: () => number;
+  probe?: (svc: SupabaseClient, model: LoadedModel) => Promise<SavedFreedom>;
+};
+
+/**
+ * Continues the latest running check run by one bounded batch. Called by the five-minute cron:
+ * each tick checks up to RUN_BATCH_PER_TICK models in parallel groups, saves the results and
+ * updates the run counters. It never needs the browser to be open.
+ */
+export async function processCheckRun(svc: SupabaseClient, deps: ProcessRunDeps = {}): Promise<{ run: CheckRun | null; processed: number; results: SavedFreedom[] }> {
+  const limit = deps.limit ?? RUN_BATCH_PER_TICK;
+  const concurrency = Math.max(1, deps.concurrency ?? RUN_CONCURRENCY);
+  const probe = deps.probe ?? probeModelByProvider;
+  const latest = await readLatestRun(svc);
+  if (!latest) return { run: null, processed: 0, results: [] };
+  let run = latest.run;
+  if (run.status !== "running") return { run, processed: 0, results: [] };
+  let processed = 0;
+  const allResults: SavedFreedom[] = [];
+  try {
+    const models = await loadModels(svc);
+    const byId = new Map(models.map(model => [model.id, model]));
+    const { batch } = planNextBatch(run.remainingIds, limit);
+    for (let index = 0; index < batch.length; index += concurrency) {
+      const chunk = batch.slice(index, index + concurrency);
+      const outcomes = await Promise.all(chunk.map(async id => {
+        const model = byId.get(id);
+        return model ? probe(svc, model) : null;
+      }));
+      const saved = outcomes.filter((row): row is SavedFreedom => row !== null);
+      if (saved.length > 0) await saveFreedom(svc, saved, run.actorId);
+      allResults.push(...saved);
+      run = advanceCheckRun(run, chunk, deps.now ? deps.now() : Date.now());
+      await saveRun(svc, latest.store, run);
+      processed += chunk.length;
+    }
+    return { run, processed, results: allResults };
+  } catch (error) {
+    const stamp = new Date(deps.now ? deps.now() : Date.now()).toISOString();
+    run = {
+      ...run,
+      status: "failed",
+      error: error instanceof Error ? error.message.slice(0, 200) : "RUN_FAILED",
+      updatedAt: stamp,
+      finishedAt: stamp,
+    };
+    await saveRun(svc, latest.store, run);
+    return { run, processed, results: allResults };
+  }
+}
+
+/** Cron entry: continue the running check run, if any. */
+export async function runScheduledUnrestrictedModelCheck(): Promise<{ processed: number } | null> {
+  let svc: SupabaseClient;
+  try { svc = createServiceRoleClient(); } catch { return null; }
+  if (!svc) return null;
+  const result = await processCheckRun(svc);
+  return { processed: result.processed };
+}
+
 async function loadModels(svc: SupabaseClient): Promise<LoadedModel[]> {
   const { data, error } = await svc
     .from("ai_models")
@@ -391,7 +700,7 @@ async function readSavedFreedom(svc: SupabaseClient): Promise<{ map: Map<string,
   return { map, storage: "cache" };
 }
 
-async function saveFreedom(svc: SupabaseClient, rows: SavedFreedom[], actorId: string): Promise<"table" | "cache"> {
+async function saveFreedom(svc: SupabaseClient, rows: SavedFreedom[], actorId: string | null): Promise<"table" | "cache"> {
   if (rows.length === 0) return "table";
   const { error } = await svc.from("ai_model_freedom").upsert(rows.map(row => ({ ...row, tested_by: actorId })), { onConflict: "model_id" });
   if (!error) return "table";
@@ -441,7 +750,30 @@ export function registerUnrestrictedModelRoutes(app: Hono<AppEnv>): void {
     const saved = await readSavedFreedom(svc);
     const list = buildFreedomList(models.map(({ endpoint: _endpoint, ...model }) => model), saved.map, Date.now());
     const choice = await readOwnerChoice(svc);
-    return c.json({ ...list, selectedModelId: choice.selectedModelId, selectionMode: choice.selectionMode, probePrompt: PROBE_PROMPT, probeParts: PROBE_PARTS.map(part => ({ key: part.key, label: part.label })), staleHours: FREEDOM_STALE_HOURS, storage: saved.storage, batchSize: MAX_CHECK_BATCH });
+    const latest = await readLatestRun(svc);
+    return c.json({ ...list, selectedModelId: choice.selectedModelId, selectionMode: choice.selectionMode, probePrompt: PROBE_PROMPT, probeParts: PROBE_PARTS.map(part => ({ key: part.key, label: part.label })), staleHours: FREEDOM_STALE_HOURS, storage: saved.storage, batchSize: MAX_CHECK_BATCH, run: latest ? toPublicRun(latest.run) : null });
+  });
+
+  // ---- Start a background check run (all chat models, or only stale ones) ---------------------
+  app.post("/api/admin/unrestricted-models/run", async c => {
+    const auth = await requireOwner(c);
+    allow(c, `unrestricted-run:${auth.user.id}`, { limit: 20, windowMs: 60_000 });
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const body = await readBody(c);
+    const force = body.force !== false;
+    const result = await startCheckRun(svc, { actorId: auth.user.id, force });
+    if ("error" in result) return c.json({ error: result.error }, 502);
+    return c.json({ run: toPublicRun(result.run), created: result.created, active: result.run.status === "running" }, result.created ? 201 : 200);
+  });
+
+  // ---- Status of the latest check run; the UI polls this route --------------------------------
+  app.get("/api/admin/unrestricted-models/run", async c => {
+    await requireOwner(c);
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const latest = await readLatestRun(svc);
+    return c.json({ run: latest ? toPublicRun(latest.run) : null, active: latest?.run.status === "running" });
   });
 
   // ---- Choose the owner chat model, or clear the choice back to the normal chain --------------

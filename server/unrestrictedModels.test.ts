@@ -245,5 +245,13 @@ describe("unrestricted model API access", () => {
       body: JSON.stringify({ modelId: null }),
     });
     expect(select.status).toBe(401);
+    const runStart = await app.request("/api/admin/unrestricted-models/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: true }),
+    });
+    expect(runStart.status).toBe(401);
+    const runStatus = await app.request("/api/admin/unrestricted-models/run");
+    expect(runStatus.status).toBe(401);
   });
 });

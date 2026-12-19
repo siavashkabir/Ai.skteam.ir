@@ -24,6 +24,19 @@ export type FreedomModelRow = {
   hasKey?: boolean;
 };
 
+export type PublicCheckRun = {
+  id: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  force: boolean;
+  total: number;
+  done: number;
+  remaining: number;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+};
+
 export type FreedomPayload = {
   models: FreedomModelRow[];
   summary: { total: number; unrestricted: number; restricted: number; unknown: number; nonChat?: number };
@@ -35,11 +48,14 @@ export type FreedomPayload = {
   staleHours?: number;
   storage?: "table" | "cache";
   batchSize?: number;
+  run?: PublicCheckRun | null;
 };
 
 /** Time limit for saving the model choice and for one model-check request. */
 export const SELECT_TIMEOUT_MS = 25_000;
 export const CHECK_TIMEOUT_MS = 25_000;
+/** How often the panel asks the server for the background run status. */
+export const RUN_POLL_MS = 4_000;
 
 /**
  * Runs one API request with a hard time limit. The timeout also aborts the fetch, so a slow
@@ -75,6 +91,8 @@ const strings: Record<Language, Record<string, string>> = {
     check: "بررسی مدل‌ها",
     checking: "در حال بررسی…",
     checkingNote: "چند مدل در حال آزمایش‌اند؛ این کار چند لحظه طول می‌کشد.",
+    runNote: "در حال بررسی مدل‌ها در پس‌زمینه…",
+    runFinished: "بررسی مدل‌ها تمام شد.",
     loading: "در حال خواندن فهرست…",
     checkFailed: "بررسی مدل‌ها انجام نشد. کمی بعد دوباره تلاش کن.",
     unrestrictedSection: "بدون محدودیت",
@@ -104,6 +122,8 @@ const strings: Record<Language, Record<string, string>> = {
     check: "Check models",
     checking: "Checking…",
     checkingNote: "A few models are being tested; this takes a moment.",
+    runNote: "Checking models in the background…",
+    runFinished: "The model check finished.",
     loading: "Loading the list…",
     checkFailed: "The model check did not finish. Try again shortly.",
     unrestrictedSection: "Unrestricted",
@@ -133,6 +153,8 @@ const strings: Record<Language, Record<string, string>> = {
     check: "Modelleri denetle",
     checking: "Denetleniyor…",
     checkingNote: "Birkaç model deneniyor; bu biraz zaman alır.",
+    runNote: "Modeller arka planda denetleniyor…",
+    runFinished: "Model denetimi tamamlandı.",
     loading: "Liste okunuyor…",
     checkFailed: "Model denetimi tamamlanmadı. Biraz sonra tekrar dene.",
     unrestrictedSection: "Kısıtsız",
@@ -290,18 +312,19 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
  * Owner-only panel inside the chat sidebar. It mounts only for the owner; it reads the stored
  * results and starts the automatic probe for missing or old models, without per-model clicks.
  */
-export default function UnrestrictedModelsPanel({ language, isOwner, active = true, selectTimeoutMs = SELECT_TIMEOUT_MS, checkTimeoutMs = CHECK_TIMEOUT_MS }: { language: Language; isOwner: boolean; active?: boolean; selectTimeoutMs?: number; checkTimeoutMs?: number }) {
+export default function UnrestrictedModelsPanel({ language, isOwner, active = true, selectTimeoutMs = SELECT_TIMEOUT_MS, checkTimeoutMs = CHECK_TIMEOUT_MS, pollIntervalMs = RUN_POLL_MS }: { language: Language; isOwner: boolean; active?: boolean; selectTimeoutMs?: number; checkTimeoutMs?: number; pollIntervalMs?: number }) {
   const text = strings[language] ?? strings.fa;
   const [payload, setPayload] = useState<FreedomPayload | null>(null);
   const [loading, setLoading] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [run, setRun] = useState<PublicCheckRun | null>(null);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scrollRestoredRef = useRef(false);
   const autoRef = useRef(false);
-  const checkingRef = useRef(false);
+  const startingRef = useRef(false);
   const aliveRef = useRef(true);
   const selectAbortRef = useRef<AbortController | null>(null);
   const selectSeqRef = useRef(0);
@@ -326,69 +349,58 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     }
   };
 
-  const autoCheck = async () => {
-    if (checkingRef.current) return;
-    checkingRef.current = true;
-    setChecking(true);
+  // The check itself runs on the server. This only starts a run and polls its status, so closing
+  // the page or opening another tab does not stop the work.
+  const startRun = async (force: boolean) => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
     setError("");
     try {
-      let previous: number | null = null;
-      for (let round = 0; round < 60; round += 1) {
-        const response = await boundedFetch("/api/admin/unrestricted-models/check", { method: "POST", body: JSON.stringify({}) }, checkTimeoutMs, new AbortController());
-        if (!response.ok) {
-          if (aliveRef.current) setError(text.checkFailed);
-          break;
-        }
-        const result = (await response.json()) as FreedomPayload & { results?: unknown[]; remaining?: number };
-        if (!aliveRef.current) break;
-        if (Array.isArray(result.models)) setPayload(result);
-        const remaining = typeof result.remaining === "number" ? result.remaining : result.pending ?? 0;
-        const checkedNow = Array.isArray(result.results) ? result.results.length : 0;
-        if (remaining === 0 || checkedNow === 0) break;
-        // A failed save must not loop forever.
-        if (previous !== null && remaining >= previous) break;
-        previous = remaining;
+      const response = await boundedFetch("/api/admin/unrestricted-models/run", {
+        method: "POST",
+        body: JSON.stringify({ force }),
+      }, checkTimeoutMs, new AbortController());
+      if (!response.ok) {
+        if (aliveRef.current) setError(text.checkFailed);
+        return;
       }
+      const result = (await response.json()) as { run?: PublicCheckRun | null };
+      if (!aliveRef.current) return;
+      const next = result.run ?? null;
+      setRun(next);
+      if (!next || next.status !== "running") void load();
     } catch {
       if (aliveRef.current) setError(text.checkFailed);
     } finally {
-      checkingRef.current = false;
-      if (aliveRef.current) setChecking(false);
+      startingRef.current = false;
+      if (aliveRef.current) setStarting(false);
     }
   };
 
-  const fullCheck = async () => {
-    if (checkingRef.current) return;
-    const ids = (payload?.models ?? []).map(row => row.id);
-    const batch = payload?.batchSize && payload.batchSize > 0 ? payload.batchSize : 2;
-    checkingRef.current = true;
-    setChecking(true);
-    setError("");
-    try {
-      for (let index = 0; index < ids.length; index += batch) {
-        const response = await boundedFetch("/api/admin/unrestricted-models/check", {
-          method: "POST",
-          body: JSON.stringify({ modelIds: ids.slice(index, index + batch), force: true }),
-        }, checkTimeoutMs, new AbortController());
-        if (!response.ok) {
-          if (aliveRef.current) setError(text.checkFailed);
-          break;
+  // Poll only while a run is active. When it ends, the list is loaded once to show the results.
+  const runStatus = run?.status;
+  useEffect(() => {
+    if (runStatus !== "running") return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const response = await authenticatedFetch("/api/admin/unrestricted-models/run");
+        if (!response.ok) return;
+        const data = (await response.json()) as { run?: PublicCheckRun | null };
+        if (cancelled || !aliveRef.current) return;
+        const next = data.run ?? null;
+        setRun(next);
+        if (!next || next.status !== "running") {
+          if (next?.status === "failed") setError(text.checkFailed);
+          void load();
         }
-        const result = (await response.json()) as FreedomPayload;
-        if (!aliveRef.current) return;
-        if (Array.isArray(result.models)) setPayload(result);
-      }
-      if (aliveRef.current) {
-        const fresh = await load();
-        if (!fresh && aliveRef.current) setError(text.checkFailed);
-      }
-    } catch {
-      if (aliveRef.current) setError(text.checkFailed);
-    } finally {
-      checkingRef.current = false;
-      if (aliveRef.current) setChecking(false);
-    }
-  };
+      } catch { /* a failed poll keeps the last state and tries again */ }
+    };
+    const timer = window.setInterval(() => void poll(), Math.max(10, pollIntervalMs));
+    return () => { cancelled = true; window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runStatus, pollIntervalMs, language]);
 
   const selectModel = async (modelId: string | null) => {
     // A new choice waits while another save runs; clearing the choice always works and
@@ -437,7 +449,17 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
       setLoading(true);
       const initial = await load();
       if (aliveRef.current) setLoading(false);
-      if (initial && initial.pending > 0) void autoCheck();
+      if (!initial || !aliveRef.current) return;
+      if (initial.run?.status === "running") {
+        // The owner came back while a run started earlier is still working.
+        setRun(initial.run);
+      } else if (initial.pending > 0) {
+        // Start an automatic background run for stale models; the server continues it.
+        void startRun(false);
+      } else if (initial.run) {
+        // A finished run from an earlier visit: show that it already ended.
+        setRun(initial.run);
+      }
     })();
     // The check runs once when the owner opens the chat; later changes need the manual button.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -457,6 +479,7 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
   }, [active, payload]);
 
   if (!isOwner) return null;
+  const runActive = run?.status === "running";
 
   return (
     <div
@@ -468,8 +491,8 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     >
       <div className="unrestricted-head">
         <strong><LockOpen size={15} /> {text.title}</strong>
-        <button type="button" className="unrestricted-check" onClick={() => void fullCheck()} disabled={checking || loading || !payload}>
-          <RefreshCw size={13} className={checking ? "spin" : ""} /> {checking ? text.checking : text.check}
+        <button type="button" className="unrestricted-check" onClick={() => void startRun(true)} disabled={starting || runActive || loading || !payload}>
+          <RefreshCw size={13} className={starting || runActive ? "spin" : ""} /> {starting || runActive ? text.checking : text.check}
         </button>
       </div>
       <p className="unrestricted-lead">{text.lead}</p>
@@ -483,7 +506,8 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
         </p>
       )}
       {loading && <p className="unrestricted-note" role="status">{text.loading}</p>}
-      {checking && <p className="unrestricted-note" role="status">{text.checkingNote}</p>}
+      {runActive && <p className="unrestricted-note" role="status">{text.runNote} ({run?.done ?? 0}/{run?.total ?? 0})</p>}
+      {run?.status === "completed" && (run.total ?? 0) > 0 && <p className="unrestricted-note" role="status">{text.runFinished}</p>}
       {error && <p className="unrestricted-note is-error" role="alert">{error}</p>}
       {payload && <UnrestrictedModelList language={language} payload={payload} selectedModelId={selectedId} selectingId={selectingId} onSelect={id => void selectModel(id)} />}
     </div>
