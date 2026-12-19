@@ -14,6 +14,8 @@ import {
   mediaOrderQuote, rejectMediaOrder, toPublicMediaOrder,
 } from "./mediaOrders";
 import { consumeGuestCredit, guestIdentity } from "../guest";
+import { isImageEditRequest } from "../lib/imageEditIntent";
+import { imageEditReadiness, limitImageEdit, loadReferenceImages, logImageEditUnavailable, sanitizeReferenceIds } from "./imageEdit";
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -34,11 +36,18 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
   app.get("/api/media/ready", async (c) => {
     const session = await requireUser(c);
     const rawKind = c.req.query("kind") ?? "image";
-    // The panel asks with "image"/"video"/"music"; older forms use the full "image.generate".
-    const kind = rawKind === "image" ? "image.generate" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
+    // The panel asks with "image"/"image.edit"/"video"/"music"; older forms use the full name.
+    const kind = rawKind === "image" ? "image.generate" : rawKind === "image.edit" || rawKind === "image-edit" ? "image.edit" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
     if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
     const svc = serviceClient();
     if (!svc) return c.json({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
+    const isEdit = kind === "image.edit";
+    const { data: actor } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+    const privileged = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
+    if (isEdit) {
+      const edit = await imageEditReadiness(svc, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
+      return c.json(edit);
+    }
     const { data: connections } = await svc
       .from("provider_connections")
       .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
@@ -46,8 +55,6 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .limit(100);
     // The cost module names kinds "image.generate"; the adapter chain uses the short name.
     const shortKind = kind.split(".")[0] as MediaKind;
-    const { data: actor } = await svc.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    const privileged = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
     // A member may only see a provider the owner marked as visible for members.
     const visible = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean | null }>).filter(row => privileged || row.member_visible === true);
     const chain = mediaChain(visible, shortKind);
@@ -180,6 +187,9 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     const rawKind = body.kind;
     const kind = rawKind === "image" || rawKind === "image.generate" ? "image" : rawKind === "video" || rawKind === "video.generate" || rawKind === "music" || rawKind === "music.generate" ? "paid" : "";
     if (kind === "paid") return c.json({ error: "MEDIA_ORDER_REQUIRED", detail: "ساخت فیلم و آهنگ هزینهٔ جدا دارد و به حساب نیاز دارد. اول حساب رایگان بساز یا وارد شو." }, 409);
+    if (rawKind === "image.edit" || rawKind === "image-edit" || sanitizeReferenceIds(body.referenceFileIds ?? body.attachmentIds).length > 0) {
+      return c.json({ error: "IMAGE_EDIT_REQUIRES_ACCOUNT", detail: "برای ویرایش عکس با عکس آپلودی باید یک حساب رایگان بسازی یا وارد شوی." }, 409);
+    }
     if (kind !== "image") return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
     const prompt = text(body.prompt, 8_000);
     if (!prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
@@ -264,12 +274,16 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
   app.post("/api/media/jobs", async (c) => {
     const auth = await requireUser(c);
     const body = await readBody(c);
-    // The member studio sends the short kind ("image"); the API also accepts "image.generate".
+    // The member studio sends the short kind ("image"); the API also accepts "image.generate"
+    // and "image.edit". A request with uploaded reference images and an edit instruction is
+    // recognized as an image-to-image edit here too, even when the caller sent "image".
     const rawKind = body.kind;
-    const kind = rawKind === "image" ? "image.generate" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
+    let kind = rawKind === "image" ? "image.generate" : rawKind === "image.edit" || rawKind === "image-edit" ? "image.edit" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
     const idempotencyKey = text(body.idempotencyKey, 200);
     const prompt = text(body.prompt, 8_000);
     const variants = Number(body.variants ?? 1);
+    const referenceFileIds = sanitizeReferenceIds(body.referenceFileIds ?? body.attachmentIds);
+    const service = serviceClient();
 
     if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
     // Video and music are paid by a separate invoice; a token/credit balance never pays for them.
@@ -280,8 +294,28 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
         orderEndpoint: "/api/media/orders",
       }, 409);
     }
+    if (kind === "image.generate" && referenceFileIds.length > 0 && isImageEditRequest(prompt, referenceFileIds.length)) {
+      kind = "image.edit";
+    }
     if (!idempotencyKey) return c.json({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
-    if (kind !== "image.edit" && !prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
+    if (!prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
+
+    if (kind === "image.edit") {
+      limitImageEdit(c, auth.user.id);
+      if (referenceFileIds.length === 0) {
+        return c.json({ error: "IMAGE_EDIT_INPUT_REQUIRED", detail: "برای ویرایش عکس، عکس مدل/آدم و عکس لباس/محصول را آپلود کن." }, 400);
+      }
+      if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+      const { data: actor } = await service.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
+      const privileged = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
+      const readiness = await imageEditReadiness(service, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
+      if (!readiness.ready) {
+        await logImageEditUnavailable(service, { actorId: auth.user.id, reason: readiness.reason, hint: readiness.hint, referenceCount: referenceFileIds.length });
+        return c.json({ error: "IMAGE_EDIT_NOT_CONFIGURED", reason: readiness.reason, detail: readiness.hint }, 409);
+      }
+      const checked = await loadReferenceImages(service, auth.user.id, referenceFileIds);
+      if (!checked.ok) return c.json({ error: checked.error, detail: checked.detail }, 400);
+    }
 
     const workspaceId = text(body.workspaceId, 64);
     if (workspaceId && !isUuid(workspaceId)) return c.json({ error: "INVALID_WORKSPACE" }, 400);
@@ -289,6 +323,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     const estimate = estimateMediaCredits(kind, variants);
     // Output specification chosen by the member (format, size, resolution, fps, bitrate, duration).
     const spec = body.spec && typeof body.spec === "object" ? body.spec : null;
+    const referenceParams = kind === "image.edit" ? { referenceFileIds, mode: "edit" } : {};
 
     // Insert the job with the member client (idempotent on owner_id + idempotency_key).
     const { data: job, error } = await auth.client
@@ -300,7 +335,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
         status: "queued",
         idempotency_key: idempotencyKey,
         prompt,
-        params: { variants: Math.max(1, Math.min(4, variants)), ...(spec ? { spec } : {}) },
+        params: { variants: Math.max(1, Math.min(4, variants)), ...(spec ? { spec } : {}), ...referenceParams },
         estimated_credits: estimate,
       })
       .select("*")
@@ -321,7 +356,6 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     if (error || !job) return c.json({ error: "JOB_CREATE_FAILED", detail: "ثبت درخواست در دیتابیس انجام نشد. دوباره تلاش کن." }, 502);
 
     // Reserve credits with the service role; without it the job stays queued.
-    const service = serviceClient();
     if (!service) {
       return c.json(
         { job, reservation: { configured: false, message: "CREDIT_RESERVATION_UNAVAILABLE" } },

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isOwnerMenuItem, menuVisible, panelRole, panelViewAllowed, roleAfterRefresh, safeAdminTab } from "./viewerRole";
+import { describe, expect, it, vi } from "vitest";
+import { isOwnerMenuItem, loadViewerRole, menuVisible, panelRole, panelViewAllowed, roleAfterRefresh, safeAdminTab } from "./viewerRole";
 
 describe("viewer role comes from the server only", () => {
   it("treats an unknown or missing role as member, never owner", () => {
@@ -45,5 +45,44 @@ describe("viewer role comes from the server only", () => {
     for (const view of ["chat", "settings", "coding", "usage", "inbox"]) {
       expect(panelViewAllowed("member", view)).toBe(true);
     }
+  });
+});
+
+describe("role lookup survives a transient first-load failure", () => {
+  const response = (status: number, body: unknown) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body as { role?: string | null },
+  });
+  const fast = { retryDelaysMs: [0, 0], wait: async () => undefined, requestTimeoutMs: 1000 };
+
+  it("retries a network error and returns the owner role", async () => {
+    const request = vi.fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(response(200, { role: "super_admin" }));
+    const outcome = await loadViewerRole(request, fast);
+    expect(outcome).toEqual({ ok: true, role: "owner", attempts: 2 });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a 5xx role response and then returns the owner role", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(response(502, { error: "ROLE_READ_FAILED" }))
+      .mockResolvedValueOnce(response(200, { role: "super_admin" }));
+    const outcome = await loadViewerRole(request, fast);
+    expect(outcome).toEqual({ ok: true, role: "owner", attempts: 2 });
+  });
+
+  it("does not treat a transient failure as a member role", async () => {
+    const request = vi.fn().mockRejectedValue(new Error("offline"));
+    const outcome = await loadViewerRole(request, fast);
+    expect(outcome).toEqual({ ok: false, transient: true, attempts: 3 });
+  });
+
+  it("stops at once on 401 and reports a non-transient answer", async () => {
+    const request = vi.fn().mockResolvedValue(response(401, { error: "UNAUTHORIZED" }));
+    const outcome = await loadViewerRole(request, fast);
+    expect(outcome).toEqual({ ok: false, transient: false, attempts: 1 });
+    expect(request).toHaveBeenCalledTimes(1);
   });
 });

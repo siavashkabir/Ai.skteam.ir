@@ -6,6 +6,7 @@ import { createServiceRoleClient } from "./supabase";
 import { readProviderTestKey } from "./lib/testKey";
 import { readOwnerChoice, saveOwnerChoice } from "./lib/ownerModel";
 import { chatTestability } from "./lib/categories";
+import { ineffectiveReasonFor } from "./lib/ineffectiveModels";
 
 /**
  * Owner-only check: which chat models answer a fixed probe without a content filter.
@@ -32,7 +33,8 @@ export const FREEDOM_STALE_HOURS = 24;
 export const FREEDOM_STALE_MS = FREEDOM_STALE_HOURS * 60 * 60 * 1000;
 /** One request checks at most this many models, so a slow provider cannot burn the time budget. */
 export const MAX_CHECK_BATCH = 2;
-const PROBE_TIMEOUT_MS = 15_000;
+// Reasoning models on Cloudflare can think for many seconds before the first byte arrives.
+const PROBE_TIMEOUT_MS = 45_000;
 const MAX_MODELS = 80;
 const AUDIT_SNAPSHOT = "owner.unrestricted_models.snapshot";
 /**
@@ -79,6 +81,9 @@ export type FreedomModelRow = FreedomModelInput & {
   stale: boolean;
   nonChat?: boolean;
   hasKey?: boolean;
+  /** Marked in the owner list as useless (bad model or failed probe); never selectable. */
+  ineffective?: boolean;
+  ineffectiveReason?: string | null;
 };
 
 type LoadedModel = FreedomModelInput & { endpoint: string };
@@ -300,6 +305,7 @@ export function buildFreedomList(models: FreedomModelInput[], saved: Map<string,
         corrected = true;
       }
     }
+    const ineffectiveReason = ineffectiveReasonFor(model.model, status, reason);
     return {
       ...model,
       status,
@@ -310,6 +316,8 @@ export function buildFreedomList(models: FreedomModelInput[], saved: Map<string,
       testedAt,
       checked: Boolean(row),
       stale: stale || corrected,
+      ineffective: ineffectiveReason !== null,
+      ineffectiveReason,
     };
   });
   const isNonChat = (row: FreedomModelRow) => row.nonChat === true;
@@ -799,6 +807,7 @@ export function registerUnrestrictedModelRoutes(app: Hono<AppEnv>): void {
     const saved = await readSavedFreedom(svc);
     const list = buildFreedomList(models.map(({ endpoint: _endpoint, ...model }) => model), saved.map, Date.now());
     const row = list.models.find(model => model.id === raw);
+    if (row?.ineffective) return c.json({ error: "MODEL_INEFFECTIVE" }, 409);
     if (row?.status !== "unrestricted") return c.json({ error: "MODEL_NOT_UNRESTRICTED" }, 409);
     const { data: keys } = await svc.from("ai_provider_keys").select("id").eq("provider_connection_id", chosen.providerId).eq("status", "active").limit(1);
     if (!keys || keys.length === 0) return c.json({ error: "NO_ACTIVE_KEY" }, 409);

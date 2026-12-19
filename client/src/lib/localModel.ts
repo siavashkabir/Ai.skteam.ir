@@ -192,35 +192,69 @@ export function buildLocalMessages(
   ];
 }
 
-export type LocalAskOptions = { maxAttempts?: number; onRetry?: (attempt: number, answer: string) => void; persona?: string | null };
+/**
+ * True for a request that needs an image model (create, edit, upload, outfit swap, logo...).
+ * The small on-device model only writes text and has no image input, so it must not answer these.
+ */
+const IMAGE_TASK_PATTERN = /(عکس|تصویر|نقاشی|طرح|فتوشاپ|ویرایش|ادیت|رتوش|کولاژ|استیکر|لوگو|پوستر|بنر|لباس|مانتو|پیراهن|شلوار|کت\b|کفش|محصول|چهره|پس.?زمینه|بک.?گراند|آپلود|پیوست|image|photo|picture|pic\b|draw|drawing|paint|sketch|inpaint|outpaint|background|outfit|clothes|clothing|shirt|dress|pants|shoes|product|portrait|logo|poster|banner|sticker|collage|upload|attach|img2img)/i;
+
+export function isImageTaskRequest(text: string): boolean {
+  return IMAGE_TASK_PATTERN.test(String(text ?? ""));
+}
+
+/** How long one on-device answer may take before the engine is interrupted and the UI is freed. */
+export const LOCAL_ASK_TIMEOUT_MS = 45_000;
+
+export type LocalAskOptions = { maxAttempts?: number; timeoutMs?: number; onRetry?: (attempt: number, answer: string) => void; persona?: string | null };
 export type LocalAskResult =
   | { ok: true; text: string; attempts: number }
-  | { ok: false; text: string; attempts: number; reason: "language" };
+  | { ok: false; text: string; attempts: number; reason: "language" | "timeout" | "image-task" };
+
+function withTimeout<T>(work: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      try { onTimeout(); } catch { /* interrupt is best effort */ }
+      reject(new Error("LOCAL_TIMEOUT"));
+    }, ms);
+  });
+  return Promise.race([work, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
 
 /**
- * Asks the local model and checks the answer language. When the answer is not in the panel
- * language it asks once more with the stronger reminder; after that it reports a clear failure.
+ * Asks the local model and checks the answer language. An image task is refused before any model
+ * call: this small text model must never pretend to create or edit a picture. A stuck generation
+ * is interrupted after the timeout, so "writing the answer" can never hang forever on a phone.
  */
 export async function askLocalModel(
-  engine: Pick<LocalEngine, "ask">,
+  engine: Pick<LocalEngine, "ask"> & { interrupt?: () => void },
   language: LocalLanguage,
   history: Array<{ role: "user" | "assistant"; text: string }>,
   question: string,
   options: LocalAskOptions = {},
 ): Promise<LocalAskResult> {
+  if (isImageTaskRequest(question)) return { ok: false, text: "", attempts: 0, reason: "image-task" };
   const lang: LocalLanguage = language in LOCAL_LANGUAGE_RULES ? language : "fa";
   const maxAttempts = Math.max(1, options.maxAttempts ?? 2);
+  const timeoutMs = Math.max(10, options.timeoutMs ?? LOCAL_ASK_TIMEOUT_MS);
   let last = "";
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const messages = buildLocalMessages(lang, history, question, { strict: attempt > 1, persona: options.persona });
-    last = (await engine.ask(messages, () => {})).trim();
+    try {
+      last = (await withTimeout(engine.ask(messages, () => {}), timeoutMs, () => engine.interrupt?.())).trim();
+    } catch (error) {
+      if (error instanceof Error && error.message === "LOCAL_TIMEOUT") {
+        return { ok: false, text: "", attempts: attempt, reason: "timeout" };
+      }
+      throw error;
+    }
     if (answerMatchesLanguage(lang, last)) return { ok: true, text: last, attempts: attempt };
     if (attempt < maxAttempts) options.onRetry?.(attempt, last);
   }
   return { ok: false, text: last, attempts: maxAttempts, reason: "language" };
 }
 
-export type LocalEngine = { modelId: string; ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
+export type LocalEngine = { modelId: string; interrupt?: () => void; ask(messages: LocalMessage[], onDelta: (text: string) => void): Promise<string> };
 export type LocalEngineOptions = { contextSize?: number; allowFallback?: boolean };
 type ProgressCallback = (percent: number, text: string) => void;
 
@@ -396,12 +430,19 @@ export async function createLocalEngine(
       if (!module) module = await loadModule();
       const engine = await startEngine(module, current, contextSize, onProgress);
       const activeModelId = current.id;
+      let stopped = false;
       return {
         modelId: activeModelId,
+        interrupt() {
+          stopped = true;
+          try { (engine as WebLlmEngine & { interruptGenerate?: () => void }).interruptGenerate?.(); } catch { /* engine already gone */ }
+        },
         async ask(messages, onDelta) {
-          const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 1024 });
+          stopped = false;
+          const stream = await engine.chat.completions.create({ messages, stream: true, temperature: 0.7, max_tokens: 768 });
           let text = "";
           for await (const chunk of stream) {
+            if (stopped) break;
             const piece = chunk.choices?.[0]?.delta?.content ?? "";
             if (!piece) continue;
             text += piece;

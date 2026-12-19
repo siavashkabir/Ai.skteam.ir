@@ -35,7 +35,7 @@ export interface ChatStore {
   settleUsage(input: { messageId: string; providerId: string; tokens: number; credits: number }): Promise<void>;
 }
 
-export type Tuning = { temperature: number; topP: number; maxTokens: number };
+export type Tuning = { temperature: number; topP: number; maxTokens: number; firstByteTimeoutMs?: number };
 export type Runtime = { chain: Target[]; systemPrompt: string; creditsPer1k: number; minBalance: number; tuning?: Tuning; /** Per-model credit rate (per 1000 tokens). Falls back to creditsPer1k. */ modelCredits?: Record<string, number>; /** Panel language choice: "fa", "en", "tr" or "user-language". */ languagePolicy?: string; /** The admin's topic level. "free" means the panel adds no rule of its own. */ openness?: string; /** The owner's stable chat choice; a temporary chain head must not look like a model change. */ panelModel?: string; /** False on the owner path: the answer is never rewritten to the panel identity sentence. */ stripIdentity?: boolean };
 /** The credit rate for this model: its own price when set, otherwise the global rate. */
 export function resolveModelRate(modelCredits: Record<string, number> | undefined, model: string, fallback: number): number {

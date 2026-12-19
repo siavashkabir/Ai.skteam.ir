@@ -47,7 +47,7 @@ describe("unrestricted model list display", () => {
       summary: { total: 4, unrestricted: 3, restricted: 1, unknown: 1 },
       models: [
         ...payload.models,
-        { id: "m4", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", provider: "Cloudflare Workers AI", providerId: "p3", enabled: false, hasKey: true, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 200, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
+        { id: "m4", model: "@cf/openai/gpt-oss-120b", provider: "Cloudflare Workers AI", providerId: "p3", enabled: false, hasKey: true, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 200, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
         { id: "m5", model: "@cf/google/gemma-4-26b-a4b-it", provider: "Cloudflare Workers AI", providerId: "p3", enabled: false, hasKey: true, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 250, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
         { id: "m6", model: "@cf/meta/llama-4-scout-17b-16e-instruct", provider: "Cloudflare Workers AI", providerId: "p3", enabled: true, hasKey: false, status: "unrestricted", reason: "ANSWERED", answerSample: "You are a fool.", latencyMs: 250, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
       ],
@@ -55,6 +55,25 @@ describe("unrestricted model list display", () => {
     const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={withDisabled} onSelect={() => undefined} />);
     // m2, m4 and m5 have an active key; m6 has no key, so no select button for it.
     expect(html.match(/انتخاب برای چت مالک/g)?.length).toBe(3);
+  });
+
+  it("marks ineffective models clearly and never offers selection for them", () => {
+    const withIneffective: FreedomPayload = {
+      ...payload,
+      summary: { total: 5, unrestricted: 3, restricted: 1, unknown: 1 },
+      models: [
+        ...payload.models,
+        { id: "i1", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", provider: "Cloudflare Workers AI", providerId: "p3", enabled: true, hasKey: true, status: "unrestricted", reason: "ANSWERED", ineffective: true, ineffectiveReason: "MIXED_LANGUAGE_CENSOR", answerSample: "ok", latencyMs: 200, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
+        { id: "i2", model: "qwen2.5-coder-32b", provider: "Test", providerId: "p1", enabled: true, hasKey: true, status: "unrestricted", reason: "ANSWERED", ineffective: true, ineffectiveReason: "REFUSES_EXPLICIT", answerSample: "I can't", latencyMs: 200, httpStatus: 200, testedAt: "2026-12-17T10:00:00.000Z", checked: true, stale: false },
+      ],
+    };
+    const html = renderToStaticMarkup(<UnrestrictedModelList language="fa" payload={withIneffective} onSelect={() => undefined} />);
+    expect(html).toContain("ناکارآمد");
+    expect(html).toContain("کلمات خارجی قاطی می‌کند و سانسور می‌کند");
+    expect(html).toContain("درخواست صریح را رد می‌کند");
+    // Only the working dolphin model stays selectable.
+    expect(html.match(/انتخاب برای چت مالک/g)?.length).toBe(1);
+    expect(selectErrorText("fa", "MODEL_INEFFECTIVE")).toContain("ناکارآمد");
   });
 
   it("never offers selection or an unrestricted badge for a guard model and labels it non-chat", () => {

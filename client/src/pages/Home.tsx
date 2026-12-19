@@ -733,8 +733,9 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
       if (typeof payload.remaining === "number") setGuestRemaining(payload.remaining);
     }).catch(() => undefined);
   }, [isGuest, activeView]);
-  // The role comes from the server on every view change. Unknown means member, never owner.
-  const viewer = useViewerRole(activeView);
+  // The role comes from the server on every view change. Unknown shows loading, never the member menu.
+  // Guests have no account role, so they skip the role lookup.
+  const viewer = useViewerRole(activeView, !isGuest);
   const isAdmin = viewer.isAdmin;
   const isOwner = viewer.isOwner;
   const account = useAccountProfile();
@@ -955,6 +956,24 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
     if (isGuest) return;
     return startSessionHeartbeat();
   }, [isGuest]);
+
+  // Until the server says who this is, never flash the member menu: show a loading state instead.
+  if (viewer.loading) {
+    return (
+      <LanguageContext.Provider value={language}>
+        <div className="app-shell neon-dashboard role-loading-screen" role="status" aria-live="polite">
+          <div className="role-loading-card">
+            <div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div>
+            <span className="role-loading-spinner" aria-hidden="true" />
+            <strong>{language === "en" ? "Checking your account…" : language === "tr" ? "Hesabınız denetleniyor…" : "در حال بررسی نقش حساب…"}</strong>
+            <small>{viewer.failed
+              ? (language === "en" ? "The connection failed; trying again…" : language === "tr" ? "Bağlantı kurulamadı; yeniden deneniyor…" : "ارتباط برقرار نشد؛ دوباره تلاش می‌شود…")
+              : (language === "en" ? "This takes a moment." : language === "tr" ? "Bu biraz sürebilir." : "چند لحظه صبر کن.")}</small>
+          </div>
+        </div>
+      </LanguageContext.Provider>
+    );
+  }
 
   return <LanguageContext.Provider value={language}><div className="app-shell neon-dashboard">
     <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>

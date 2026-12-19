@@ -10,9 +10,9 @@ export default function ImageMode({ language, isGuest = false }: StudioModeProps
       kind="image.generate"
       title={t("ساخت و ویرایش عکس", "Image generation", "Görüntü üretimi")}
       intro={t(
-        "توصیف صحنه را بنویسید و فرمت و اندازهٔ خروجی را انتخاب کنید.",
-        "Describe the scene and choose the output format and size.",
-        "Sahneyi tanımlayın ve çıktı biçimini ve boyutunu seçin."
+        "برای ویرایش عکس، عکس مدل/آدم و عکس لباس/محصول را آپلود کنید و بنویسید چه تغییری می‌خواهید (مثلاً «لباس عکس دوم را تن آدم عکس اول کن»). برای ساخت عکس تازه فقط صحنه را توصیف کنید.",
+        "To edit a photo, upload the person/model photo and the clothing/product photo and say what to change (for example: put the clothing from the second photo on the person in the first). For a new image, just describe the scene.",
+        "Fotoğraf düzenlemek için kişi/model ve kıyafet/ürün fotoğrafını yükleyip neyin değişeceğini yazın. Yeni görsel için sahneyi anlatmanız yeterlidir."
       )}
       submitLabel={t("ساخت عکس", "Create image", "Görüntü oluştur")}
       disabledNote={t(
@@ -21,7 +21,7 @@ export default function ImageMode({ language, isGuest = false }: StudioModeProps
         "Görüntü sağlayıcısı henüz bağlı değil."
       )}
       fields={[
-        { name: "prompt", type: "textarea", label: t("توصیف تصویر", "Image prompt", "Görüntü istemi"), placeholder: t("مثلاً یک ربات فیروزه‌ای دوستانه…", "e.g. a friendly turquoise robot…", "örn. dost canlısı turkuaz bir robot…") },
+        { name: "prompt", type: "textarea", label: t("توصیف یا دستور ویرایش", "Image prompt or edit instruction", "Görüntü istemi veya düzenleme talimatı"), placeholder: t("مثلاً: لباس عکس دوم را تن آدم عکس اول کن…", "e.g. put the clothing from the second photo on the person in the first…", "örn. ikinci fotoğraftaki kıyafeti ilk fotoğraftaki kişiye giydir…") },
         { name: "negativePrompt", type: "text", label: t("چیزهایی که نمی‌خواهید", "Negative prompt", "Negatif istem") },
         { name: "seed", type: "number", label: t("Seed (اختیاری)", "Seed (optional)", "Seed (isteğe bağlı)") },
       ]}

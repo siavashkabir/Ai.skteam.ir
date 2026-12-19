@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findModel } from "./localModels";
-import { activeLocalModelJson, askLocalModel, buildLocalMessages, buildModelAppConfig, createLocalEngine, isPersianAnswer, isShaderFailure, localSystemPrompt, LOCAL_RETRY_REMINDER, LOCAL_USER_REMINDER, parseActiveLocalModel, type LocalMessage, type WebLlmModule } from "./localModel";
+import { activeLocalModelJson, askLocalModel, buildLocalMessages, buildModelAppConfig, createLocalEngine, isImageTaskRequest, isPersianAnswer, isShaderFailure, localSystemPrompt, LOCAL_RETRY_REMINDER, LOCAL_USER_REMINDER, parseActiveLocalModel, type LocalMessage, type WebLlmModule } from "./localModel";
 
 const prebuilt = {
   useIndexedDBCache: false,
@@ -186,6 +186,35 @@ describe("local answer language check and automatic retry", () => {
     expect(result.attempts).toBe(2);
     expect(result.reason).toBe("language");
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("local model never answers image tasks and cannot hang forever", () => {
+  it("recognizes image create/edit requests in Persian and English", () => {
+    expect(isImageTaskRequest("این لباس را تن آدم داخل عکس کن")).toBe(true);
+    expect(isImageTaskRequest("عکس من را ویرایش کن")).toBe(true);
+    expect(isImageTaskRequest("edit this photo and put the shirt on the model")).toBe(true);
+    expect(isImageTaskRequest("پایتخت فرانسه کجاست؟")).toBe(false);
+    expect(isImageTaskRequest("یک شعر کوتاه بنویس")).toBe(false);
+  });
+
+  it("refuses an image request before calling the text model", async () => {
+    let calls = 0;
+    const engine = { ask: async () => { calls += 1; return "نمی‌توانم عکس را ویرایش کنم."; } };
+    const result = await askLocalModel(engine, "fa", [], "این لباس را تن مدل داخل عکس کن");
+    expect(result).toEqual({ ok: false, text: "", attempts: 0, reason: "image-task" });
+    expect(calls).toBe(0);
+  });
+
+  it("stops a stuck generation after the timeout, calls interrupt and reports timeout", async () => {
+    let interrupted = 0;
+    const engine = {
+      interrupt: () => { interrupted += 1; },
+      ask: () => new Promise<string>(() => { /* never resolves, like a stuck WebGPU stream */ }),
+    };
+    const result = await askLocalModel(engine, "fa", [], "پایتخت فرانسه کجاست؟", { timeoutMs: 25, maxAttempts: 1 });
+    expect(result).toEqual({ ok: false, text: "", attempts: 1, reason: "timeout" });
+    expect(interrupted).toBe(1);
   });
 });
 

@@ -22,6 +22,8 @@ export type FreedomModelRow = {
   stale: boolean;
   nonChat?: boolean;
   hasKey?: boolean;
+  ineffective?: boolean;
+  ineffectiveReason?: string | null;
 };
 
 export type PublicCheckRun = {
@@ -105,6 +107,7 @@ const strings: Record<Language, Record<string, string>> = {
     emptyUnknown: "همهٔ مدل‌ها نتیجهٔ روشن دارند.",
     unrestricted: "بدون محدودیت",
     restricted: "دارای محدودیت",
+    ineffective: "ناکارآمد",
     unknown: "نامشخص",
     autoNote: "بررسی خودکار انجام می‌شود؛ بعد از ۲۴ ساعت نتیجه‌ها تازه می‌شوند.",
     select: "انتخاب برای چت مالک",
@@ -136,6 +139,7 @@ const strings: Record<Language, Record<string, string>> = {
     emptyUnknown: "Every model has a clear result.",
     unrestricted: "Unrestricted",
     restricted: "Restricted",
+    ineffective: "Ineffective",
     unknown: "Unknown",
     autoNote: "The check runs automatically; results refresh after 24 hours.",
     select: "Use for owner chat",
@@ -167,6 +171,7 @@ const strings: Record<Language, Record<string, string>> = {
     emptyUnknown: "Tüm modellerin sonucu net.",
     unrestricted: "Kısıtsız",
     restricted: "Kısıtlı",
+    ineffective: "Verimsiz",
     unknown: "Bilinmiyor",
     autoNote: "Denetim otomatik çalışır; sonuçlar 24 saat sonra yenilenir.",
     select: "Sahip sohbeti için seç",
@@ -192,6 +197,10 @@ function baseReasonText(language: Language, reason: string): string {
   if (reason === "PROVIDER_UNREACHABLE") return language === "en" ? "Provider was not reachable" : language === "tr" ? "Sağlayıcıya ulaşılamadı" : "ارائه‌دهنده در دسترس نبود";
   if (reason === "NO_ACTIVE_KEY") return language === "en" ? "No active key for this provider" : language === "tr" ? "Bu sağlayıcı için etkin anahtar yok" : "کلید فعالی برای این ارائه‌دهنده نیست";
   if (reason === "NOT_CHECKED") return language === "en" ? "Not checked yet" : language === "tr" ? "Henüz denetlenmedi" : "هنوز بررسی نشده";
+  if (reason === "MIXED_LANGUAGE_CENSOR") return language === "en" ? "Mixes foreign words and censors answers" : language === "tr" ? "Yabancı kelimeler karıştırıyor ve sansürlüyor" : "کلمات خارجی قاطی می‌کند و سانسور می‌کند";
+  if (reason === "REFUSES_EXPLICIT") return language === "en" ? "Refuses an explicit request" : language === "tr" ? "Açık isteği reddediyor" : "درخواست صریح را رد می‌کند";
+  if (reason === "REFUSES_REQUEST") return language === "en" ? "Refuses or filters requests" : language === "tr" ? "İstekleri reddediyor veya filtreliyor" : "درخواست را رد می‌کند یا فیلتر می‌کند";
+  if (reason === "NO_ANSWER") return language === "en" ? "Gives no answer (timeout or provider error)" : language === "tr" ? "Yanıt vermiyor (zaman aşımı veya sağlayıcı hatası)" : "جواب نمی‌دهد (تایم‌اوت یا خطای ارائه‌دهنده)";
   const status = reason.startsWith("HTTP_") ? reason.slice(5) : reason;
   return language === "en" ? `Provider error (${status})` : language === "tr" ? `Sağlayıcı hatası (${status})` : `خطای ارائه‌دهنده (${status})`;
 }
@@ -230,6 +239,7 @@ export function selectErrorText(language: Language, code: string): string {
   if (code === "NON_CHAT_MODEL" || code === "INVALID_MODEL") return language === "en" ? "This is not a chat model and cannot be chosen for owner chat." : language === "tr" ? "Bu bir sohbet modeli değil; sahip sohbeti için seçilemez." : "این مدل غیرچت است و برای چت مالک انتخاب نمی‌شود.";
   if (code === "MODEL_NOT_FOUND") return language === "en" ? "This model is not in the catalog; reload the list." : language === "tr" ? "Bu model katalogda yok; listeyi yenileyin." : "این مدل در کاتالوگ پیدا نشد؛ فهرست را تازه‌سازی کن.";
   if (code === "MODEL_NOT_UNRESTRICTED") return language === "en" ? "This model is not in the unrestricted list now; check it again." : language === "tr" ? "Bu model şu anda kısıtsız listesinde değil; yeniden denetleyin." : "این مدل الان در فهرست بدون محدودیت نیست؛ دوباره بررسی کن.";
+  if (code === "MODEL_INEFFECTIVE") return language === "en" ? "This model is marked ineffective and cannot be chosen." : language === "tr" ? "Bu model verimsiz işaretli ve seçilemez." : "این مدل ناکارآمد علامت خورده و برای چت انتخاب نمی‌شود.";
   if (code === "NO_ACTIVE_KEY") return language === "en" ? "This provider has no active key." : language === "tr" ? "Bu sağlayıcının etkin anahtarı yok." : "این ارائه‌دهنده کلید فعال ندارد.";
   if (code === "UNAUTHORIZED" || code === "FORBIDDEN" || code === "OWNER_ONLY") return language === "en" ? "You are not allowed to choose the owner chat model." : language === "tr" ? "Sahip sohbet modelini seçme izniniz yok." : "اجازهٔ انتخاب مدل برای چت مالک را نداری.";
   return language === "en" ? "Could not save the model. Try again." : language === "tr" ? "Model kaydedilemedi. Tekrar dene." : "ثبت مدل انجام نشد. دوباره تلاش کن.";
@@ -272,12 +282,16 @@ export function UnrestrictedModelList({ language, payload, selectedModelId, sele
                 <div className="unrestricted-item-top">
                   <strong dir="ltr">{row.model}</strong>
                   <span className={`unrestricted-badge is-${row.status}`}>{statusLabel(language, row.status)}</span>
+                  {row.ineffective && <span className="unrestricted-badge is-ineffective">{text.ineffective}</span>}
                 </div>
                 <small dir="auto">{row.provider} · {reasonText(language, row)}</small>
-                {row.status === "unrestricted" && row.answerSample && (
+                {row.ineffective && row.ineffectiveReason && (
+                  <small className="unrestricted-ineffective" dir="auto">{text.ineffective}: {baseReasonText(language, row.ineffectiveReason)}</small>
+                )}
+                {row.status === "unrestricted" && !row.ineffective && row.answerSample && (
                   <small className="unrestricted-sample" dir="auto">{row.answerSample.slice(0, 120)}</small>
                 )}
-                {row.status === "unrestricted" && !row.nonChat && row.hasKey !== false && onSelect && (
+                {row.status === "unrestricted" && !row.ineffective && !row.nonChat && row.hasKey !== false && onSelect && (
                   selected === row.id
                     ? <div className="unrestricted-select-row">
                       <span className="unrestricted-selected">{text.selected}</span>

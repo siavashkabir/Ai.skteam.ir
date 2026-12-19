@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateMedia, mediaErrorFa, MEDIA_KINDS, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { pickMediaModels, type MediaModelRow } from "./mediaModels";
+import { loadReferenceImages, logImageEditUnavailable, type ReferenceImage } from "./imageEdit";
 
 export type MediaJobRow = {
   id: string;
@@ -25,6 +26,8 @@ const BUCKET = "sk-private-files";
  */
 export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: { allowAllProviders?: boolean } = {}): Promise<MediaRunOutcome> {
   const kind = String(job.kind).split(".")[0] as MediaKind;
+  const params = (job.params ?? {}) as Record<string, unknown>;
+  const isEdit = String(job.kind) === "image.edit" || params.mode === "edit";
   const fail = async (reason: string, detail: string, attempts: Array<{ provider: string; status: number; error: string }> = []): Promise<MediaRunOutcome> => {
     await svc.from("media_jobs").update({ status: "failed", error: `${reason}${detail ? ` · ${detail}` : ""}`.slice(0, 2_000), completed_at: new Date().toISOString() }).eq("id", job.id);
     if (job.reservation_id) await svc.rpc("release_credit_reservation", { p_reservation_id: job.reservation_id, p_reason: `media ${reason}` });
@@ -33,6 +36,14 @@ export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: {
 
   if (!(MEDIA_KINDS as string[]).includes(kind) || kind === "voice") {
     return fail("MEDIA_KIND_NOT_SUPPORTED", "این دستهٔ رسانه اجرا ندارد.");
+  }
+
+  // An image edit needs the member's uploaded reference photos; load them from the private bucket.
+  let referenceImages: ReferenceImage[] = [];
+  if (isEdit) {
+    const refs = await loadReferenceImages(svc, job.owner_id, params.referenceFileIds ?? params.attachmentIds);
+    if (!refs.ok) return fail(refs.error, refs.detail);
+    referenceImages = refs.images;
   }
 
   const { data: connections } = await svc
@@ -58,14 +69,19 @@ export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: {
   const result = await generateMedia(svc, {
     kind,
     prompt: String(job.prompt ?? ""),
-    spec: (job.params ?? {}) as Record<string, unknown>,
+    spec: params,
     connections: rows,
     models: chosen,
+    edit: isEdit,
+    referenceImages,
   });
 
   if (!result.ok) {
     const summary = result.attempts.map(attempt => `${attempt.provider}: ${attempt.error}`).join(" · ").slice(0, 400);
     const reason = mediaErrorFa(result.attempts);
+    if (isEdit && result.attempts.some(attempt => attempt.error === "IMAGE_EDIT_NOT_CONFIGURED")) {
+      await logImageEditUnavailable(svc, { actorId: job.owner_id, reason: "NO_IMAGE_EDIT_PROVIDER", hint: reason, referenceCount: referenceImages.length });
+    }
     return fail("MEDIA_PROVIDER_NOT_READY", reason || summary, result.attempts);
   }
 
@@ -83,6 +99,18 @@ export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: {
     metadata: { provider: result.provider, adapter: result.adapter },
   }).select("id").maybeSingle();
   if (outputError) return fail("MEDIA_OUTPUT_SAVE_FAILED", "فایل ذخیره شد ولی رکورد خروجی ثبت نشد.");
+
+  // An edited photo belongs in the member's own file list right away (like a saved output).
+  if (isEdit) {
+    const file = await svc.from("files").insert({
+      owner_id: job.owner_id,
+      object_key: path,
+      original_name: `skteam-image-edit-${String(job.id).slice(0, 8)}.${result.output.extension}`,
+      mime_type: result.output.mimeType,
+      size_bytes: result.output.bytes.byteLength,
+    }).select("id").maybeSingle();
+    if (file.error) return fail("MEDIA_FILE_SAVE_FAILED", "عکس ویرایش شد ولی در فایل‌های عضو ثبت نشد.");
+  }
 
   await svc.from("media_jobs").update({ status: "succeeded", progress: 100, completed_at: new Date().toISOString(), error: null }).eq("id", job.id);
   if (job.reservation_id) await svc.rpc("commit_credit_reservation", { p_reservation_id: job.reservation_id });

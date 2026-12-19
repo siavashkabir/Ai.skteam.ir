@@ -28,6 +28,8 @@ export type RouterLimits = { maxAttempts: number; maxKeysPerTarget: number };
 export const DEFAULT_LIMITS: RouterLimits = { maxAttempts: 18, maxKeysPerTarget: 3 };
 /** How long one whole answer may take, across every model in the chain. */
 export const DEFAULT_DEADLINE_MS = 20_000;
+/** Owner unrestricted models may be slow reasoning models; the owner path gets a longer budget. */
+export const OWNER_CHAT_DEADLINE_MS = 120_000;
 /** The first sentence is checked before anything is shown; this is the hard cap for "one sentence". */
 const FIRST_CHECK_CHARS = 160;
 /** A sentence ends at one of these, so the language of the first line can be judged early. */
@@ -122,7 +124,7 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits?: RouterL
      * One model call with the first-sentence guard. Emits `prefix + text` when the guard passes.
      * Returns the completed answer, or the rejected text when the guard said no.
      */
-    const callGuarded = async (target: Target, apiKey: string, input: ModelMessage[], prefix = ""): Promise<{ result: Completed } | { rejected: Completed }> => {
+    const callGuarded = async (target: Target, apiKey: string, input: ModelMessage[], attemptSignal: AbortSignal, prefix = ""): Promise<{ result: Completed } | { rejected: Completed }> => {
       let buffer = "";
       let released = false;
       let earlyFail = false;
@@ -141,7 +143,7 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits?: RouterL
         }
         earlyFail = true;
       };
-      const result = await deps.callOnce({ target, apiKey, messages: input, signal, onDelta: push });
+      const result = await deps.callOnce({ target, apiKey, messages: input, signal: attemptSignal, onDelta: push });
       if (earlyFail) return { rejected: result };
       if (!released) {
         if (options.acceptText?.(result.text, input, false) === false) return { rejected: result };
@@ -174,7 +176,7 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits?: RouterL
         const timer = deadlineSignal(signal, deadlineAt - startedAt);
         try {
           if (options.acceptText) {
-            const first = await callGuarded(target, apiKey, messages);
+            const first = await callGuarded(target, apiKey, messages, timer.signal);
             if ("result" in first) {
               await report(claim.id, { status: 200, tokens: first.result.usage.totalTokens });
               note(target, 200, "OK", startedAt);
@@ -186,7 +188,7 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits?: RouterL
               repaired = true;
               const repairInput = options.repairMessages?.(messages, first.rejected.text) ?? null;
               if (repairInput) {
-                const second = await callGuarded(target, apiKey, repairInput, options.repairPrefix ?? "");
+                const second = await callGuarded(target, apiKey, repairInput, timer.signal, options.repairPrefix ?? "");
                 if ("result" in second) {
                   await report(claim.id, { status: 200, tokens: second.result.usage.totalTokens });
                   note(target, 200, "OK_AFTER_REPAIR", startedAt);
@@ -200,7 +202,7 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits?: RouterL
             if (options.keepRejected?.(first.rejected.text)) kept = { ...first.rejected, target, keyId: claim.id, attempts };
             break;
           }
-          const result = await deps.callOnce({ target, apiKey, messages, signal, onDelta: guarded });
+          const result = await deps.callOnce({ target, apiKey, messages, signal: timer.signal, onDelta: guarded });
           await report(claim.id, { status: 200, tokens: result.usage.totalTokens });
           note(target, 200, "OK", startedAt);
           return { ...result, target, keyId: claim.id, attempts, trail };

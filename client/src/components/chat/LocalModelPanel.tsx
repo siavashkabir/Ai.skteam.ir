@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Loader2, Send, Trash2 } from "lucide-react";
 import {
-  activeLocalModelJson, allLocalModels, askLocalModel, compatibleFallbackId, createLocalEngine, detectLocalSupport,
+  activeLocalModelJson, allLocalModels, askLocalModel, compatibleFallbackId, createLocalEngine, detectLocalSupport, isImageTaskRequest,
   LOCAL_ACTIVE_KEY, LOCAL_CONTEXT_KEY, LOCAL_CONTEXT_SIZES, LOCAL_ERROR_FA, LOCAL_MODEL_SOURCE_STORAGE, LOCAL_SELECTED_MODEL_KEY,
   parseActiveLocalModel, safeContextSize, safeSourceBase, selectedContextSize, selectedModelId, type LocalEngine,
 } from "@/lib/localModel";
@@ -30,6 +30,8 @@ const strings: Record<Language, Record<string, string>> = {
     tryCompat: "امتحان نسخهٔ سازگار", autoFallback: "مدل سازگار روی این دستگاه فعال شد:",
     thinking: "در حال نوشتن پاسخ…", retrying: "پاسخ انگلیسی بود؛ یک بار دیگر به فارسی درخواست می‌شود…",
     languageFailed: "مدل محلی نتوانست به فارسی پاسخ دهد. یک بار دیگر بپرس، یا از مدل سرور استفاده کن.",
+    imageTaskNote: "این مدل روی دستگاه فقط برای گفت‌وگوی متنی است؛ عکس را نمی‌بیند و ویرایش نمی‌کند. برای ساخت یا ویرایش عکس، بخش «رسانه ← ساخت عکس» یا استودیو ← عکس را باز کن و عکس‌ها را همان‌جا آپلود کن. اگر برایت بهتر است، از مدل سرور استفاده کن.",
+    timeoutNote: "پاسخ مدل محلی در زمان مقرر تمام نشد و متوقف شد. یک بار دیگر بپرس یا از مدل سرور استفاده کن.",
   },
   en: {
     title: "Model on this device (text chat only)",
@@ -46,6 +48,8 @@ const strings: Record<Language, Record<string, string>> = {
     tryCompat: "Try the compatible version", autoFallback: "A compatible model is now active on this device:",
     thinking: "Writing the answer…", retrying: "The answer was not in English; asking once more…",
     languageFailed: "The local model could not answer in English. Ask again, or use the server model.",
+    imageTaskNote: "This on-device model only chats in text; it cannot see or edit pictures. To create or edit an image, open Media → Image or Studio → Image and upload the pictures there. You can also use the server model.",
+    timeoutNote: "The local model did not finish in time and was stopped. Ask again or use the server model.",
   },
   tr: {
     title: "Cihazdaki model (yalnızca metin sohbeti)", lead: "Yanıtlar bu tarayıcıda WebGPU ile üretilir. Bu küçük modelin görsel, video, müzik veya kodlama aracı yoktur; bunlar için ana sohbeti ve panel bölümlerini kullan.",
@@ -61,6 +65,8 @@ const strings: Record<Language, Record<string, string>> = {
     tryCompat: "Uyumlu sürümü dene", autoFallback: "Uyumlu model bu cihazda etkinleştirildi:",
     thinking: "Yanıt yazılıyor…", retrying: "Yanıt Türkçe değildi; bir kez daha soruluyor…",
     languageFailed: "Yerel model Türkçe yanıt veremedi. Yeniden sorun veya sunucu modelini kullanın.",
+    imageTaskNote: "Bu cihazdaki model yalnızca metin sohbeti içindir; görseli görmez ve düzenlemez. Görsel oluşturmak veya düzenlemek için Medya → Görsel ya da Stüdyo → Görsel bölümünü açıp görselleri oraya yükleyin. Sunucu modelini de kullanabilirsiniz.",
+    timeoutNote: "Yerel model zamanında tamamlanmadı ve durduruldu. Yeniden sorun veya sunucu modelini kullanın.",
   },
 };
 
@@ -289,6 +295,13 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const ask = async () => {
     const question = input.trim();
     if (!question || !engine || busy) return;
+    // The small text-only model must never answer an image request. Say it plainly and point
+    // to the image studio, instead of sending it to the text model.
+    if (isImageTaskRequest(question)) {
+      setInput("");
+      setAnswerNote(t.imageTaskNote);
+      return;
+    }
     setInput("");
     setBusy(true);
     setAnswerNote(t.thinking);
@@ -301,7 +314,17 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
         persona,
       });
       if (!result.ok) {
-        setAnswerNote(t.languageFailed);
+        if (result.reason === "image-task") {
+          setAnswerNote(t.imageTaskNote);
+        } else if (result.reason === "timeout") {
+          // Free the stuck engine so the next request does not hang behind it.
+          forgetActive();
+          setEngine(null);
+          setNeedsFallback(true);
+          setAnswerNote(t.timeoutNote);
+        } else {
+          setAnswerNote(t.languageFailed);
+        }
         return;
       }
       setAnswerNote("");

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Target } from "./providers";
+import { isIneffectiveModelName } from "./ineffectiveModels";
 
 /**
  * The model the owner chose for the owner chat. It is stored in `ai_routing_policies` under its own
@@ -203,11 +204,18 @@ export async function loadOwnerChoiceTarget(svc: SupabaseClient, modelId: string
 
 /** The owner chat chain: the normal chat chain with the owner's chosen model placed first. */
 export async function ownerChatChain(svc: SupabaseClient, chain: Target[]): Promise<Target[]> {
+  // Models the owner marked as ineffective (mixes languages/censors, refuses) must not be used as
+  // a silent fallback in the owner chain either. They stay visible in the owner list with the mark.
+  const usable = chain.filter(target => !isIneffectiveModelName(target.model));
+  const base = usable.length > 0 ? usable : chain;
   const choice = await readOwnerChoice(svc);
-  if (choice.selectionMode !== "manual" || !choice.selectedModelId) return chain;
+  if (choice.selectionMode !== "manual" || !choice.selectedModelId) return base;
   const [selected, fallback] = await Promise.all([
     loadOwnerChoiceTarget(svc, choice.selectedModelId),
     loadOwnerChoiceTarget(svc, choice.fallbackModelId),
   ]);
-  return applyOwnerChoice(chain, choice, { selected, fallback });
+  const picked = applyOwnerChoice(base, choice, { selected, fallback });
+  // If the saved choice itself is now ineffective, do not use it; clear it via the owner panel.
+  const filtered = picked.filter(target => !isIneffectiveModelName(target.model));
+  return filtered.length > 0 ? filtered : base;
 }

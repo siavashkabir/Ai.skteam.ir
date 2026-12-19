@@ -3,6 +3,7 @@ import { Clock3, Download, FolderPlus, RefreshCw, Sparkles, XCircle, X } from "l
 import { authenticatedFetch } from "@/lib/api";
 import type { JobState, StudioModeProps } from "@/types/studio";
 import { uploadFile, uploadMessage, UploadError } from "@/lib/upload";
+import { isImageEditRequest } from "@/lib/imageEdit";
 
 export interface MediaField {
   name: string;
@@ -37,21 +38,27 @@ const strings = {
     cancel: "لغو کار", retry: "بررسی دوباره", estimate: "هزینهٔ تخمینی", credits: "اعتبار", download: "دانلود", save: "ذخیره در فایل‌های من", saved: "در فایل‌های من ذخیره شد.",
     empty: "هنوز کاری در این بخش نیست.", queue: "کارهای اخیر", formError: "درخواست ثبت نشد. دوباره تلاش کنید.", network: "ارتباط برقرار نشد.",
     noOutput: "فایلی برای این کار ثبت نشده است.", providerOff: "ارائه‌دهندهٔ این بخش متصل نیست؛ دکمهٔ ساخت تا اتصال غیرفعال است.",
-    attach: "افزودن فایل مرجع", attached: "فایل مرجع", removeFile: "حذف فایل", output: "خروجی", duration: "مدت", size: "حجم",
+    attach: "افزودن عکس مرجع", attached: "عکس مرجع", removeFile: "حذف فایل", output: "خروجی", duration: "مدت", size: "حجم",
+    editDetected: "حالت ویرایش عکس با تصاویر مرجع تشخیص داده شد؛ خروجی از مدل تصویری قابل ویرایش (image-to-image) ساخته می‌شود.", maxImages: "حداکثر دو عکس مرجع: یکی عکس مدل/آدم و یکی عکس لباس/محصول.",
+    refPerson: "عکس مدل/آدم", refProduct: "عکس لباس/محصول",
   },
   en: {
     statusQueued: "Queued", statusRunning: "Creating", statusSucceeded: "Ready", statusFailed: "Creation failed", statusCancelled: "Cancelled", statusReserved: "Reserving credits",
     cancel: "Cancel job", retry: "Check again", estimate: "Estimated cost", credits: "credits", download: "Download", save: "Save to my files", saved: "Saved to your files.",
     empty: "No jobs in this section yet.", queue: "Recent jobs", formError: "The request was not created. Try again.", network: "The connection failed.",
     noOutput: "No file was recorded for this job.", providerOff: "The provider for this section is not connected; the create button stays disabled until it is.",
-    attach: "Add reference file", attached: "Reference file", removeFile: "Remove file", output: "Output", duration: "Duration", size: "Size",
+    attach: "Add reference photo", attached: "Reference photo", removeFile: "Remove file", output: "Output", duration: "Duration", size: "Size",
+    editDetected: "Image edit with reference photos detected; the result comes from an image-to-image model.", maxImages: "At most two reference photos: the person/model photo and the clothing/product photo.",
+    refPerson: "Person/model photo", refProduct: "Clothing/product photo",
   },
   tr: {
     statusQueued: "Sırada", statusRunning: "Oluşturuluyor", statusSucceeded: "Hazır", statusFailed: "Oluşturma başarısız", statusCancelled: "İptal edildi", statusReserved: "Kredi ayrılıyor",
     cancel: "İşi iptal et", retry: "Tekrar kontrol et", estimate: "Tahmini maliyet", credits: "kredi", download: "İndir", save: "Dosyalarıma kaydet", saved: "Dosyalarınıza kaydedildi.",
     empty: "Bu bölümde henüz iş yok.", queue: "Son işler", formError: "İstek oluşturulamadı. Tekrar deneyin.", network: "Bağlantı kurulamadı.",
     noOutput: "Bu iş için dosya kaydedilmedi.", providerOff: "Bu bölümün sağlayıcısı bağlı değil; bağlanana kadar oluştur düğmesi kapalıdır.",
-    attach: "Referans dosya ekle", attached: "Referans dosya", removeFile: "Dosyayı kaldır", output: "Çıktı", duration: "Süre", size: "Boyut",
+    attach: "Referans fotoğraf ekle", attached: "Referans fotoğraf", removeFile: "Dosyayı kaldır", output: "Çıktı", duration: "Süre", size: "Boyut",
+    editDetected: "Referans fotoğraflarla görsel düzenleme algılandı; sonuç görselden görsele modelden gelir.", maxImages: "En fazla iki referans fotoğraf: kişi/model ve kıyafet/ürün.",
+    refPerson: "Kişi/model fotoğrafı", refProduct: "Kıyafet/ürün fotoğrafı",
   },
 } as const;
 
@@ -81,7 +88,9 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   const [busy, setBusy] = useState(false);
   // Live readiness from the server: which provider and model will run, or what is missing.
   const [readiness, setReadiness] = useState<{ ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
-  const [source, setSource] = useState<{ id: string; name: string } | null>(null);
+  // Image edit needs a different provider capability than plain image generation.
+  const [editReadiness, setEditReadiness] = useState<{ ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
+  const [sources, setSources] = useState<Array<{ id: string; name: string }>>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadQueue = useCallback(async () => {
@@ -119,15 +128,22 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
 
   useEffect(() => { void loadQueue(); }, [loadQueue]);
 
+  const readReady = useCallback(async (queryKind: string) => {
+    try {
+      const response = await authenticatedFetch(`/api/media/ready?kind=${queryKind}`);
+      if (!response.ok) return null;
+      return (await response.json()) as { ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null };
+    } catch { return null; }
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    void authenticatedFetch(`/api/media/ready?kind=${kind}`).then(async response => {
-      if (!response.ok) return;
-      const payload = (await response.json()) as { ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null };
-      if (alive) setReadiness(payload);
-    }).catch(() => undefined);
+    void readReady(kind).then(payload => { if (alive && payload) setReadiness(payload); });
+    if (kind === "image.generate" && !isGuest) {
+      void readReady("image.edit").then(payload => { if (alive && payload) setEditReadiness(payload); });
+    }
     return () => { alive = false; };
-  }, [kind]);
+  }, [kind, isGuest, readReady]);
 
   // The prompt the server needs: the explicit one, or the music fields joined.
   const promptForRequest = () => {
@@ -166,15 +182,31 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
     if (!file) return;
     try {
       const uploaded = await uploadFile(file);
-      setSource({ id: uploaded.id, name: uploaded.name });
+      if (kind === "image.generate") {
+        setSources(current => {
+          if (current.length >= 2) { setNotice(t("maxImages")); return current; }
+          return [...current, { id: uploaded.id, name: uploaded.name }];
+        });
+      } else {
+        setSources([{ id: uploaded.id, name: uploaded.name }]);
+      }
     } catch (error) {
       setNotice(error instanceof UploadError ? uploadMessage(language, error.code) : t("network"));
     }
   };
 
+  const attachMany = async (files?: FileList | null) => {
+    const list = Array.from(files ?? []);
+    if (kind !== "image.generate") { await attach(list[0]); return; }
+    const room = Math.max(0, 2 - sources.length);
+    if (list.length > room) setNotice(t("maxImages"));
+    for (const file of list.slice(0, room)) await attach(file);
+  };
+
   const submit = async () => {
     const prompt = promptForRequest();
     if (!prompt) { setNotice("توضیح کار را بنویس."); return; }
+    const editMode = kind === "image.generate" && sources.length > 0 && isImageEditRequest(prompt, sources.length);
     if (paidKind) {
       if (isGuest) {
         setNotice("برای ثبت فاکتور فیلم و آهنگ باید وارد حساب شوی. ساخت حساب رایگان است.");
@@ -208,6 +240,10 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
       return;
     }
     if (isGuest) {
+      if (editMode || sources.length > 0) {
+        setNotice("برای ویرایش عکس با عکس آپلودی باید یک حساب رایگان بسازی یا وارد شوی.");
+        return;
+      }
       // Guest image: same small free guest credit, no account and no media job row.
       setState("running");
       setNotice(null);
@@ -243,12 +279,13 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
       const response = await authenticatedFetch("/api/media/jobs", {
         method: "POST",
         body: JSON.stringify({
-          kind,
+          kind: editMode ? "image.edit" : kind,
           prompt,
           ...values,
           ...spec,
           spec: { ...spec, ...(values.seconds ? { seconds: values.seconds } : {}) },
-          attachmentIds: source ? [source.id] : undefined,
+          attachmentIds: sources.length > 0 ? sources.map(item => item.id) : undefined,
+          referenceFileIds: sources.length > 0 ? sources.map(item => item.id) : undefined,
           idempotencyKey: crypto.randomUUID(),
         }),
       });
@@ -261,9 +298,11 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
             ? (language === "en" ? "Not enough credits. Charge your account and try again." : language === "tr" ? "Yeterli kredi yok. Hesabınıza kredi yükleyip tekrar deneyin." : "اعتبار حساب کافی نیست. اعتبار شارژ کن و دوباره تلاش کن.")
             : payload.error === "SERVER_NOT_CONFIGURED"
               ? (language === "en" ? "The media server is not configured yet." : language === "tr" ? "Medya sunucusu henüz yapılandırılmadı." : "سرور رسانه هنوز تنظیم نشده است.")
-              : payload.error
-                ? `${t("statusFailed")} (${payload.error})`
-                : null);
+              : payload.error === "IMAGE_EDIT_NOT_CONFIGURED"
+                ? (payload.detail ?? "مدل یا ارائه‌دهندهٔ ویرایش تصویر تنظیم نشده است.")
+                : payload.error
+                  ? `${t("statusFailed")} (${payload.error})`
+                  : null);
         setNotice(reason ?? t("formError"));
         return;
       }
@@ -271,6 +310,7 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
       if (payload.job.status === "succeeded") {
         setState("succeeded");
         await loadOutputs(payload.job.id);
+        if (editMode) setNotice("خروجی ویرایش در فایل‌های من ذخیره شد.");
       } else if (payload.job.status === "failed") {
         setState("failed");
         setNotice(payload.job.error ?? t("statusFailed"));
@@ -302,6 +342,9 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
     idle: "", queued: t("statusQueued"), running: t("statusRunning"), waiting: t("statusReserved"),
     succeeded: t("statusSucceeded"), failed: t("statusFailed"),
   }[state] ?? "";
+  const currentPrompt = promptForRequest();
+  const editMode = kind === "image.generate" && sources.length > 0 && isImageEditRequest(currentPrompt, sources.length);
+  const activeReadiness = editMode ? editReadiness : readiness;
 
   const renderField = (field: MediaField, value: string, onChange: (next: string) => void, keyPrefix = "") => (
     <div className="sk-studio-field" key={`${keyPrefix}${field.name}`}>
@@ -333,24 +376,34 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
           </fieldset>
         )}
 
-        <input ref={fileRef} type="file" hidden accept={kind === "image.generate" ? "image/*" : kind === "video.generate" ? "video/*" : "audio/*"} onChange={event => { void attach(event.target.files?.[0]); event.target.value = ""; }} />
-        {source ? (
-          <div className="sk-media-source"><span>{t("attached")}: {source.name}</span><button onClick={() => setSource(null)} aria-label={t("removeFile")}><X size={13} /></button></div>
-        ) : (
-          <button className="sk-ghost" onClick={() => fileRef.current?.click()}>{t("attach")}</button>
+        <input ref={fileRef} type="file" hidden multiple={kind === "image.generate"} accept={kind === "image.generate" ? "image/png,image/jpeg,image/webp" : kind === "video.generate" ? "video/*" : "audio/*"} onChange={event => { void attachMany(event.target.files); event.target.value = ""; }} />
+        {sources.length > 0 && (
+          <div className="sk-media-sources">
+            {sources.map((item, index) => (
+              <div className="sk-media-source" key={item.id}>
+                <span>{kind === "image.generate" ? (index === 0 ? t("refPerson") : t("refProduct")) : t("attached")}: {item.name}</span>
+                <button onClick={() => setSources(current => current.filter(row => row.id !== item.id))} aria-label={t("removeFile")}><X size={13} /></button>
+              </div>
+            ))}
+          </div>
         )}
+        {kind !== "image.generate" || sources.length < 2 ? (
+          <button className="sk-ghost" onClick={() => fileRef.current?.click()}>{t("attach")}</button>
+        ) : null}
+        {kind === "image.generate" && <p className="sk-media-hint">{t("maxImages")}</p>}
+        {editMode && <p className="sk-media-notice" role="note">{t("editDetected")}</p>}
 
-        {readiness && (
-          <div className={`sk-media-ready ${readiness.ready ? "is-ok" : "is-missing"}`} role="status">
-            {readiness.ready
-              ? `${language === "en" ? "Ready" : language === "tr" ? "Hazır" : "آماده"}: ${readiness.provider ?? "provider"}${readiness.model ? ` · ${readiness.model}` : ""}`
-              : (readiness.hint ?? disabledNote)}
+        {activeReadiness && (
+          <div className={`sk-media-ready ${activeReadiness.ready ? "is-ok" : "is-missing"}`} role="status">
+            {activeReadiness.ready
+              ? `${language === "en" ? "Ready" : language === "tr" ? "Hazır" : "آماده"}: ${activeReadiness.provider ?? "provider"}${activeReadiness.model ? ` · ${activeReadiness.model}` : ""}`
+              : (activeReadiness.hint ?? disabledNote)}
           </div>
         )}
 
         <div className="sk-media-actions">
-          <button className="sk-primary" disabled={busy || state === "queued" || state === "running" || (readiness !== null && !readiness.ready)} onClick={() => void submit()}>
-            <Sparkles size={15} />{submitLabel}
+          <button className="sk-primary" disabled={busy || state === "queued" || state === "running" || (activeReadiness !== null && !activeReadiness.ready)} onClick={() => void submit()}>
+            <Sparkles size={15} />{editMode ? (language === "en" ? "Edit image" : language === "tr" ? "Görseli düzenle" : "ویرایش عکس") : submitLabel}
           </button>
           {!paidKind && estimate !== null && <span className="sk-media-cost">{t("estimate")}: <strong>{estimate.toLocaleString(language === "fa" ? "fa-IR" : language)}</strong> {t("credits")}</span>}
           {paidKind && orderPrice && (

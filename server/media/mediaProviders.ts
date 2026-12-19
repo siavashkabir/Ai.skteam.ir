@@ -21,6 +21,16 @@ export type MediaRequest = {
   method: "POST" | "GET";
   headers: Record<string, string>;
   body: string | null;
+  /** Multipart body for image-to-image edit endpoints (OpenAI /images/edits). */
+  form?: FormData | null;
+};
+
+/** One uploaded reference photo that travels with an image edit request. */
+export type MediaReferenceImage = {
+  id?: string;
+  name: string;
+  mimeType: string;
+  base64: string;
 };
 
 export type MediaOutput = { kind: MediaKind; bytes: Uint8Array; mimeType: string; extension: string };
@@ -32,6 +42,9 @@ export type MediaBuildInput = {
   prompt: string;
   kind: MediaKind;
   spec: Record<string, unknown>;
+  /** True for an image-to-image edit request with one or more reference photos. */
+  edit?: boolean;
+  referenceImages?: MediaReferenceImage[];
 };
 
 export type MediaRunContext = {
@@ -49,9 +62,43 @@ export type MediaAdapter = {
   matches(connection: { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null }): boolean;
   build(input: MediaBuildInput): MediaRequest | null;
   parse(payload: unknown, kind: MediaKind): MediaOutput[];
+  /** True when the adapter can edit a photo with reference images (image-to-image). */
+  supportsEdit?: boolean;
   /** For providers that answer with a task id (video, music): create, poll, then return the file. */
   run?(ctx: MediaRunContext): Promise<MediaOutput[]>;
 };
+
+/** Builds the multipart body for an OpenAI-compatible /images/edits request. */
+function openAiEditRequest(input: MediaBuildInput, baseEndpoint: string): MediaRequest | null {
+  const refs = (input.referenceImages ?? []).filter(ref => ref.base64);
+  if (refs.length === 0) return null;
+  const base = normalizeBase(baseEndpoint);
+  const url = /\/images\/(?:generations|edits)$/.test(base)
+    ? base.replace(/\/images\/(?:generations|edits)$/, "/images/edits")
+    : base.endsWith("/v1")
+      ? `${base}/images/edits`
+      : `${base}/v1/images/edits`;
+  const parsed = normalizeSpec(input.spec);
+  const form = new FormData();
+  form.append("model", input.model || "gpt-image-1");
+  form.append("prompt", input.prompt);
+  form.append("n", "1");
+  form.append("size", openAiImageSize(parsed));
+  // One reference photo is sent as `image`; two or more use the `image[]` list (person + garment).
+  const field = refs.length > 1 ? "image[]" : "image";
+  refs.forEach((ref, index) => {
+    const bytes = base64Bytes(ref.base64);
+    const blob = new Blob([bytes], { type: ref.mimeType || "image/png" });
+    form.append(field, blob, ref.name || `reference-${index + 1}.png`);
+  });
+  return {
+    url,
+    method: "POST",
+    headers: { Authorization: `Bearer ${input.apiKey}` },
+    body: null,
+    form,
+  };
+}
 
 /** Reads the output spec from a job's params: `spec` first, then the flat form fields. */
 export function normalizeSpec(input: Record<string, unknown> | null | undefined): MediaSpec {
@@ -160,7 +207,10 @@ const openAiImages: MediaAdapter = {
   label: "تصویر سازگار با OpenAI",
   kinds: ["image"],
   matches: connection => /openai|dall-?e|gpt-image|images?\b/i.test(`${connection.provider_name ?? ""} ${connection.display_name ?? ""}`) && !isCloudflareAi(connection),
-  build: ({ endpoint, model, apiKey, prompt, spec }) => {
+  supportsEdit: true,
+  build: (input) => {
+    const { endpoint, model, apiKey, prompt, spec, edit } = input;
+    if (edit) return openAiEditRequest(input, endpoint);
     const parsed = normalizeSpec(spec);
     const base = normalizeBase(endpoint);
     const url = /\/images\/generations$/.test(base) ? base : base.endsWith("/v1") ? `${base}/images/generations` : `${base}/v1/images/generations`;
@@ -195,17 +245,23 @@ const geminiImages: MediaAdapter = {
   label: "تصویر Gemini",
   kinds: ["image"],
   matches: connection => /gemini|generativelanguage|google ai/i.test(`${connection.provider_name ?? ""} ${connection.display_name ?? ""} ${connection.endpoint ?? ""}`),
-  build: ({ endpoint, model, apiKey, prompt, spec }) => {
+  supportsEdit: true,
+  build: (input) => {
+    const { endpoint, model, apiKey, prompt, spec, edit, referenceImages } = input;
     const parsed = normalizeSpec(spec);
     const base = normalizeBase(endpoint);
     const chosen = (model || "gemini-2.5-flash-image").replace(/^models\//, "");
     const url = `${base}/models/${chosen}:generateContent`;
+    const refs = edit ? (referenceImages ?? []).filter(ref => ref.base64) : [];
+    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+    // Both uploaded photos must travel as real image inputs: the person and the garment/product.
+    for (const ref of refs) parts.push({ inlineData: { mimeType: ref.mimeType || "image/png", data: ref.base64 } });
     return {
       url,
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        contents: [{ role: "user", parts }],
         generationConfig: {
           responseModalities: ["TEXT", "IMAGE"],
           imageConfig: { aspectRatio: parsed.aspect },
@@ -392,7 +448,10 @@ const generic: MediaAdapter = {
   label: "سازگار با OpenAI",
   kinds: ["image", "video", "music", "voice"],
   matches: () => false,
-  build: ({ endpoint, model, apiKey, prompt, kind, spec }) => {
+  supportsEdit: true,
+  build: (input) => {
+    if (input.edit) return openAiEditRequest(input, input.endpoint);
+    const { endpoint, model, apiKey, prompt, kind, spec } = input;
     const parsed = normalizeSpec(spec);
     const base = normalizeBase(endpoint);
     const path = kind === "image" ? "/v1/images/generations" : kind === "video" ? "/v1/videos/generations" : "/v1/audio/generations";
@@ -451,7 +510,7 @@ const ADAPTER_PRIORITY: Record<string, number> = {
   "workers-ai": 0, "openai-images": 1, "gemini-images": 2, "cogvideo": 3, "musicapi": 4, "everypixel": 50, "generic": 90,
 };
 
-export function mediaChain(connections: MediaConnection[], kind: MediaKind): MediaConnection[] {
+export function mediaChain(connections: MediaConnection[], kind: MediaKind, options: { edit?: boolean } = {}): MediaConnection[] {
   return connections
     .filter(connection => connection.enabled === true && connection.endpoint)
     .filter(connection => {
@@ -462,7 +521,9 @@ export function mediaChain(connections: MediaConnection[], kind: MediaKind): Med
         : adapter.id === "generic"
           ? (metadata.media === true ? MEDIA_KINDS : [])
           : adapter.kinds;
-      return declared.includes(kind);
+      if (!declared.includes(kind)) return false;
+      if (options.edit) return kind === "image" && adapter.supportsEdit === true;
+      return true;
     })
     .sort((a, b) => {
       const priority = (item: MediaConnection) => ADAPTER_PRIORITY[adapterFor(item).id] ?? 50;
@@ -503,13 +564,20 @@ export async function generateMedia(
     connections: MediaConnection[];
     /** Chosen catalog model per connection id; falls back to the connection default model. */
     models?: Record<string, string>;
+    /** Image-to-image edit with reference photos instead of plain text-to-image. */
+    edit?: boolean;
+    referenceImages?: MediaReferenceImage[];
     fetchImpl?: typeof fetch;
   },
   doFetch: typeof fetch = input.fetchImpl ?? fetch,
 ): Promise<MediaRunResult> {
   const attempts: Array<{ provider: string; status: number; error: string }> = [];
   const spec = normalizeSpec(input.spec);
-  for (const connection of mediaChain(input.connections, input.kind)) {
+  const chain = mediaChain(input.connections, input.kind, { edit: input.edit });
+  if (input.edit && chain.length === 0) {
+    return { ok: false, attempts: [{ provider: "image-edit", status: 0, error: "IMAGE_EDIT_NOT_CONFIGURED" }] };
+  }
+  for (const connection of chain) {
     const adapter = adapterFor(connection);
     const label = String(connection.display_name ?? connection.provider_name);
     const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: connection.id, p_exclude: [] });
@@ -525,6 +593,8 @@ export async function generateMedia(
       prompt: input.prompt,
       kind: input.kind,
       spec: input.spec,
+      edit: input.edit === true,
+      referenceImages: input.referenceImages,
     });
     if (!request) { attempts.push({ provider: adapter.label, status: 0, error: "PROVIDER_NOT_READY" }); continue; }
     try {
@@ -541,7 +611,7 @@ export async function generateMedia(
       const response = await doFetch(request.url, {
         method: request.method,
         headers: request.headers,
-        body: request.body,
+        body: request.form ?? request.body,
         signal: AbortSignal.timeout(120_000),
       });
       await svc.rpc("report_provider_key_result", {
@@ -575,6 +645,9 @@ export async function generateMedia(
 /** A short Persian reason for the member, never a bare HTTP code. */
 export function mediaErrorFa(attempts: Array<{ provider: string; status: number; error: string }>, adapterLabel?: string): string {
   if (attempts.length === 0) return "هیچ ارائه‌دهندهٔ رسانه‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده و مدل اضافه کن.";
+  if (attempts.some(attempt => attempt.error === "IMAGE_EDIT_NOT_CONFIGURED")) {
+    return "مدل یا ارائه‌دهندهٔ ویرایش تصویر تنظیم نشده است. برای ویرایش عکس با عکس آپلودی، یک ارائه‌دهندهٔ تصویری با قابلیت ویرایش (مثل OpenAI gpt-image-1 یا Gemini flash-image) وصل کن و مدل تصویر را روشن کن.";
+  }
   const first = attempts[0];
   if (first.error === "NO_KEY") return `برای ${first.provider} کلید فعال نیست. در تب رسانه یک کلید ذخیره کن.`;
   if (first.error === "KEY_DECRYPT_FAILED") return `کلید ${first.provider} رمزگشایی نشد. کلید را دوباره ذخیره کن.`;

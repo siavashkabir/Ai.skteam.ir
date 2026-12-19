@@ -29,6 +29,8 @@ export function registerMediaWorkerRoutes(app: Hono<AppEnv>): void {
     const shortKind = c.req.param("kind");
     const kindMap: Record<string, string> = {
       image: "image.generate",
+      "image-edit": "image.edit",
+      "image.edit": "image.edit",
       video: "video.generate",
       music: "music.generate",
     };

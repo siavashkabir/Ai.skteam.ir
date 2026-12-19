@@ -7,10 +7,16 @@ import type { Target } from "./lib/providers";
 import { ProviderHttpError } from "./router";
 import type { Tuning } from "./chatCore";
 
-// A short deadline to the first byte keeps the switch to the next model invisible: nothing has been
-// streamed to the member yet, so a slow model is dropped silently and the next one is tried.
-const FIRST_BYTE_TIMEOUT_MS = 8_000;
-const TOTAL_TIMEOUT_MS = 120_000;
+// The first-byte deadline must allow reasoning models (Cloudflare glm/gemma/qwen/mistral) to think
+// before they answer. 8 s was too short and aborted them while they were still working. The outer
+// router deadline still bounds member requests (20 s) and owner requests (120 s).
+export const DEFAULT_FIRST_BYTE_TIMEOUT_MS = 45_000;
+export const TOTAL_TIMEOUT_MS = 120_000;
+
+export function resolveFirstByteTimeout(tuning?: Tuning): number {
+  const value = Number(tuning?.firstByteTimeoutMs);
+  return Number.isFinite(value) && value >= 1_000 ? value : DEFAULT_FIRST_BYTE_TIMEOUT_MS;
+}
 
 function maxOutputTokens(limit?: number): number {
   const configured = Number(env.SK_MAX_OUTPUT_TOKENS);
@@ -29,7 +35,7 @@ export async function callOnce(input: { target: Target; apiKey: string; messages
   const controller = new AbortController();
   const forward = () => controller.abort();
   if (signal.aborted) controller.abort(); else signal.addEventListener("abort", forward, { once: true });
-  let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), FIRST_BYTE_TIMEOUT_MS);
+  let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), resolveFirstByteTimeout(tuning));
   const totalTimer = setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS);
   const send = (temperature: number) => fetch(`${target.endpoint}/chat/completions`, {
     method: "POST",
