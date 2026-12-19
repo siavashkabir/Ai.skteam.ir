@@ -260,9 +260,9 @@ function MetricCard({ label, value, detail, tone = "neutral", icon: Icon }: { la
   );
 }
 
-function ChatView({ language, isAdmin, isOwner }: { language: Language; isAdmin: boolean; isOwner: boolean; onOpenSettings: () => void }) {
+function ChatView({ language, isAdmin, isOwner, isGuest = false, category = "chat" }: { language: Language; isAdmin: boolean; isOwner: boolean; onOpenSettings: () => void; isGuest?: boolean; category?: "chat" | "coding" }) {
   // The model tag under an answer is for an admin only. A member's chat never gets it.
-  return <ChatWorkspace language={language} isAdmin={isAdmin} isOwner={isOwner} />;
+  return <ChatWorkspace language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} category={category} />;
 }
 
 function MessageBubble({ message }: { message: Message }) {
@@ -696,8 +696,9 @@ function SettingsView({ language, onLanguageChange }: { language: Language; onLa
 <MemoryPanel /><ShortcutSettings /><TeamPanel language={language} /></div></div>;
 }
 
-export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isAdmin?: boolean; onSignOut: () => void }) {
+export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest = false }: { isAdmin?: boolean; onSignOut: () => void; isGuest?: boolean }) {
   useBackButton();
+  const [guestRemaining, setGuestRemaining] = useState<number | null>(null);
 
   // Android shell: hide the native splash screen and register for push once.
   useEffect(() => {
@@ -719,9 +720,19 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   }, []);
 
   const [language, setLanguage] = useState<Language>(initialLanguage);
-  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("sk-theme") === "light" ? "light" : "dark"));
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [activeView, setActiveView] = useState<ViewKey>(initialView);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // The guest banner shows how many free real answers are left.
+  useEffect(() => {
+    if (!isGuest) return;
+    void authenticatedFetch("/api/guest/status").then(async response => {
+      if (!response.ok) return;
+      const payload = (await response.json()) as { remaining?: number };
+      if (typeof payload.remaining === "number") setGuestRemaining(payload.remaining);
+    }).catch(() => undefined);
+  }, [isGuest, activeView]);
   // The role comes from the server on every view change. Unknown means member, never owner.
   const viewer = useViewerRole(activeView);
   const isAdmin = viewer.isAdmin;
@@ -940,7 +951,10 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
   }, []);
 
   // The session row on the server stays fresh while the panel is open.
-  useEffect(() => startSessionHeartbeat(), []);
+  useEffect(() => {
+    if (isGuest) return;
+    return startSessionHeartbeat();
+  }, [isGuest]);
 
   return <LanguageContext.Provider value={language}><div className="app-shell neon-dashboard">
     <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
@@ -962,7 +976,14 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
       )}
       <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button" onClick={() => navigate("inbox")} aria-label={unreadInbox > 0 ? `${formatCount(unreadInbox, localeOf(language))} پیام نخوانده` : tr("inbox", language)} title={tr("inbox", language)}><Inbox size={18} />{unreadInbox > 0 && <span className="notification-count">{formatCount(unreadInbox, localeOf(language))}</span>}</button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div></header>
       <FirstVisitTour language={language} />
-      {!previewMember && quota?.balance !== null && quota?.balance !== undefined && quota.balance < 10 && activeView !== "usage" && (
+      {isGuest && (
+        <div className="guest-topbar" role="status">
+          <span>حالت مهمان · {guestRemaining !== null && guestRemaining <= 0 ? "اعتبار رایگان تمام شد" : `${guestRemaining ?? "چند"} پاسخ رایگان باقی مانده`}</span>
+          <a href="/signup">ساخت حساب رایگان</a>
+          <a href="/login">ورود</a>
+        </div>
+      )}
+      {!isGuest && !previewMember && quota?.balance !== null && quota?.balance !== undefined && quota.balance < 10 && activeView !== "usage" && (
         <div className="low-balance-bar" role="status">
           <span>اعتبار کم است، شارژ کن. موجودی فعلی: {formatCount(quota.balance, localeOf(language))}</span>
           <button onClick={() => navigate("usage")}>شارژ اعتبار</button>
@@ -970,7 +991,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut }: { isA
       )}
       <ShortcutBar />
       <GlobalSearch />
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} />}{activeView === "coding" && <CodingPage language={language} />}{activeView === "media" && (isOwner ? <UnifiedStudio language={language} initialMode="image" /> : <MemberImageStudio />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && <LocalModelsManager />}</div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

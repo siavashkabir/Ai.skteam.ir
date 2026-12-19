@@ -1,5 +1,6 @@
 // A simple API wrapper for the Hono backend
 import { supabase } from "./supabase";
+import { getGuestId, GUEST_HEADER } from "./guest";
 
 const BASE_URL = '/api/v1';
 
@@ -33,6 +34,8 @@ export async function authenticatedFetch(
   const headers = new Headers(options?.headers);
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  // Every request carries the guest device id; the server ignores it when a token is present.
+  headers.set(GUEST_HEADER, getGuestId());
   // The panel session id lets the server close one device from the settings page.
   const sessionId = typeof localStorage === 'undefined' ? null : localStorage.getItem('sk.session.id');
   if (sessionId) headers.set('x-sk-session', sessionId);
@@ -52,8 +55,12 @@ async function jsonRequest(endpoint: string, options: RequestInit & { data?: unk
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
   });
   if (response.status === 401) {
-    try { await supabase.auth.signOut(); } catch { /* already signed out */ }
-    if (typeof window !== 'undefined') window.location.assign('/?signed-out=1');
+    // A guest has no session: an auth-required section must not reload the page in a loop.
+    const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (data.session) {
+      try { await supabase.auth.signOut(); } catch { /* already signed out */ }
+      if (typeof window !== 'undefined') window.location.assign('/?signed-out=1');
+    }
     throw new Error('UNAUTHORIZED');
   }
   if (!response.ok) {

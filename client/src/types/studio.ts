@@ -6,6 +6,7 @@ export type JobState = "idle" | "queued" | "running" | "waiting" | "succeeded" |
 
 export interface StudioModeProps {
   language: "fa" | "en" | "tr";
+  isGuest?: boolean;
 }
 
 export interface StudioModeDef {

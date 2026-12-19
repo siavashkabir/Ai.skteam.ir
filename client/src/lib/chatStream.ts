@@ -52,15 +52,23 @@ export type StreamOutcome = { completed: boolean };
  * message and a retry button instead of leaving a half answer on the screen.
  */
 export async function streamChat(options: {
-  token: string;
-  body: { conversationId?: string; message?: string; regenerate?: boolean };
+  token?: string | null;
+  /** Guest device id, sent only when there is no signed-in token. */
+  guestId?: string | null;
+  body: {
+    conversationId?: string; message?: string; regenerate?: boolean; category?: "chat" | "coding";
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+  };
   signal?: AbortSignal;
   onEvent: (event: ChatEvent) => void;
   idleTimeoutMs?: number;
 }): Promise<StreamOutcome> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  else if (options.guestId) headers["X-Sk-Guest"] = options.guestId;
   const response = await fetch("/api/v1/chat/stream", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${options.token}` },
+    headers,
     body: JSON.stringify(options.body),
     signal: options.signal,
   });

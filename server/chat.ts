@@ -25,6 +25,7 @@ import { attachmentContext, imageAttachmentIds } from "./lib/attachments";
 import { isVisionCapable, orderVisionFirst } from "./lib/vision";
 import { memoryBlock } from "./lib/memory";
 import { loadMemory, rememberMessage } from "./memoryRoutes";
+import { consumeGuestCredit, guestIdentity, guestStatus } from "./guest";
 
 const MAX_MESSAGE_LENGTH = 50_000;
 
@@ -293,8 +294,74 @@ export async function dailyMessagesUsed(svc: SupabaseClient, ownerId: string): P
   return { limit, used: Number(count ?? 0) };
 }
 
+/**
+ * Guest chat: no account, a small fixed free credit checked per device and IP, no stored
+ * conversation. The member prompt and the real provider chain are used, so a guest gets a real
+ * answer. When the credit ends the answer is GUEST_CREDIT_EXHAUSTED and the page offers sign-up.
+ */
+async function handleGuestChat(c: Context<AppEnv>, force: boolean | null): Promise<Response> {
+  const svc = createServiceRoleClient();
+  if (!svc) throw new ChatError(503, "SERVER_NOT_CONFIGURED");
+  const guest = guestIdentity(c);
+  allow(c, `guest-ip:${guest.ip}`, { limit: 30, windowMs: 60_000 });
+  allow(c, `guest-device:${guest.deviceId}`, { limit: 8, windowMs: 60_000 });
+  const body = await readBody(c);
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!message || message.length > MAX_MESSAGE_LENGTH) throw new ChatError(400, "INVALID_MESSAGE");
+  const category: Category = body.category === "coding" ? "coding" : "chat";
+  const wantsStream = force ?? body.stream === true;
+  const credit = await consumeGuestCredit(svc, { deviceId: guest.deviceId, ip: guest.ip, kind: category });
+  if (!credit.allowed) throw new ChatError(402, credit.error, { guestRemaining: 0 });
+  const runtime = await loadRuntime(svc, category, "member");
+  if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
+  const history = Array.isArray(body.history)
+    ? body.history
+      .filter((item: unknown): item is { role: string; content: string } => {
+        const row = item as { role?: unknown; content?: unknown } | null;
+        return Boolean(row) && (row!.role === "user" || row!.role === "assistant") && typeof row!.content === "string";
+      })
+      .slice(-12)
+      .map((item: { role: string; content: string }) => ({ role: item.role as "user" | "assistant", content: item.content.slice(0, 4_000) }))
+    : [];
+  const messages: ModelMessage[] = [
+    { role: "system", content: runtime.systemPrompt },
+    ...history,
+    { role: "user", content: message },
+  ];
+  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain);
+  if (!wantsStream) {
+    const routed = await router(messages, new AbortController().signal);
+    return c.json({ conversationId: "guest", messageId: null, message: stripIdentityTail(routed.text), tokens: routed.usage.totalTokens, guestRemaining: credit.remaining });
+  }
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const abort = new AbortController();
+  let clientGone = false;
+  const stop = () => { clientGone = true; };
+  c.req.raw.signal.addEventListener("abort", stop, { once: true });
+  writer.closed.catch(stop);
+  const send = (event: string, data: unknown) => { if (!clientGone) writer.write(encoder.encode(sseMessage(event, data))).catch(stop); };
+  const work = (async () => {
+    const heartbeat = setInterval(() => send("ping", { at: Date.now() }), 15_000);
+    try {
+      const routed = await router(messages, abort.signal, text => send("delta", { text }));
+      send("done", { conversationId: "guest", messageId: null, tokens: routed.usage.totalTokens, guestRemaining: credit.remaining });
+    } catch (error) {
+      send("error", { error: error instanceof ChatError ? error.code : error instanceof Error && /timeout|abort/i.test(error.message) ? "TIMEOUT" : "AI_REQUEST_FAILED" });
+    } finally {
+      clearInterval(heartbeat);
+      try { await writer.close(); } catch { /* already closed */ }
+    }
+  })();
+  try { c.executionCtx.waitUntil(work); } catch { /* tests without an execution context */ }
+  return new Response(readable, { status: 200, headers: sseHeaders });
+}
+
 async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Response> {
   const startedAt = Date.now();
+  // No Authorization header means a guest: no account, a small fixed free credit.
+  if (!c.req.header("authorization")) return handleGuestChat(c, force);
   const session = await requireMember(c);
   allow(c, `chat:${session.user.id}`, { limit: 20, windowMs: 60_000 });
   const body = await readBody(c);
@@ -500,6 +567,12 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
 }
 
 export function registerChatRoutes(app: Hono<AppEnv>) {
+  // Guest free credit status: shows the remaining free answers and never needs a login.
+  app.get("/api/guest/status", async c => {
+    const svc = createServiceRoleClient();
+    if (!svc) return c.json({ limit: 0, used: 0, remaining: 0, error: "SERVER_NOT_CONFIGURED" });
+    return c.json(await guestStatus(svc, guestIdentity(c)));
+  });
   // Streaming (Server-Sent Events) and plain JSON share one implementation.
   app.post("/api/v1/chat/stream", c => handleChat(c, true));
   app.post("/api/v1/chat", c => handleChat(c, null));

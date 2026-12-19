@@ -42,6 +42,7 @@ import { registerMediaProviderRoutes } from "./media/mediaProviderRoutes";
 import { registerAdminModelTestRoutes } from "./adminModelTest";
 import { registerModelTestRoutes } from "./modelTestRoutes";
 import { registerUnrestrictedModelRoutes, runScheduledUnrestrictedModelCheck } from "./unrestrictedModels";
+import { runScheduledModelTestRun } from "./modelTestRuns";
 import { registerPushRoutes } from "./push/pushRoutes";
 import { registerSearchRoutes } from "./searchRoutes";
 import { registerSessionRoutes } from "./sessionRoutes";
@@ -191,6 +192,8 @@ export default {
     // Continue the owner's background model check run (a bounded batch per tick), even when no
     // browser is open. The run row keeps the remaining ids and the progress counters.
     ctx.waitUntil(runScheduledUnrestrictedModelCheck().catch(() => null));
+    // Continue a running admin model-test run in the background too, one bounded batch per tick.
+    ctx.waitUntil(runScheduledModelTestRun().catch(() => null));
     // Old finished jobs are removed after a week, so the table never grows without a limit.
     const svc = createServiceRoleClient();
     if (svc) ctx.waitUntil(cleanupOldJobs(svc).catch(() => 0));

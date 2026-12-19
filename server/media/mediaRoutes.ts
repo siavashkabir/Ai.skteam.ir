@@ -2,13 +2,18 @@ import type { Hono } from "hono";
 import { createClient } from "@supabase/supabase-js";
 import type { AppEnv } from "../env";
 import { env } from "../env";
-import { isUuid, readBody, requireUser } from "../lib/api";
+import { allow, isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
-import { adapterFor, mediaChain, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { adapterFor, generateMedia, mediaChain, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { effectiveMediaModel, pickMediaModels, hasReadyMediaModel, type MediaModelRow } from "./mediaModels";
 import { runMediaJob } from "./mediaRunner";
 import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
 import { requireAdmin } from "../lib/api";
+import {
+  approveMediaOrder, createMediaOrder, isPaidMediaKind, listAllMediaOrders, listMemberMediaOrders,
+  mediaOrderQuote, rejectMediaOrder, toPublicMediaOrder,
+} from "./mediaOrders";
+import { consumeGuestCredit, guestIdentity } from "../guest";
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -159,6 +164,103 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     return c.json({ job: updated });
   });
 
+  // Public price list for video and music. They are paid separately from the credit balance.
+  app.get("/api/media/order-quote", c => {
+    return c.json({
+      quotes: {
+        video: mediaOrderQuote("video.generate"),
+        music: mediaOrderQuote("music.generate"),
+      },
+    });
+  });
+
+  // Guest image generation: no account needed, counted from the same small free guest credit.
+  app.post("/api/guest/media", async (c) => {
+    const body = await readBody(c);
+    const rawKind = body.kind;
+    const kind = rawKind === "image" || rawKind === "image.generate" ? "image" : rawKind === "video" || rawKind === "video.generate" || rawKind === "music" || rawKind === "music.generate" ? "paid" : "";
+    if (kind === "paid") return c.json({ error: "MEDIA_ORDER_REQUIRED", detail: "ساخت فیلم و آهنگ هزینهٔ جدا دارد و به حساب نیاز دارد. اول حساب رایگان بساز یا وارد شو." }, 409);
+    if (kind !== "image") return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+    const prompt = text(body.prompt, 8_000);
+    if (!prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
+    const guest = guestIdentity(c);
+    allow(c, `guest-ip:${guest.ip}`, { limit: 30, windowMs: 60_000 });
+    allow(c, `guest-device:${guest.deviceId}`, { limit: 8, windowMs: 60_000 });
+    const svc = serviceClient();
+    if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const credit = await consumeGuestCredit(svc, { deviceId: guest.deviceId, ip: guest.ip, kind: "image" });
+    if (!credit.allowed) return c.json({ error: credit.error, detail: credit.detailFa, guestRemaining: 0 }, 402);
+    const { data: connections } = await svc
+      .from("provider_connections")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
+      .eq("enabled", true)
+      .limit(100);
+    const rows = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean }>).filter(row => row.member_visible === true);
+    if (rows.length === 0) return c.json({ error: "NO_MEDIA_PROVIDER", detail: "سرویس ساخت عکس الان برای مهمان آماده نیست." }, 409);
+    const { data: models } = await svc
+      .from("ai_models")
+      .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+      .in("provider_connection_id", rows.map(row => row.id))
+      .eq("enabled", true)
+      .limit(2_000);
+    const chosen = pickMediaModels("image", (models ?? []) as MediaModelRow[]);
+    const result = await generateMedia(svc, {
+      kind: "image",
+      prompt,
+      spec: body.spec && typeof body.spec === "object" ? body.spec : {},
+      connections: rows,
+      models: chosen,
+    });
+    if (!result.ok) {
+      const reason = mediaErrorFa(result.attempts);
+      return c.json({ error: "MEDIA_PROVIDER_NOT_READY", detail: reason || "ساخت عکس انجام نشد؛ دوباره تلاش کن." }, 502);
+    }
+    const path = `guests/${guest.deviceId}/${crypto.randomUUID()}.${result.output.extension}`;
+    const upload = await svc.storage.from("sk-private-files").upload(path, result.output.bytes, { contentType: result.output.mimeType, upsert: true });
+    if (upload.error) return c.json({ error: "MEDIA_UPLOAD_FAILED", detail: "عکس ساخته شد ولی ذخیره نشد؛ دوباره تلاش کن." }, 502);
+    const signed = await svc.storage.from("sk-private-files").createSignedUrl(path, 3600);
+    const url = signed.data?.signedUrl ?? null;
+    if (!url) return c.json({ error: "MEDIA_UPLOAD_FAILED", detail: "لینک عکس ساخته نشد؛ دوباره تلاش کن." }, 502);
+    return c.json({ output: { id: crypto.randomUUID(), kind: "image", mime_type: result.output.mimeType, size_bytes: result.output.bytes.byteLength, url }, guestRemaining: credit.remaining }, 201);
+  });
+
+  // Creates a pending invoice for a video or a song. Nothing runs here: the owner confirms the
+  // card-to-card payment first, then approves it in the panel for this member.
+  app.post("/api/media/orders", async (c) => {
+    const auth = await requireUser(c);
+    const body = await readBody(c);
+    const rawKind = body.kind;
+    const kind = rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
+    if (!isPaidMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+    const prompt = text(body.prompt, 8_000);
+    if (!prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const params: Record<string, unknown> = {};
+    const spec = body.spec && typeof body.spec === "object" ? body.spec : null;
+    if (spec) params.spec = spec;
+    for (const [key, value] of Object.entries(body)) {
+      if (["kind", "prompt", "spec", "idempotencyKey"].includes(key)) continue;
+      if (value === undefined || value === null || value === "") continue;
+      params[key] = value;
+    }
+    const created = await createMediaOrder(service, { ownerId: auth.user.id, kind, prompt, params });
+    if ("error" in created) return c.json({ error: created.error }, 502);
+    return c.json({
+      order: toPublicMediaOrder(created.order),
+      messageFa: "فاکتور ثبت شد و در انتظار تأیید مالک است. بعد از تأیید پرداخت، ساخت شروع می‌شود.",
+      priceMinor: created.order.priceMinor,
+      currency: created.order.currency,
+    }, 201);
+  });
+
+  app.get("/api/media/orders", async (c) => {
+    const auth = await requireUser(c);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    return c.json({ orders: await listMemberMediaOrders(service, auth.user.id) });
+  });
+
   app.post("/api/media/jobs", async (c) => {
     const auth = await requireUser(c);
     const body = await readBody(c);
@@ -170,6 +272,14 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     const variants = Number(body.variants ?? 1);
 
     if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+    // Video and music are paid by a separate invoice; a token/credit balance never pays for them.
+    if (isPaidMediaKind(kind)) {
+      return c.json({
+        error: "MEDIA_ORDER_REQUIRED",
+        detail: "ساخت فیلم و آهنگ هزینهٔ جدا از اعتبار دارد. اول فاکتور بساز؛ کار بعد از تأیید مالک شروع می‌شود.",
+        orderEndpoint: "/api/media/orders",
+      }, 409);
+    }
     if (!idempotencyKey) return c.json({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
     if (kind !== "image.edit" && !prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
 
@@ -325,6 +435,43 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .single();
     if (error || !file) return c.json({ error: "FILE_RECORD_FAILED" }, 409);
     return c.json({ file }, 201);
+  });
+
+  // ---- Owner/admin: review the separate video/music invoices and release one for its member ----
+  app.get("/api/admin/media-orders", async (c) => {
+    await requireAdmin(c);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const orders = await listAllMediaOrders(service);
+    return c.json({ orders: orders.map(order => ({ ...toPublicMediaOrder(order), ownerId: order.ownerId })) });
+  });
+
+  app.post("/api/admin/media-orders/:id/approve", async (c) => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_ORDER" }, 400);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const result = await approveMediaOrder(service, { id, adminId: auth.user.id });
+    if ("error" in result) return c.json({ error: result.error }, result.error === "ORDER_NOT_FOUND" ? 404 : 409);
+    try {
+      await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: result.order.ownerId, action: "admin.media_order.approve", metadata: { order_id: id, kind: result.order.kind, status: result.order.status, job_id: result.order.jobId } });
+    } catch { /* audit is best effort */ }
+    return c.json({ order: { ...toPublicMediaOrder(result.order), ownerId: result.order.ownerId } });
+  });
+
+  app.post("/api/admin/media-orders/:id/reject", async (c) => {
+    const auth = await requireAdmin(c);
+    const id = c.req.param("id");
+    if (!isUuid(id)) return c.json({ error: "INVALID_ORDER" }, 400);
+    const service = serviceClient();
+    if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const result = await rejectMediaOrder(service, id, auth.user.id);
+    if ("error" in result) return c.json({ error: result.error }, result.error === "ORDER_NOT_FOUND" ? 404 : 409);
+    try {
+      await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, subject_user_id: result.order.ownerId, action: "admin.media_order.reject", metadata: { order_id: id } });
+    } catch { /* audit is best effort */ }
+    return c.json({ order: { ...toPublicMediaOrder(result.order), ownerId: result.order.ownerId } });
   });
 
   app.get("/api/media/jobs/:id", async (c) => {

@@ -9,8 +9,9 @@ const ALLOWED = ["image/png", "image/jpeg", "image/webp"];
 type Output = { id: string; kind: string; mime_type: string; url: string | null };
 
 /** Image work for a member: upload a photo, see it, make a new image, download the result. */
-export default function MemberImageStudio() {
+export default function MemberImageStudio({ isGuest = false }: { isGuest?: boolean }) {
   const [ready, setReady] = useState<{ ready: boolean; reason: string | null } | null>(null);
+  const [guestExhausted, setGuestExhausted] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -20,11 +21,12 @@ export default function MemberImageStudio() {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (isGuest) { setReady({ ready: true, reason: null }); return; }
     void authenticatedFetch("/api/media/ready?kind=image").then(async response => {
       if (response.ok) setReady((await response.json()) as { ready: boolean; reason: string | null });
       else setReady({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
     });
-  }, []);
+  }, [isGuest]);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
@@ -44,6 +46,20 @@ export default function MemberImageStudio() {
     setNotice("");
     setOutputs([]);
     try {
+      if (isGuest) {
+        const guestResponse = await authenticatedFetch("/api/guest/media", {
+          method: "POST",
+          body: JSON.stringify({ kind: "image", prompt: prompt.trim() }),
+        });
+        const payload = await guestResponse.json().catch(() => ({})) as { output?: Output; error?: string; detail?: string };
+        if (!guestResponse.ok || !payload.output) {
+          if (payload.error === "GUEST_CREDIT_EXHAUSTED" || payload.error === "GUEST_IP_LIMIT") setGuestExhausted(true);
+          setNotice(payload.detail ?? (payload.error === "GUEST_CREDIT_EXHAUSTED" ? "اعتبار رایگان مهمان تمام شد. برای ادامه یک حساب رایگان بساز." : "ساخت عکس انجام نشد؛ کمی بعد دوباره تلاش کن."));
+          return;
+        }
+        setOutputs([payload.output]);
+        return;
+      }
       const created = await authenticatedFetch("/api/media/jobs", {
         method: "POST",
         body: JSON.stringify({ kind: "image", idempotencyKey: crypto.randomUUID(), prompt: prompt.trim() }),
@@ -87,6 +103,13 @@ export default function MemberImageStudio() {
         <span className="shared-badge"><ImageIcon size={13} /> برای عضو</span>
       </div>
       <p className="panel-lead">یک عکس از گالری یا دوربین انتخاب کن و پیش‌نمایشش را ببین، یا با نوشتن توضیح، عکس تازه بساز. نتیجه را می‌توانی دانلود کنی.</p>
+      {isGuest && (
+        <div className="guest-banner" role="status">
+          <span>{guestExhausted ? "اعتبار رایگان مهمان تمام شد. برای ادامه یک حساب رایگان بساز." : "حالت مهمان: چند پاسخ رایگان برای ساخت عکس داری."}</span>
+          <a href="/signup">ساخت حساب رایگان</a>
+          <a href="/login">ورود</a>
+        </div>
+      )}
 
       {ready && !ready.ready && (
         <div className="save-notice" role="alert">{mediaReadyMessage(ready.reason)}</div>

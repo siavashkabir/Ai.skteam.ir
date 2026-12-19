@@ -6,7 +6,7 @@ import type { StudioModeKey } from "@/types/studio";
 import { type Language } from "@/lib/i18n";
 import { useSessionState } from "@/lib/persistentState";
 
-export default function UnifiedStudio({ language, initialMode }: { language: Language; initialMode?: StudioModeKey }) {
+export default function UnifiedStudio({ language, initialMode, isGuest = false }: { language: Language; initialMode?: StudioModeKey; isGuest?: boolean }) {
   const [active, setActive] = useSessionState<StudioModeKey>("sk-studio-mode", initialMode ?? "chat");
   // Media modes ask the server what is really connected; no static "needs a provider" line.
   const [media, setMedia] = useState<{ ready: boolean; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
@@ -73,7 +73,7 @@ export default function UnifiedStudio({ language, initialMode }: { language: Lan
               </div>
             }
           >
-            <ActiveComponent language={language} />
+            <ActiveComponent language={language} isGuest={isGuest} />
           </Suspense>
         </div>
       </div>

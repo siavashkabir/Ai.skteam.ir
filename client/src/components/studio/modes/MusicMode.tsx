@@ -1,11 +1,12 @@
 import { MediaModeBase } from "./MediaModeBase";
 import type { StudioModeProps } from "@/types/studio";
 
-export default function MusicMode({ language }: StudioModeProps) {
+export default function MusicMode({ language, isGuest = false }: StudioModeProps) {
   const t = (fa: string, en: string, tr: string) => (language === "en" ? en : language === "tr" ? tr : fa);
   return (
     <MediaModeBase
       language={language}
+      isGuest={isGuest}
       kind="music.generate"
       title={t("تولید موسیقی", "Music generation", "Müzik üretimi")}
       intro={t(

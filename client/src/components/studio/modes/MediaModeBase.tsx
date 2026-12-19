@@ -20,10 +20,16 @@ interface Props extends StudioModeProps {
   disabledNote: string;
   kind: "image.generate" | "video.generate" | "music.generate";
   specFields?: MediaField[];
+  isGuest?: boolean;
 }
 
 type MediaJob = { id: string; status: string; progress: number; error: string | null; estimated_credits: number | null; kind: string; created_at?: string };
 type Output = { id: string; kind: string; mime_type: string; size_bytes: number | null; url: string | null; width?: number | null; height?: number | null; duration_seconds?: number | null };
+type MediaOrder = { id: string; kind: string; status: string; priceMinor: number; currency: string; createdAt: string; error: string | null };
+const ORDER_STATUS_FA: Record<string, string> = {
+  pending_owner_approval: "در انتظار تأیید مالک", approved: "تأییدشده — در حال ساخت", rejected: "ردشده",
+  completed: "آماده شد", failed: "ساخت انجام نشد",
+};
 
 const strings = {
   fa: {
@@ -57,8 +63,10 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${value} B`;
 }
 
-export function MediaModeBase({ language, title, intro, fields, specFields = [], submitLabel, disabledNote, kind }: Props) {
+export function MediaModeBase({ language, title, intro, fields, specFields = [], submitLabel, disabledNote, kind, isGuest = false }: Props) {
   const t = (key: keyof (typeof strings)["fa"]) => strings[language][key] ?? strings.fa[key];
+  // Video and music are paid by their own invoice, not by the token/credit balance.
+  const paidKind = kind !== "image.generate";
   const [values, setValues] = useState<Record<string, string>>({});
   const [spec, setSpec] = useState<Record<string, string>>({});
   const [state, setState] = useState<JobState>("idle");
@@ -67,6 +75,9 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   const [queue, setQueue] = useState<MediaJob[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<number | null>(null);
+  const [orderPrice, setOrderPrice] = useState<{ priceMinor: number; currency: string } | null>(null);
+  const [orders, setOrders] = useState<MediaOrder[]>([]);
+  const [invoice, setInvoice] = useState<MediaOrder | null>(null);
   const [busy, setBusy] = useState(false);
   // Live readiness from the server: which provider and model will run, or what is missing.
   const [readiness, setReadiness] = useState<{ ready: boolean; reason?: string | null; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
@@ -74,11 +85,18 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadQueue = useCallback(async () => {
+    if (paidKind) {
+      const response = await authenticatedFetch("/api/media/orders");
+      if (!response.ok) return;
+      const payload = (await response.json()) as { orders: MediaOrder[] };
+      setOrders(payload.orders.slice(0, 8));
+      return;
+    }
     const response = await authenticatedFetch("/api/media/jobs");
     if (!response.ok) return;
     const payload = (await response.json()) as { jobs: MediaJob[] };
     setQueue(payload.jobs.slice(0, 8));
-  }, []);
+  }, [paidKind]);
 
   const loadOutputs = useCallback(async (jobId: string) => {
     const response = await authenticatedFetch(`/api/media/jobs/${jobId}/outputs`);
@@ -122,12 +140,20 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
 
   useEffect(() => {
     void (async () => {
+      if (paidKind) {
+        const response = await authenticatedFetch("/api/media/order-quote");
+        if (!response.ok) return;
+        const payload = (await response.json()) as { quotes: { video: { priceMinor: number; currency: string }; music: { priceMinor: number; currency: string } } };
+        const quote = kind === "video.generate" ? payload.quotes.video : payload.quotes.music;
+        setOrderPrice({ priceMinor: quote.priceMinor, currency: quote.currency });
+        return;
+      }
       const response = await authenticatedFetch(`/api/media/estimate?kind=${kind}&variants=1`);
       if (!response.ok) return;
       const payload = (await response.json()) as { credits: number };
       setEstimate(payload.credits);
     })();
-  }, [kind]);
+  }, [kind, paidKind]);
 
   useEffect(() => {
     if (!job?.id) return;
@@ -148,7 +174,66 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
 
   const submit = async () => {
     const prompt = promptForRequest();
-    if (!prompt) { setNotice(t("empty")); return; }
+    if (!prompt) { setNotice("توضیح کار را بنویس."); return; }
+    if (paidKind) {
+      if (isGuest) {
+        setNotice("برای ثبت فاکتور فیلم و آهنگ باید وارد حساب شوی. ساخت حساب رایگان است.");
+        return;
+      }
+      setBusy(true);
+      setNotice(null);
+      try {
+        const response = await authenticatedFetch("/api/media/orders", {
+          method: "POST",
+          body: JSON.stringify({
+            kind,
+            prompt,
+            ...values,
+            spec: { ...spec, ...(values.seconds ? { seconds: values.seconds } : {}) },
+          }),
+        });
+        const payload = (await response.json().catch(() => ({}))) as { order?: MediaOrder; error?: string; messageFa?: string };
+        if (!response.ok || !payload.order) {
+          setNotice(payload.error === "SERVER_NOT_CONFIGURED" ? "سرور رسانه هنوز تنظیم نشده است." : "ثبت فاکتور انجام نشد؛ دوباره تلاش کن.");
+          return;
+        }
+        setInvoice(payload.order);
+        setNotice(payload.messageFa ?? "فاکتور ثبت شد و در انتظار تأیید مالک است.");
+        void loadQueue();
+      } catch {
+        setNotice(t("network"));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (isGuest) {
+      // Guest image: same small free guest credit, no account and no media job row.
+      setState("running");
+      setNotice(null);
+      setOutputs([]);
+      setBusy(true);
+      try {
+        const response = await authenticatedFetch("/api/guest/media", {
+          method: "POST",
+          body: JSON.stringify({ kind: "image", prompt, spec: { ...spec, ...(values.seconds ? { seconds: values.seconds } : {}) }, ...values }),
+        });
+        const payload = (await response.json().catch(() => ({}))) as { output?: { id: string; mime_type: string; size_bytes: number | null; url: string | null }; error?: string; detail?: string };
+        if (!response.ok || !payload.output) {
+          setState("failed");
+          setNotice(payload.detail ?? (payload.error === "GUEST_CREDIT_EXHAUSTED" ? "اعتبار رایگان مهمان تمام شد. برای ادامه یک حساب رایگان بساز." : "ساخت عکس انجام نشد؛ دوباره تلاش کن."));
+          return;
+        }
+        setOutputs([{ id: payload.output.id, kind: "image", mime_type: payload.output.mime_type, size_bytes: payload.output.size_bytes, url: payload.output.url }]);
+        setState("succeeded");
+      } catch {
+        setState("failed");
+        setNotice(t("network"));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setState("queued");
     setNotice(null);
     setOutputs([]);
@@ -267,8 +352,26 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
           <button className="sk-primary" disabled={busy || state === "queued" || state === "running" || (readiness !== null && !readiness.ready)} onClick={() => void submit()}>
             <Sparkles size={15} />{submitLabel}
           </button>
-          {estimate !== null && <span className="sk-media-cost">{t("estimate")}: <strong>{estimate.toLocaleString(language === "fa" ? "fa-IR" : language)}</strong> {t("credits")}</span>}
+          {!paidKind && estimate !== null && <span className="sk-media-cost">{t("estimate")}: <strong>{estimate.toLocaleString(language === "fa" ? "fa-IR" : language)}</strong> {t("credits")}</span>}
+          {paidKind && orderPrice && (
+            <span className="sk-media-cost">
+              هزینهٔ جدا از اعتبار: <strong>{orderPrice.priceMinor.toLocaleString(language === "fa" ? "fa-IR" : language)}</strong> {language === "en" ? "IRR" : "ریال"}
+            </span>
+          )}
         </div>
+
+        {paidKind && (
+          <p className="sk-media-notice" role="note">
+            ساخت فیلم و آهنگ از اعتبار توکن/اعتبار جدا حساب می‌شود. با زدن دکمه، فاکتور ثبت می‌شود و کار فقط بعد از پرداخت و تأیید مالک برای حساب تو شروع می‌شود.
+            {orderPrice ? ` هزینهٔ این کار ${orderPrice.priceMinor.toLocaleString("fa-IR")} ریال است.` : ""}
+          </p>
+        )}
+        {invoice && (
+          <div className="sk-media-progress is-waiting" role="status">
+            <Clock3 size={15} />
+            <span>فاکتور {invoice.priceMinor.toLocaleString("fa-IR")} ریالی ثبت شد · {ORDER_STATUS_FA[invoice.status] ?? invoice.status}</span>
+          </div>
+        )}
 
         {state !== "idle" && (
           <div className={`sk-media-progress is-${state}`} role="status">
@@ -310,15 +413,27 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
       </div>
 
       <div className="sk-media-queue">
-        <strong>{t("queue")}</strong>
-        {queue.length === 0 && <p className="sk-media-notice">{t("empty")}</p>}
-        {queue.map(row => (
-          <div className="sk-job-row" key={row.id}>
-            <span>{row.kind}</span>
-            <span className={`sk-chip is-${row.status}`}>{row.status === "succeeded" ? t("statusSucceeded") : row.status === "failed" ? t("statusFailed") : row.status === "running" ? t("statusRunning") : t("statusQueued")}</span>
-            <span>{formatBytes(null)}</span>
-          </div>
-        ))}
+        <strong>{paidKind ? "فاکتورهای فیلم و آهنگ" : t("queue")}</strong>
+        {paidKind ? (
+          orders.length === 0 ? <p className="sk-media-notice">هنوز فاکتوری ثبت نشده است.</p> : orders.map(row => (
+            <div className="sk-job-row" key={row.id}>
+              <span>{row.kind === "video.generate" ? "فیلم" : "آهنگ"}</span>
+              <span>{ORDER_STATUS_FA[row.status] ?? row.status}</span>
+              <span>{row.priceMinor.toLocaleString("fa-IR")} ریال</span>
+            </div>
+          ))
+        ) : (
+          <>
+            {queue.length === 0 && <p className="sk-media-notice">{t("empty")}</p>}
+            {queue.map(row => (
+              <div className="sk-job-row" key={row.id}>
+                <span>{row.kind}</span>
+                <span className={`sk-chip is-${row.status}`}>{row.status === "succeeded" ? t("statusSucceeded") : row.status === "failed" ? t("statusFailed") : row.status === "running" ? t("statusRunning") : t("statusQueued")}</span>
+                <span>{formatBytes(null)}</span>
+              </div>
+            ))}
+          </>
+        )}
       </div>
     </div>
   );

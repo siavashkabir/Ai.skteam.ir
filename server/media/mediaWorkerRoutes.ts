@@ -4,6 +4,7 @@ import { env } from "../env";
 import { ApiError, isUuid, readBody, requireUser } from "../lib/api";
 import { safeEqual } from "../providerSecrets";
 import { createServiceRoleClient } from "../supabase";
+import { isPaidMediaKind } from "./mediaOrders";
 
 const FINAL = new Set(["succeeded", "failed", "cancelled"]);
 
@@ -33,6 +34,10 @@ export function registerMediaWorkerRoutes(app: Hono<AppEnv>): void {
     };
     const kind = kindMap[shortKind];
     if (!kind) throw new ApiError(404, "MEDIA_KIND_NOT_FOUND");
+    // Video and music must go through their own paid invoice and owner approval, never credits.
+    if (isPaidMediaKind(kind)) {
+      throw new ApiError(409, "MEDIA_ORDER_REQUIRED", {}, { orderEndpoint: "/api/media/orders" });
+    }
 
     const body = await readBody(c);
     const prompt =

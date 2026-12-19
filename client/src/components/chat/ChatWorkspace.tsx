@@ -6,6 +6,7 @@ import {
 import { Streamdown } from "streamdown";
 import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
+import { getGuestId, GUEST_EXHAUSTED_MESSAGE, GUEST_IP_LIMIT_MESSAGE } from "@/lib/guest";
 import { ChatApiError, streamChat } from "@/lib/chatStream";
 import { finishStream, repairEmptyAnswers, type ChatRow } from "@/lib/chatTurn";
 import { formatBytes, uploadFile, uploadMessage, UploadError } from "@/lib/upload";
@@ -148,11 +149,15 @@ const CHAT_ERROR_FA: Record<string, string> = {
   ACCOUNT_SUSPENDED: strings.fa.ACCOUNT_SUSPENDED,
   UNAUTHORIZED: strings.fa.UNAUTHORIZED,
   INVALID_MESSAGE: strings.fa.INVALID_MESSAGE,
+  GUEST_CREDIT_EXHAUSTED: GUEST_EXHAUSTED_MESSAGE,
+  GUEST_IP_LIMIT: GUEST_IP_LIMIT_MESSAGE,
   GENERIC: "پاسخ کامل نشد و ذخیره نشد. دوباره تلاش کن.",
 };
 
-export default function ChatWorkspace({ language, isAdmin = false, isOwner = false }: { language: Language; isAdmin?: boolean; isOwner?: boolean }) {
+export default function ChatWorkspace({ language, isAdmin = false, isOwner = false, isGuest = false, category = "chat" }: { language: Language; isAdmin?: boolean; isOwner?: boolean; isGuest?: boolean; category?: "chat" | "coding" }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
+  const [guestRemaining, setGuestRemaining] = useState<number | null>(null);
+  const [guestExhausted, setGuestExhausted] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>();
   const [shareOpen, setShareOpen] = useState(false);
@@ -247,6 +252,8 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const errorText = useCallback((code: string) => CHAT_ERROR_FA[code] ?? CHAT_ERROR_FA.GENERIC, []);
 
   const loadConversations = useCallback(async () => {
+    // A guest has no stored conversations: the chat lives in the page only.
+    if (isGuest) return;
     const params = new URLSearchParams();
     if (search.trim()) params.set("search", search.trim());
     if (showArchived) params.set("archived", "true");
@@ -254,14 +261,24 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     if (!response.ok) return;
     const payload = (await response.json()) as { conversations: Conversation[] };
     setConversations(payload.conversations);
-  }, [search, showArchived]);
+  }, [search, showArchived, isGuest]);
 
   const loadBalance = useCallback(async () => {
+    if (isGuest) {
+      const response = await authenticatedFetch("/api/guest/status");
+      if (!response.ok) return;
+      const payload = (await response.json()) as { remaining?: number };
+      if (typeof payload.remaining === "number") {
+        setGuestRemaining(payload.remaining);
+        setGuestExhausted(payload.remaining <= 0);
+      }
+      return;
+    }
     const response = await authenticatedFetch("/api/usage");
     if (!response.ok) return;
     const payload = (await response.json()) as { balance?: number };
     if (typeof payload.balance === "number") setBalance(payload.balance);
-  }, []);
+  }, [isGuest]);
 
   const openConversation = useCallback(async (id: string) => {
     setActiveId(id);
@@ -392,6 +409,15 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     setOwnerModels(false);
     setMenuOpen(false);
     setNotice(null);
+    if (isGuest) {
+      setActiveId(undefined);
+      activeIdRef.current = undefined;
+      restoreScrollRef.current = null;
+      setMessages([]);
+      setSidebarOpen(false);
+      window.setTimeout(() => textareaRef.current?.focus(), 30);
+      return;
+    }
     if (creatingChat) return;
     setCreatingChat(true);
     try {
@@ -463,9 +489,16 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   const run = useCallback(async (body: { message?: string; regenerate?: boolean; attachmentIds?: string[] }) => {
     const client = supabase;
     const { data } = client ? await client.auth.getSession() : { data: { session: null } };
-    if (!data.session) { setMessages(current => [...current, { id: `e-${Date.now()}`, role: "error", text: t("UNAUTHORIZED") }]); return; }
+    if (!isGuest && !data.session) { setMessages(current => [...current, { id: `e-${Date.now()}`, role: "error", text: t("UNAUTHORIZED") }]); return; }
+    // What the guest wrote so far stays in the page and goes with each request.
+    const guestHistory = isGuest
+      ? messagesRef.current
+        .filter(message => (message.role === "user" || message.role === "assistant") && message.text)
+        .map(message => ({ role: (message.role === "user" ? "user" : "assistant") as "user" | "assistant", content: message.text }))
+        .slice(-12)
+      : undefined;
     // Media and tool requests run on the server first: the chat stays the one place to work.
-    if (body.message && !body.regenerate) {
+    if (!isGuest && body.message && !body.regenerate) {
       setSending(true);
       try {
         const toolResponse = await authenticatedFetch("/api/v1/chat/tool", {
@@ -506,8 +539,14 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     setMessages(current => [...current, { id: streamingId, role: "assistant", text: "" }]);
     try {
       await streamChat({
-        token: data.session.access_token,
-        body: { conversationId: activeIdRef.current, ...body },
+        token: data.session?.access_token ?? null,
+        guestId: isGuest ? getGuestId() : null,
+        body: {
+          ...(isGuest ? {} : { conversationId: activeIdRef.current }),
+          ...(guestHistory && guestHistory.length > 0 ? { history: guestHistory } : {}),
+          ...(isGuest ? { category } : {}),
+          ...body,
+        },
         signal: controller.signal,
         onEvent: event => {
           if (event.type === "start") { setActiveId(event.conversationId); activeIdRef.current = event.conversationId; }
@@ -518,6 +557,10 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
             finalMessageId = event.messageId ?? null;
           } else if (event.type === "error") {
             clearTyping();
+            if (event.error === "GUEST_CREDIT_EXHAUSTED" || event.error === "GUEST_IP_LIMIT") {
+              setGuestExhausted(true);
+              setGuestRemaining(0);
+            }
             setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(event.error) }));
           }
         },
@@ -535,16 +578,24 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       } else {
         clearTyping();
         const code = error instanceof ChatApiError ? error.code : "GENERIC";
+        if (code === "GUEST_CREDIT_EXHAUSTED" || code === "GUEST_IP_LIMIT") {
+          setGuestExhausted(true);
+          setGuestRemaining(0);
+        }
         setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(code) }));
       }
     } finally {
       abortRef.current = null;
       setSending(false);
-      void loadConversations();
-      void loadBalance();
-      if (answered && activeIdRef.current) void checkModelChange(activeIdRef.current);
+      if (isGuest) {
+        void loadBalance();
+      } else {
+        void loadConversations();
+        void loadBalance();
+        if (answered && activeIdRef.current) void checkModelChange(activeIdRef.current);
+      }
     }
-  }, [checkModelChange, clearTyping, errorText, flushTyping, loadBalance, loadConversations, pushTyping, t, waitTyping]);
+  }, [checkModelChange, clearTyping, errorText, flushTyping, loadBalance, loadConversations, pushTyping, t, waitTyping, isGuest, category]);
 
   const send = async () => {
     const text = draft.trim();
@@ -765,7 +816,9 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
             </div>
           ))}
         </div>}
-        {balance !== null && <div className="skc-credits">{t("credits")}: <strong>{balance.toLocaleString(language === "fa" ? "fa-IR" : language === "tr" ? "tr-TR" : "en-US")}</strong></div>}
+        {isGuest
+          ? <div className="skc-credits">اعتبار مهمان: <strong>{guestRemaining ?? "—"}</strong></div>
+          : balance !== null && <div className="skc-credits">{t("credits")}: <strong>{balance.toLocaleString(language === "fa" ? "fa-IR" : language === "tr" ? "tr-TR" : "en-US")}</strong></div>}
       </aside>
 
       <section className="skc-main">
@@ -780,6 +833,13 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
           {sending && <span className="skc-typing" role="status" aria-live="polite"><i /><i /><i /><span>{t("thinking")}</span></span>}
           <ChatMascot mood={mood} language={language} greetKey={`${activeId ?? "new"}-${mountedAt}`} />
         </div>
+        {isGuest && (
+          <div className="guest-banner" role="status">
+            <span>{guestExhausted ? GUEST_EXHAUSTED_MESSAGE : `حالت مهمان: ${guestRemaining ?? "چند"} پاسخ رایگان باقی مانده است.`}</span>
+            <a href="/signup">ساخت حساب رایگان</a>
+            <a href="/login">ورود</a>
+          </div>
+        )}
         <div
           className="skc-scroll"
           ref={scrollRef}

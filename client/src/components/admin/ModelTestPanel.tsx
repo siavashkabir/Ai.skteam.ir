@@ -19,6 +19,14 @@ type Failure = { id: string; at: string; code: string | null; trail: Array<{ mod
 
 /** How many tests run at the same time. Small on purpose: a burst would burn the provider quota. */
 export const CONCURRENCY = 3;
+/** How often the page asks the server for the background run status. */
+export const RUN_POLL_MS = 4_000;
+
+export type PublicTestRun = {
+  id: string; status: "running" | "completed" | "failed" | "cancelled";
+  total: number; done: number; remaining: number;
+  startedAt: string; updatedAt: string; finishedAt: string | null; error: string | null;
+};
 /** Codes from the server that mean "skipped", not "the model failed". */
 export const NOT_A_FAILURE_CODES = new Set(["NOT_CHAT_MODEL", "BATCH_ENDPOINT", "NO_ACTIVE_KEY", "NO_ENDPOINT", "KEY_DECRYPT_FAILED"]);
 
@@ -137,7 +145,7 @@ export async function runLimited<T>(items: T[], limit: number, task: (item: T) =
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
 }
 
-export default function ModelTestPanel({ language = "fa" }: { language?: Language }) {
+export default function ModelTestPanel({ language = "fa", pollIntervalMs = RUN_POLL_MS }: { language?: Language; pollIntervalMs?: number }) {
   const text = (fa: string, en: string, tr: string) => (language === "en" ? en : language === "tr" ? tr : fa);
   const [models, setModels] = useState<ModelRow[]>([]);
   const [message, setMessage] = useState("");
@@ -147,13 +155,16 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
   const [state, setState] = useState<"all" | "ok" | "error" | "untested">("all");
   const [sort, setSort] = useState<"model" | "latency" | "status">("model");
   const [search, setSearch] = useState("");
-  const [running, setRunning] = useState(false);
-  const [done, setDone] = useState(0);
-  const [total, setTotal] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const [run, setRun] = useState<PublicTestRun | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [failures, setFailures] = useState<Failure[]>([]);
-  const stopRef = useRef(false);
+  const wasRunning = useRef(false);
+  const runActive = run?.status === "running";
+  const running = starting || runActive;
+  const done = run?.done ?? 0;
+  const total = run?.total ?? 0;
 
   const load = useCallback(async () => {
     const response = await authenticatedFetch("/api/admin/model-tests");
@@ -167,24 +178,43 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
     if (failed.ok) setFailures(((await failed.json()) as { failures: Failure[] }).failures);
   }, [language]);
 
-  useEffect(() => { void load(); }, [load]);
+  const loadRun = useCallback(async () => {
+    const response = await authenticatedFetch("/api/admin/model-tests/run");
+    if (!response.ok) return;
+    const payload = (await response.json().catch(() => ({}))) as { run?: PublicTestRun | null };
+    setRun(payload.run ?? null);
+  }, []);
+
+  useEffect(() => { void load(); void loadRun(); }, [load, loadRun]);
+
+  // The server owns the run. The page only polls the status and reloads the table when it ends.
+  useEffect(() => {
+    if (!runActive) return;
+    const timer = window.setInterval(() => {
+      void authenticatedFetch("/api/admin/model-tests/run").then(async response => {
+        if (!response.ok) return;
+        const payload = (await response.json().catch(() => ({}))) as { run?: PublicTestRun | null; active?: boolean };
+        const next = payload.run ?? null;
+        setRun(next);
+        if (next?.status === "running") { wasRunning.current = true; return; }
+        if (wasRunning.current || next) {
+          wasRunning.current = false;
+          setNotice(current => current ?? (next?.status === "cancelled"
+            ? text("تست متوقف شد.", "The test stopped.", "Test durduruldu.")
+            : next?.status === "failed"
+              ? text("تست در پس‌زمینه با خطا متوقف شد.", "The background test failed.", "Arka plan testi hata verdi.")
+              : text("تست همهٔ مدل‌های این فهرست تمام شد.", "The test finished for this list.", "Bu liste için test bitti.")));
+          void load();
+        }
+      });
+    }, Math.max(10, pollIntervalMs));
+    return () => window.clearInterval(timer);
+  }, [runActive, pollIntervalMs, load, text]);
 
   const filtered = useMemo(
     () => filterModelRows(models, { price, state, search, sort }),
     [models, price, state, search, sort],
   );
-
-  const applyResults = (results: TestRow[]) => {
-    setModels(current => current.map(model => {
-      const hit = results.find(row => row.model_id === model.id);
-      if (!hit) return model;
-      // If the server says the model is not a chat model, mark it as such right away.
-      if (hit.error_code === "NOT_CHAT_MODEL" || hit.error_code === "BATCH_ENDPOINT") {
-        return { ...model, last: null, testable: false, notTestableReason: hit.error_code };
-      }
-      return { ...model, last: hit };
-    }));
-  };
 
   const canTest = canTestModel;
 
@@ -198,29 +228,41 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
       setNotice(text("در این فهرست مدل قابل تستی نیست؛ مدل‌های غیرچت یا بدون کلید کنار گذاشته شدند.", "No testable model in this list; non-chat or keyless models were skipped.", "Bu listede test edilebilir model yok; sohbet dışı veya anahtarsız modeller atlandı."));
       return;
     }
-    setRunning(true);
+    setStarting(true);
     setError(null);
     setNotice(null);
-    stopRef.current = false;
-    setDone(0);
-    setTotal(runnable.length);
-    await runLimited(runnable, CONCURRENCY, async model => {
-      if (stopRef.current) return;
-      try {
-        const response = await authenticatedFetch("/api/admin/model-tests/batch", { method: "POST", body: JSON.stringify({ modelIds: [model.id] }) });
-        const payload = (await response.json().catch(() => ({}))) as { results?: TestRow[]; saveNote?: string | null };
-        if (payload.results) applyResults(payload.results);
-        if (payload.saveNote) setNotice(payload.saveNote);
-      } catch {
-        setError(text("یک تست ارسال نشد؛ بقیه ادامه می‌دهند.", "One test did not send; the rest continue.", "Bir test gönderilemedi; diğerleri devam eder."));
+    wasRunning.current = true;
+    try {
+      const response = await authenticatedFetch("/api/admin/model-tests/run", {
+        method: "POST",
+        body: JSON.stringify({ modelIds: runnable.map(model => model.id) }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { run?: PublicTestRun; error?: string };
+      if (!response.ok || !payload.run) {
+        setError(payload.error === "SERVER_NOT_CONFIGURED"
+          ? text("سرور آماده نیست؛ کمی بعد دوباره تلاش کن.", "The server is not ready; try again in a moment.", "Sunucu hazır değil; biraz sonra tekrar deneyin.")
+          : text("شروع تست در پس‌زمینه انجام نشد؛ دوباره تلاش کن.", "Could not start the background test; try again.", "Arka plan testi başlatılamadı; tekrar deneyin."));
+        wasRunning.current = false;
+        return;
       }
-      setDone(count => count + 1);
-    }, () => stopRef.current);
-    setRunning(false);
-    setNotice(current => current ?? (stopRef.current
-      ? text("تست متوقف شد.", "The test stopped.", "Test durduruldu.")
-      : text("تست این فهرست تمام شد.", "The test finished for this list.", "Bu liste için test bitti."))
-      + (skipped > 0 ? text(` ${skipped} مدل غیرچت یا بدون کلید کنار گذاشته شد.`, ` ${skipped} non-chat or keyless models were skipped.`, ` ${skipped} sohbet dışı veya anahtarsız model atlandı.`) : ""));
+      setRun(payload.run);
+      setNotice(skipped > 0
+        ? text(`تست در پس‌زمینه شروع شد. ${skipped} مدل غیرچت یا بدون کلید کنار گذاشته شد.`, `The background test started. ${skipped} non-chat or keyless models were skipped.`, `Arka plan testi başladı. ${skipped} sohbet dışı veya anahtarsız model atlandı.`)
+        : text("تست در پس‌زمینه شروع شد. می‌توانی صفحه را ببندی؛ ادامه پیدا می‌کند.", "The test started in the background. You can close the page; it continues.", "Test arka planda başladı. Sayfayı kapatabilirsiniz; devam eder."));
+      if (payload.run.status !== "running") { wasRunning.current = false; void load(); }
+    } catch {
+      wasRunning.current = false;
+      setError(text("ارتباط با سرور برقرار نشد؛ دوباره تلاش کن.", "Could not reach the server; try again.", "Sunucuya ulaşılamadı; tekrar deneyin."));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const stopRun = async () => {
+    const response = await authenticatedFetch("/api/admin/model-tests/run/cancel", { method: "POST" });
+    if (!response.ok) return;
+    const payload = (await response.json().catch(() => ({}))) as { run?: PublicTestRun | null };
+    setRun(payload.run ?? null);
   };
 
   const retestFailed = () => {
@@ -291,6 +333,7 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
             "Each chat model gets one short Persian message and the result (ok or error, error code, latency) is saved. Non-chat models and models without an active key are skipped with a clear label. Model names stay on this admin page only.",
             "Her sohbet modeli kısa bir Farsça mesaj alır ve sonuç kaydedilir. Sohbet dışı ve etkin anahtarı olmayan modeller açık bir etiketle atlanır. Model adları yalnızca bu yönetici sayfasında kalır.")}
         </p>
+        {runActive && <div className="empty-note" role="status"><Loader2 size={15} className="spin" /><span>{text("در حال تست مدل‌ها در پس‌زمینه… می‌توانی صفحه را ببندی؛ ادامه پیدا می‌کند.", "Testing models in the background… You can close the page; it continues.", "Modeller arka planda test ediliyor… Sayfayı kapatabilirsiniz; devam eder.")}</span></div>}
         <p className="catalog-count">
           {text(`پیام تست: «${message}»`, `Test message: “${message}”`, `Test mesajı: “${message}”`)}
           {" · "}
@@ -330,7 +373,7 @@ export default function ModelTestPanel({ language = "fa" }: { language?: Languag
             {running ? text("در حال تست…", "Testing…", "Test ediliyor…") : text("تست این فهرست", "Test this list", "Bu listeyi test et")}
           </button>
           <button className="sk-ghost catalog-btn" onClick={retestFailed} disabled={running}><RefreshCw size={15} />{text("تست مجدد خطادارها", "Retest failed", "Hataları yeniden test et")}</button>
-          {running && <button className="sk-ghost catalog-btn is-danger" onClick={() => { stopRef.current = true; }}><Square size={14} />{text("توقف", "Stop", "Durdur")}</button>}
+          {runActive && <button className="sk-ghost catalog-btn is-danger" onClick={() => void stopRun()}><Square size={14} />{text("توقف", "Stop", "Durdur")}</button>}
           {total > 0 && <span className="catalog-count">{done} / {total}</span>}
         </div>
         {total > 0 && (

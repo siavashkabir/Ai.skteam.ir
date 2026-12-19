@@ -1,11 +1,12 @@
 import { MediaModeBase } from "./MediaModeBase";
 import type { StudioModeProps } from "@/types/studio";
 
-export default function ImageMode({ language }: StudioModeProps) {
+export default function ImageMode({ language, isGuest = false }: StudioModeProps) {
   const t = (fa: string, en: string, tr: string) => (language === "en" ? en : language === "tr" ? tr : fa);
   return (
     <MediaModeBase
       language={language}
+      isGuest={isGuest}
       kind="image.generate"
       title={t("ساخت و ویرایش عکس", "Image generation", "Görüntü üretimi")}
       intro={t(

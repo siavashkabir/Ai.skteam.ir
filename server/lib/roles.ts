@@ -49,6 +49,8 @@ const ADMIN_ALLOWED = [
   "/api/admin/order",
   // Order approval lives under billing; packages and payment settings stay with the owner.
   "/api/admin/billing/orders",
+  // Video/music invoices: the owner (or an admin) confirms the payment and releases the work.
+  "/api/admin/media-orders",
   "/api/admin/inbox",
   "/api/admin/tickets",
   "/api/admin/ticket",

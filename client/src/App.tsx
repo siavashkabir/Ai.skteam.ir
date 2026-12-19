@@ -26,8 +26,8 @@ import SharedConversation from "./pages/SharedConversation";
 
 
 
-function Router({ isAdmin, onSignOut }: { isAdmin: boolean; onSignOut: () => void }) {
-  const home = () => <Home isAdmin={isAdmin} onSignOut={onSignOut} />;
+function Router({ isAdmin, onSignOut, isGuest = false }: { isAdmin: boolean; onSignOut: () => void; isGuest?: boolean }) {
+  const home = () => <Home isAdmin={isAdmin} onSignOut={onSignOut} isGuest={isGuest} />;
   return (
     <Switch>
       <Route path="/" component={home} />
@@ -116,21 +116,19 @@ function AuthGate() {
   if (isPublicPage && !memberSection && !(pathname === "/" && session !== null)) return <PublicSite path={pathname} />;
   if (pathname === "/forgot-password") return <ForgotPasswordPage />;
   if (pathname === "/reset-password") return <ResetPasswordPage />;
-  if (!session) {
-    if (pathname === "/login" || pathname === "/signup") {
-      // Sign-in and sign-up are public pages that search engines may index.
-      applySeo({
-        title: pathname === "/signup" ? "ساخت حساب جدید | دستیار هوشمند SK Team" : "ورود به پنل | دستیار هوشمند SK Team",
-        description: "ورود یا ساخت حساب در دستیار هوشمند فارسی SK Team برای گفت‌وگو، کدنویسی و ساخت عکس و ویدیو با هوش مصنوعی.",
-        path: pathname,
-        robots: "index, follow",
-      });
-      return <AuthPage initialMode={pathname === "/signup" ? "signup" : "signin"} />;
-    }
-    return <PublicEntry />;
+  if (!session && (pathname === "/login" || pathname === "/signup")) {
+    // Sign-in and sign-up are public pages that search engines may index.
+    applySeo({
+      title: pathname === "/signup" ? "ساخت حساب جدید | دستیار هوشمند SK Team" : "ورود به پنل | دستیار هوشمند SK Team",
+      description: "ورود یا ساخت حساب در دستیار هوشمند فارسی SK Team برای گفت‌وگو، کدنویسی و ساخت عکس و ویدیو با هوش مصنوعی.",
+      path: pathname,
+      robots: "index, follow",
+    });
+    return <AuthPage initialMode={pathname === "/signup" ? "signup" : "signin"} />;
   }
   seoForPanel();
-  return <Router isAdmin={isAdmin} onSignOut={() => { void supabase?.auth.signOut(); }} />;
+  // Every panel section opens for a guest too; chat, coding and image use a small free guest credit.
+  return <Router isAdmin={session ? isAdmin : false} onSignOut={() => { void supabase?.auth.signOut(); }} isGuest={!session} />;
 }
 
 function PublicEntry() {

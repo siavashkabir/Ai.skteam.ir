@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, RefreshCw, ShoppingCart, XCircle } from "lucide-react";
 import { authenticatedFetch } from "@/lib/api";
-import { formatCount } from "@/lib/money";
+import { formatCount, formatRial } from "@/lib/money";
 
 type Order = {
   id: string;
@@ -16,6 +16,17 @@ type Order = {
   created_at: string;
 };
 
+type MediaOrder = {
+  id: string; ownerId: string; kind: string; status: string; prompt: string;
+  priceMinor: number; currency: string; jobId: string | null; error: string | null;
+  createdAt: string; approvedAt: string | null;
+};
+
+const MEDIA_STATUS_FA: Record<string, string> = {
+  pending_owner_approval: "در انتظار تأیید مالک", approved: "تأییدشده", rejected: "ردشده",
+  completed: "انجام شد", failed: "ساخت انجام نشد",
+};
+
 const STATUS_FA: Record<string, string> = {
   pending: "در انتظار تأیید",
   paid: "پرداخت‌شده",
@@ -27,6 +38,7 @@ const STATUS_FA: Record<string, string> = {
 /** Order review for the admin role: list real orders, approve or reject a pending one. */
 export default function AdminOrders() {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [mediaOrders, setMediaOrders] = useState<MediaOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -41,6 +53,13 @@ export default function AdminOrders() {
     } else {
       setOrders([]);
       setNotice({ ok: false, text: "خواندن سفارش‌ها انجام نشد. دوباره تلاش کن." });
+    }
+    const mediaResponse = await authenticatedFetch("/api/admin/media-orders");
+    if (mediaResponse.ok) {
+      const payload = (await mediaResponse.json()) as { orders?: MediaOrder[] };
+      setMediaOrders(payload.orders ?? []);
+    } else {
+      setMediaOrders([]);
     }
     setLoading(false);
   }, []);
@@ -62,7 +81,30 @@ export default function AdminOrders() {
     setBusyId(null);
   };
 
+  const decideMedia = async (order: MediaOrder, action: "approve" | "reject") => {
+    if (action === "reject" && !window.confirm("این فاکتور فیلم/آهنگ رد شود؟")) return;
+    setBusyId(order.id);
+    setNotice(null);
+    const response = await authenticatedFetch(`/api/admin/media-orders/${order.id}/${action}`, { method: "POST" });
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; order?: MediaOrder };
+    if (response.ok) {
+      setNotice({
+        ok: true,
+        text: action === "reject"
+          ? "فاکتور رد شد و کاری اجرا نشد."
+          : payload.order?.status === "completed"
+            ? "فاکتور تأیید شد و کار برای همان عضو ساخته شد."
+            : "فاکتور تأیید شد ولی ساخت کامل نشد؛ وضعیت را در فهرست ببین.",
+      });
+      await load();
+    } else {
+      setNotice({ ok: false, text: payload.error === "ORDER_NOT_PENDING" ? "این فاکتور قبلاً بررسی شده است." : "ثبت نتیجهٔ فاکتور انجام نشد." });
+    }
+    setBusyId(null);
+  };
+
   const pending = orders.filter(order => order.status === "pending").length;
+  const pendingMedia = mediaOrders.filter(order => order.status === "pending_owner_approval").length;
 
   return (
     <div className="admin-grid single-wide">
@@ -90,6 +132,45 @@ export default function AdminOrders() {
                       <CheckCircle2 size={14} /> تأیید
                     </button>
                     <button className="sk-ghost catalog-btn" disabled={busyId === order.id} onClick={() => void decide(order, "reject")}>
+                      <XCircle size={14} /> رد
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="admin-panel" style={{ marginTop: 16 }}>
+        <div className="card-title-row">
+          <div><span className="eyebrow">فاکتور فیلم و آهنگ</span><h2>سفارش‌های جدا از اعتبار</h2></div>
+          <button className="sk-ghost catalog-btn" onClick={() => void load()} disabled={loading}>
+            <RefreshCw size={14} className={loading ? "spin" : ""} /> تازه‌سازی
+          </button>
+        </div>
+        <p className="panel-lead">
+          ساخت فیلم و آهنگ با اعتبار توکن پرداخت نمی‌شود. هر فاکتور مبلغ جدا دارد و فقط بعد از تأیید پرداخت و تأیید مالک، برای همان عضو اجرا می‌شود.
+          {pendingMedia > 0 ? ` ${formatCount(pendingMedia, "fa-IR")} فاکتور در انتظار تأیید است.` : " هیچ فاکتوری در انتظار تأیید نیست."}
+        </p>
+        {mediaOrders.length === 0 && <div className="empty-note"><ShoppingCart size={18} /><span>هنوز فاکتور فیلم یا آهنگی ثبت نشده است.</span></div>}
+        {mediaOrders.length > 0 && (
+          <div className="rule-list is-scroll">
+            {mediaOrders.map(order => (
+              <div key={order.id} className="member-row">
+                <ShoppingCart size={14} />
+                <strong>{order.kind === "video.generate" ? "فیلم" : "آهنگ"}</strong>
+                <span>
+                  {formatRial(order.priceMinor, "fa-IR")} · {MEDIA_STATUS_FA[order.status] ?? order.status} · {new Date(order.createdAt).toLocaleString("fa-IR")}
+                  {order.prompt ? ` · ${order.prompt.slice(0, 80)}` : ""}
+                  {order.error ? ` · ${order.error}` : ""}
+                </span>
+                {order.status === "pending_owner_approval" && (
+                  <div className="row-actions">
+                    <button className="sk-primary catalog-btn" disabled={busyId === order.id} onClick={() => void decideMedia(order, "approve")}>
+                      <CheckCircle2 size={14} /> تأیید و شروع ساخت
+                    </button>
+                    <button className="sk-ghost catalog-btn" disabled={busyId === order.id} onClick={() => void decideMedia(order, "reject")}>
                       <XCircle size={14} /> رد
                     </button>
                   </div>
