@@ -898,7 +898,7 @@ html:not(.theme-light) .skc-bubble, html:not(.theme-light) .skc-msg.assistant .s
 
 /* ---- Low balance bar ------------------------------------------------------------------------ */
 .low-balance-bar{margin:12px 16px 0;padding:10px 14px;border-radius:12px;background:rgba(255,122,89,.14);border:1px solid rgba(255,122,89,.35);display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:14px}
-.low-balance-bar button{background:#ff7a59;color:#12141a;border:0;border-radius:10px;padding:7px 14px;font-weight:700;cursor:pointer}
+.low-balance-bar button{background:linear-gradient(135deg,#2563eb,#22d3ee);color:#fff;border:0;border-radius:999px;padding:7px 14px;font-weight:700;cursor:pointer}
 
 /* ---- Local model card ---------------------------------------------------------------------- */
 .local-model-card{border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:10px 12px;margin-bottom:10px;background:rgba(255,255,255,.03)}
@@ -917,7 +917,7 @@ html:not(.theme-light) .skc-bubble, html:not(.theme-light) .skc-msg.assistant .s
 .local-turn.notice{background:rgba(255,122,89,.12);border:1px solid rgba(255,122,89,.35)}
 .local-model-composer{display:flex;gap:8px}
 .local-model-composer input{flex:1;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:transparent;color:inherit;padding:8px 10px}
-.local-model-composer button{border:0;border-radius:10px;background:#ff7a59;color:#12141a;padding:8px 12px;cursor:pointer}
+.local-model-composer button{border:0;border-radius:10px;background:linear-gradient(135deg,#2563eb,#22d3ee);color:#fff;padding:8px 12px;cursor:pointer}
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
