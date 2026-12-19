@@ -71,7 +71,25 @@ describe("data separation", () => {
 
   it("the public state shows only the end of the token", () => {
     const state = tursoPublicState({ ...rowA, last_tested_at: "2026-12-13T10:00:00Z", status: "active" });
-    expect(state).toEqual({ connected: true, url: "https://a.turso.io", tokenEnd: "aaaa", status: "active", lastTestedAt: "2026-12-13T10:00:00Z" });
+    expect(state).toEqual({ connected: true, url: "https://a.turso.io", tokenEnd: "aaaa", status: "active", lastTestedAt: "2026-12-13T10:00:00Z", reason: null, detail: null });
     expect(JSON.stringify(state)).not.toContain("tok_");
+  });
+
+  it("says plainly that Turso is not connected with a reason instead of faking a green state", () => {
+    const empty = tursoPublicState(null);
+    expect(empty.connected).toBe(false);
+    expect(empty.reason).toBe("NOT_CONNECTED");
+    expect(empty.detail).toContain("Turso وصل نیست");
+    expect(empty.detail).toContain("هنوز پایگاه و توکنی");
+
+    const broken = tursoPublicState({ ...rowA, last_tested_at: null, status: "error", last_error: "Unauthorized" });
+    expect(broken.connected).toBe(false);
+    expect(broken.reason).toBe("LAST_TEST_FAILED");
+    expect(broken.detail).toContain("Unauthorized");
+    expect(broken.url).toBe("https://a.turso.io");
+
+    const unreadable = tursoPublicState(null, { readError: "permission denied" });
+    expect(unreadable.reason).toBe("READ_FAILED");
+    expect(unreadable.detail).toContain("permission denied");
   });
 });

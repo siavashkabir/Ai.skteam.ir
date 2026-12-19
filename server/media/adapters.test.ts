@@ -30,7 +30,22 @@ describe("image adapters", () => {
     const body = JSON.parse(request!.body!);
     expect(body.size).toBe("1536x1024");
     expect(body.output_format).toBe("webp");
-    expect(body.response_format).toBe("b64_json");
+    // GPT Image models return base64 and reject response_format; only DALL-E takes it.
+    expect(body.response_format).toBeUndefined();
+    const dalle = adapter.build({ endpoint: openai.endpoint, model: "dall-e-3", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
+    expect(JSON.parse(dalle!.body!).response_format).toBe("b64_json");
+  });
+
+  it("never sends the chat default model to an image endpoint", () => {
+    const request = adapterFor(openai).build({ endpoint: openai.endpoint, model: "gpt-4o", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
+    expect(request).toBeNull();
+    const withImageModel = adapterFor(openai).build({ endpoint: openai.endpoint, model: "gpt-image-2", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
+    expect(JSON.parse(withImageModel!.body!).model).toBe("gpt-image-2");
+  });
+
+  it("strips the /openai suffix from a Gemini connection for native generateContent", () => {
+    const request = adapterFor(gemini).build({ endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash-image", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
+    expect(request?.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
   });
 
   it("reads the base64 picture from an OpenAI answer", () => {
@@ -53,7 +68,7 @@ describe("image adapters", () => {
 
   it("never calls the chat endpoint for an image", () => {
     const adapter = adapterFor(openai);
-    const request = adapter.build({ endpoint: "https://x.test/v1/chat/completions", model: "gpt-4o", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
+    const request = adapter.build({ endpoint: "https://x.test/v1/chat/completions", model: "gpt-image-1", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
     expect(request?.url).toBe("https://x.test/v1/images/generations");
   });
 });
@@ -148,6 +163,19 @@ describe("honest media health", () => {
 
   it("says no_provider when nothing is connected", async () => {
     const health = await checkMediaKind(fakeSvc({}), "image", { connections: [] });
+    expect(health.state).toBe("no_provider");
+  });
+
+  it("does not treat analysis-only Everypixel as a working video provider", async () => {
+    const everypixel = [{ id: "p2", provider_name: "Everypixel", display_name: "Everypixel", endpoint: "https://api.everypixel.com/v1", default_model: null, enabled: true, metadata: { media: true, media_kinds: ["video"] } }];
+    const svc = {
+      from: (table: string) => {
+        const result = table === "ai_provider_keys" ? [{ provider_connection_id: "p2" }] : table === "ai_models" ? [{ provider_connection_id: "p2", catalog_key: "video-1", category: "video", enabled: true }] : [];
+        const chain = { select: () => chain, eq: () => chain, in: () => chain, limit: async () => ({ data: result, error: null }) };
+        return chain;
+      },
+    } as never;
+    const health = await checkMediaKind(svc, "video", { connections: everypixel });
     expect(health.state).toBe("no_provider");
   });
 

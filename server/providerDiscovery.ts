@@ -66,11 +66,68 @@ async function reportKey(
   });
 }
 
-export async function testProviderConnection(providerId: string): Promise<{
+export type ProviderProbeResult = {
   ok: boolean;
   status: number;
   error: string | null;
-}> {
+};
+
+/**
+ * Proves a provider really answers with the stored key. Cloudflare Workers AI has no GET /models
+ * (it answers 405), so the default check is one very short chat completion with the provider's
+ * default model. Media-only providers (Everypixel, MusicAPI) are checked on /models here; their
+ * real generation test lives at /api/admin/media-providers/:id/test.
+ */
+export async function probeProviderEndpoint(
+  provider: {
+    provider_name?: string | null;
+    display_name?: string | null;
+    endpoint?: string | null;
+    default_model?: string | null;
+    metadata?: Record<string, unknown> | null;
+  },
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderProbeResult> {
+  const endpoint = String(provider.endpoint ?? "").replace(/\/+$/, "");
+  if (!endpoint) return { ok: false, status: 0, error: "PROVIDER_NOT_FOUND" };
+  const metadata = provider.metadata ?? {};
+  const mediaOnly = metadata.media === true;
+  const model = String(provider.default_model ?? "").trim();
+  let status = 0;
+  let error: string | null = null;
+  try {
+    if (mediaOnly || !model) {
+      const response = await fetchImpl(`${endpoint}/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      status = response.status;
+      if (!response.ok) error = `HTTP_${response.status}`;
+    } else {
+      const url = /\/chat\/completions$/.test(endpoint) ? endpoint : `${endpoint}/chat/completions`;
+      const response = await fetchImpl(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: "Reply with OK." }],
+          max_tokens: 8,
+          temperature: 0,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      status = response.status;
+      if (!response.ok) error = `HTTP_${response.status}`;
+    }
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message.slice(0, 240) : "PROVIDER_TEST_FAILED";
+  }
+  return { ok: status >= 200 && status < 300 && !error, status, error };
+}
+
+export async function testProviderConnection(providerId: string): Promise<ProviderProbeResult> {
   const service = createServiceRoleClient();
   if (!service) {
     return { ok: false, status: 0, error: "SERVICE_ROLE_NOT_CONFIGURED" };
@@ -78,7 +135,7 @@ export async function testProviderConnection(providerId: string): Promise<{
 
   const { data: provider } = await service
     .from("provider_connections")
-    .select("id,endpoint")
+    .select("id,provider_name,display_name,endpoint,default_model,metadata")
     .eq("id", providerId)
     .maybeSingle();
 
@@ -91,39 +148,22 @@ export async function testProviderConnection(providerId: string): Promise<{
     return { ok: false, status: 0, error: "NO_READABLE_KEY" };
   }
 
-  let status = 0;
-  let error: string | null = null;
+  const result = await probeProviderEndpoint(
+    provider as { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; default_model?: string | null; metadata?: Record<string, unknown> | null },
+    claimed.plaintext,
+  );
 
-  try {
-    const response = await fetch(
-      `${String(provider.endpoint).replace(/\/+$/, "")}/models`,
-      {
-        headers: { Authorization: `Bearer ${claimed.plaintext}` },
-        signal: AbortSignal.timeout(15_000),
-      },
-    );
-    status = response.status;
-    if (!response.ok) {
-      error = `HTTP_${response.status}`;
-    }
-  } catch (caught) {
-    error =
-      caught instanceof Error
-        ? caught.message.slice(0, 240)
-        : "PROVIDER_TEST_FAILED";
-  }
-
-  await reportKey(service, claimed.id, status, error);
+  await reportKey(service, claimed.id, result.status, result.error);
   await service
     .from("provider_connections")
     .update({
-      health_status: status >= 200 && status < 300 ? "healthy" : "error",
+      health_status: result.ok ? "healthy" : "error",
       last_tested_at: new Date().toISOString(),
-      last_error: error,
+      last_error: result.error,
     })
     .eq("id", providerId);
 
-  return { ok: status >= 200 && status < 300, status, error };
+  return result;
 }
 
 export async function autoSelectChatModel(

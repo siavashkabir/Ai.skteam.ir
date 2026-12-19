@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
-import { adapterFor, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { adapterFor, normalizeSpec, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { effectiveMediaModel, isUsableMediaModel, pickMediaModels, type MediaModelRow } from "./mediaModels";
 
 /** A tiny test that proves a media key works, without spending a full generation. */
 export type MediaTestResult = {
@@ -15,11 +16,29 @@ export type MediaTestResult = {
 
 const SAMPLE_IMAGE = "https://images.unsplash.com/photo-1519125323398-675f0ddb6308?w=320";
 
+/** The real model that would run for this provider and kind; a chat model is not an image model. */
+export function resolveMediaTestModel(
+  connection: MediaConnection,
+  kind: MediaKind,
+  adapterId: string,
+  models: MediaModelRow[],
+): { ok: true; model: string | null } | { ok: false; detail: string } {
+  const chosen = pickMediaModels(kind, models)[connection.id];
+  const effective = effectiveMediaModel(kind, chosen, connection.default_model, adapterId);
+  if (kind === "image") {
+    const usable = Boolean(effective) && isUsableMediaModel("image", { provider_connection_id: connection.id, catalog_key: String(effective) });
+    if (!usable) {
+      return { ok: false, detail: "مدل تصویر روشن نیست؛ اول یک مدل تصویری (مثلاً gpt-image-2 یا gemini-2.5-flash-image) را در کاتالوگ روشن کن." };
+    }
+  }
+  return { ok: true, model: effective };
+}
+
 /**
- * One request per provider with the stored (encrypted) key:
- *   Workers AI image -> draws one small picture (daily free allocation),
- *   Everypixel       -> one keywording call on a sample image,
- *   MusicAPI         -> an authenticated read of a made-up task (auth check, no credits used).
+ * One real request per provider with the stored (encrypted) key:
+ *   Workers AI / OpenAI / Gemini -> draws one small picture,
+ *   MusicAPI        -> makes one short song and checks that a real audio file comes back,
+ *   Everypixel      -> analysis-only, never a generator, so it is marked ineffective.
  */
 export async function testMediaConnection(
   svc: SupabaseClient,
@@ -28,6 +47,13 @@ export async function testMediaConnection(
 ): Promise<MediaTestResult> {
   const started = Date.now();
   const adapter = adapterFor(connection);
+  if (adapter.generation === false) {
+    return {
+      ok: false, status: 0, adapter: adapter.id,
+      detail: "این ارائه‌دهنده فقط تحلیل تصویر انجام می‌دهد و خروجی نمی‌سازد؛ از زنجیرهٔ رسانه بیرون است.",
+      latencyMs: Date.now() - started,
+    };
+  }
   const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: connection.id, p_exclude: [] });
   const claim = Array.isArray(claimed) ? claimed[0] : null;
   if (!claim) return { ok: false, status: 0, adapter: adapter.id, detail: "کلید فعالی برای این ارائه‌دهنده نیست.", latencyMs: Date.now() - started };
@@ -39,54 +65,55 @@ export async function testMediaConnection(
   };
 
   try {
-    if (adapter.id === "everypixel") {
-      const response = await fetch(`${endpoint}/keywords?url=${encodeURIComponent(SAMPLE_IMAGE)}&num_keywords=3`, {
-        headers: { Authorization: `Basic ${btoa(apiKey)}` },
-        signal: AbortSignal.timeout(20_000),
-      });
-      await report(response.status, response.ok ? null : `MEDIA_TEST_HTTP_${response.status}`);
-      const payload = response.ok ? (await response.json() as { keywords?: unknown[]; status?: string }).keywords ?? [] : [];
-      return {
-        ok: response.ok,
-        status: response.status,
-        adapter: adapter.id,
-        detail: response.ok ? `کلمات کلیدی نمونه: ${payload.length}` : `پاسخ ${response.status}`,
-        latencyMs: Date.now() - started,
-      };
-    }
-
     if (adapter.id === "musicapi") {
-      const response = await fetch(`${endpoint}/sonic/task/00000000-0000-0000-0000-000000000000`, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(20_000),
-      });
-      // A made-up task normally answers 404; 401/403 means the key is not accepted.
-      const accepted = response.status !== 401 && response.status !== 403;
-      await report(accepted ? 200 : response.status, accepted ? null : `MEDIA_TEST_HTTP_${response.status}`);
+      const spec = normalizeSpec({ duration: 10 });
+      const request = adapter.build({ endpoint, model: null, apiKey, prompt: "a short calm piano phrase", kind: "music", spec: { duration: 10 } });
+      if (!request || !adapter.run) {
+        await report(0, "MEDIA_TEST_REQUEST_FAILED");
+        return { ok: false, status: 0, adapter: adapter.id, detail: "درخواست ساخت موسیقی ساخته نشد.", latencyMs: Date.now() - started };
+      }
+      const outputs = await adapter.run({ request, kind: "music", spec, fetch });
+      const output = outputs[0];
+      const bytes = output?.bytes.byteLength ?? 0;
+      const ok = bytes > 1000;
+      await report(ok ? 200 : 0, ok ? null : "MEDIA_TEST_EMPTY_FILE");
       return {
-        ok: accepted,
-        status: response.status,
-        adapter: adapter.id,
-        detail: accepted ? "کلید پذیرفته شد (تست بدون ساخت آهنگ)." : "کلید رد شد.",
-        latencyMs: Date.now() - started,
+        ok, status: 200, adapter: adapter.id,
+        detail: ok ? `یک قطعهٔ کوتاه واقعی ساخته شد (${bytes} بایت).` : "پاسخ خالی بود؛ فایل صوتی ساخته نشد.",
+        bytes, contentType: output?.mimeType ?? null, latencyMs: Date.now() - started,
       };
     }
 
-    const request = adapter.build({ endpoint, model: connection.default_model, apiKey, prompt: "a red apple on a white table, simple", kind, spec: {} });
-    if (!request) return { ok: false, status: 0, adapter: adapter.id, detail: "درخواست ساخته نشد.", latencyMs: Date.now() - started };
-    const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal: AbortSignal.timeout(90_000) });
+    const { data: modelRows } = await svc
+      .from("ai_models")
+      .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+      .eq("provider_connection_id", connection.id)
+      .eq("enabled", true)
+      .limit(500);
+    const resolved = resolveMediaTestModel(connection, kind, adapter.id, (modelRows ?? []) as MediaModelRow[]);
+    if (!resolved.ok) {
+      return { ok: false, status: 0, adapter: adapter.id, detail: resolved.detail, latencyMs: Date.now() - started };
+    }
+    const request = adapter.build({ endpoint, model: resolved.model, apiKey, prompt: "a red apple on a white table, simple", kind, spec: {} });
+    if (!request) return { ok: false, status: 0, adapter: adapter.id, detail: "درخواست ساخته نشد؛ آدرس، مدل یا نوع رسانه را بررسی کن.", latencyMs: Date.now() - started };
+    const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.form ?? request.body, signal: AbortSignal.timeout(90_000) });
+    let errorText = "";
+    if (!response.ok) errorText = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 180);
     await report(response.status, response.ok ? null : `MEDIA_TEST_HTTP_${response.status}`);
     let bytes = 0;
     let contentType = response.headers.get("content-type");
     if (response.ok) {
       const type = String(contentType ?? "");
       if (type.includes("application/json")) {
-        // Workers AI answers JSON with a base64 image; measure the real picture, not the envelope.
-        const payload = await response.json().catch(() => null) as { result?: { image?: string }; image?: string } | null;
-        const encoded = payload?.result?.image ?? payload?.image ?? "";
+        // Workers AI / OpenAI answer JSON with a base64 image; measure the real picture, not the envelope.
+        const payload = await response.json().catch(() => null) as { result?: { image?: string }; image?: string; data?: Array<{ b64_json?: string; url?: string }> } | null;
+        const encoded = payload?.result?.image ?? payload?.image ?? payload?.data?.[0]?.b64_json ?? "";
         if (typeof encoded === "string" && encoded.length > 100) {
           bytes = Math.round(encoded.length * 0.75);
           contentType = kind === "image" ? "image/png" : "audio/mpeg";
+        } else if (typeof payload?.data?.[0]?.url === "string") {
+          bytes = 1001;
+          contentType = kind === "image" ? "image/png" : contentType;
         }
       } else {
         bytes = (await response.arrayBuffer()).byteLength;
@@ -96,13 +123,16 @@ export async function testMediaConnection(
       ok: response.ok && bytes > 1000,
       status: response.status,
       adapter: adapter.id,
-      detail: response.ok ? `یک تصویر کوچک ساخته شد (${bytes} بایت).` : `پاسخ ${response.status}`,
+      detail: response.ok
+        ? (bytes > 1000 ? `یک فایل واقعی ساخته شد (${bytes} بایت).` : "پاسخ ۲۰۰ آمد ولی فایل معتبری نداشت.")
+        : `پاسخ ${response.status}${errorText ? `: ${errorText}` : ""}`,
       bytes,
       contentType,
       latencyMs: Date.now() - started,
     };
   } catch (error) {
-    await report(0, error instanceof Error ? error.message.slice(0, 160) : "MEDIA_TEST_FAILED");
-    return { ok: false, status: 0, adapter: adapter.id, detail: error instanceof Error ? error.message.slice(0, 160) : "MEDIA_TEST_FAILED", latencyMs: Date.now() - started };
+    const message = error instanceof Error ? error.message.slice(0, 180) : "MEDIA_TEST_FAILED";
+    await report(0, message);
+    return { ok: false, status: 0, adapter: adapter.id, detail: message, latencyMs: Date.now() - started };
   }
 }

@@ -17,6 +17,13 @@ const rows: ProviderRow[] = [
     enabled: true, healthStatus: "error", lastError: "HTTP_401 rejected key", lastTestedAt: null,
     keyConfigured: false, memberVisible: false,
   },
+  {
+    id: "p3", providerName: "Everypixel", displayName: "Everypixel",
+    endpoint: "https://api.everypixel.com/v1", apiType: "openai-compatible", defaultModel: null,
+    enabled: false, healthStatus: "healthy", lastError: null, lastTestedAt: null,
+    keyConfigured: true, memberVisible: true,
+    ineffective: true, ineffectiveReason: "فقط تحلیل تصویر انجام می‌دهد و خروجی نمی‌سازد.",
+  },
 ];
 
 function renderTable() {
@@ -55,5 +62,11 @@ describe("provider list table layout", () => {
     expect(css).toMatch(/@media \(max-width: 780px\)\s*\{[\s\S]*?\.admin-panel table,\s*\.admin-table\s*\{\s*min-width:\s*720px/);
     // The old crushed layout must be gone: the name cell carries no inline nowrap style.
     expect(renderTable()).not.toMatch(/class="provider-name"[^>]*style="[^"]*nowrap/);
+  });
+
+  it("marks an ineffective media provider with its reason instead of a green healthy badge", () => {
+    const html = renderTable();
+    expect(html).toContain("ناکارآمد");
+    expect(html).toContain("فقط تحلیل تصویر انجام می‌دهد و خروجی نمی‌سازد.");
   });
 });

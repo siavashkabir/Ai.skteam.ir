@@ -53,9 +53,27 @@ export function ownedTursoRow<T extends { owner_id: string }>(row: T | null, req
   return row.owner_id === requesterId ? row : null;
 }
 
-export function tursoPublicState(row: { url: string; token_end: string; last_tested_at: string | null; status: string } | null) {
-  if (!row) return { connected: false, url: null, tokenEnd: null, status: "inactive", lastTestedAt: null };
-  return { connected: row.status === "active", url: row.url, tokenEnd: row.token_end, status: row.status, lastTestedAt: row.last_tested_at };
+export function tursoPublicState(
+  row: { url: string; token_end: string; last_tested_at: string | null; status: string; last_error?: string | null } | null,
+  options: { readError?: string | null } = {},
+) {
+  if (!row) {
+    return {
+      connected: false, url: null, tokenEnd: null, status: "inactive", lastTestedAt: null,
+      reason: options.readError ? "READ_FAILED" : "NOT_CONNECTED",
+      detail: options.readError
+        ? `Turso وصل نیست: خواندن وضعیت اتصال انجام نشد (${options.readError.slice(0, 160)}).`
+        : "Turso وصل نیست: هنوز پایگاه و توکنی برای این حساب ذخیره نشده است. نشانی libsql و توکن پایگاه خودت را وارد کن.",
+    };
+  }
+  if (row.status !== "active") {
+    return {
+      connected: false, url: row.url, tokenEnd: row.token_end, status: row.status, lastTestedAt: row.last_tested_at,
+      reason: "LAST_TEST_FAILED",
+      detail: `Turso وصل نیست: ${row.last_error?.trim() || "آخرین تست اتصال موفق نبود. توکن و نشانی پایگاه را بررسی کن."}`,
+    };
+  }
+  return { connected: true, url: row.url, tokenEnd: row.token_end, status: row.status, lastTestedAt: row.last_tested_at, reason: null, detail: null };
 }
 
 export { tokenEnd };

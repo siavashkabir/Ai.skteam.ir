@@ -1,11 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { generateMedia, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { generateMedia, mediaChain, mediaErrorFa, type MediaConnection } from "./mediaProviders";
 import { hasReadyMediaModel, pickMediaModels, type MediaModelRow } from "./mediaModels";
+
+export type MediaHealthKind = "image" | "video" | "music";
 
 /** Three honest answers for the owner: a real file came back, no key is stored, or it failed. */
 export type MediaHealthState = "ok" | "no_key" | "no_provider" | "no_model" | "error";
 export type MediaHealth = {
-  kind: MediaKind;
+  kind: MediaHealthKind;
   state: MediaHealthState;
   detailFa: string;
   provider?: string | null;
@@ -15,9 +17,10 @@ export type MediaHealth = {
   checkedAt: string;
 };
 
-const PROMPT: Record<"image" | "video", string> = {
+const PROMPT: Record<MediaHealthKind, string> = {
   image: "a single red apple on a white table",
   video: "a red apple slowly turning on a white table",
+  music: "a very short gentle piano phrase",
 };
 
 /**
@@ -26,7 +29,7 @@ const PROMPT: Record<"image" | "video", string> = {
  */
 export async function checkMediaKind(
   svc: SupabaseClient,
-  kind: "image" | "video",
+  kind: MediaHealthKind,
   opts: { runner?: typeof generateMedia; connections?: MediaConnection[] } = {},
 ): Promise<MediaHealth> {
   const started = Date.now();
@@ -40,25 +43,28 @@ export async function checkMediaKind(
       .limit(100);
     connections = (data ?? []) as MediaConnection[];
   }
-  if (connections.length === 0) {
-    return { ...base, state: "no_provider", detailFa: "هیچ ارائه‌دهندهٔ رسانه‌ای وصل نیست. در تب رسانه یکی اضافه کن.", latencyMs: Date.now() - started };
+  // Analysis-only and disabled providers never enter a real chain; do not call that "no model".
+  const chain = mediaChain(connections, kind);
+  if (chain.length === 0) {
+    return { ...base, state: "no_provider", detailFa: "هیچ ارائه‌دهندهٔ واقعی برای ساخت این نوع رسانه وصل نیست. در تب رسانه یکی اضافه کن.", latencyMs: Date.now() - started };
   }
 
   const { data: models } = await svc
     .from("ai_models")
     .select("provider_connection_id,catalog_key,category,enabled,availability_status")
-    .in("provider_connection_id", connections.map(row => row.id))
+    .in("provider_connection_id", chain.map(row => row.id))
     .eq("enabled", true)
     .limit(2_000);
   const rows = (models ?? []) as MediaModelRow[];
   if (!hasReadyMediaModel(kind, rows)) {
-    return { ...base, state: "no_model", detailFa: `مدل ${kind === "image" ? "تصویر" : "ویدیو"} آماده‌ای روشن نیست. در فهرست مدل‌ها یکی را روشن کن.`, latencyMs: Date.now() - started };
+    const label = kind === "image" ? "تصویر" : kind === "video" ? "ویدیو" : "موسیقی";
+    return { ...base, state: "no_model", detailFa: `مدل ${label} آماده‌ای روشن نیست. در فهرست مدل‌ها یکی را روشن کن.`, latencyMs: Date.now() - started };
   }
 
   const { data: keys } = await svc
     .from("ai_provider_keys")
     .select("provider_connection_id")
-    .in("provider_connection_id", connections.map(row => row.id))
+    .in("provider_connection_id", chain.map(row => row.id))
     .eq("status", "active")
     .limit(500);
   if ((keys ?? []).length === 0) {
@@ -70,7 +76,7 @@ export async function checkMediaKind(
     kind,
     prompt: PROMPT[kind],
     spec: { aspect: "1:1", width: 512, height: 512, duration: 5, fps: 24 },
-    connections,
+    connections: chain,
     models: pickMediaModels(kind, rows),
   });
 
@@ -78,7 +84,7 @@ export async function checkMediaKind(
     return {
       ...base,
       state: "error",
-      detailFa: mediaErrorFa(result.attempts, kind === "image" ? "ساخت تصویر" : "ساخت ویدیو"),
+      detailFa: mediaErrorFa(result.attempts, kind === "image" ? "ساخت تصویر" : kind === "video" ? "ساخت ویدیو" : "ساخت موسیقی"),
       latencyMs: Date.now() - started,
     };
   }
@@ -131,5 +137,9 @@ export function summarizeMediaHealth(kinds: MediaHealth[]): { state: string; det
 
 /** Image and video together: the number the health page shows. */
 export async function checkMediaHealth(svc: SupabaseClient, opts: { runner?: typeof generateMedia; connections?: MediaConnection[] } = {}): Promise<MediaHealth[]> {
-  return [await checkMediaKind(svc, "image", opts), await checkMediaKind(svc, "video", opts)];
+  return [
+    await checkMediaKind(svc, "image", opts),
+    await checkMediaKind(svc, "video", opts),
+    await checkMediaKind(svc, "music", opts),
+  ];
 }

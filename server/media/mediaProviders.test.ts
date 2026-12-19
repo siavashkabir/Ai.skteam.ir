@@ -42,8 +42,9 @@ describe("media providers as plug-ins", () => {
     expect(request?.body).toBeNull();
   });
 
-  it("orders the fallback chain by media_order and keeps kinds apart", () => {
-    expect(mediaChain([workersAi, everypixel, musicApi], "image").map(c => c.id)).toEqual(["p1", "p2"]);
+  it("keeps analysis-only Everypixel out of the generation chain even when it is enabled", () => {
+    expect(mediaChain([workersAi, everypixel, musicApi], "image").map(c => c.id)).toEqual(["p1"]);
     expect(mediaChain([workersAi, everypixel, musicApi], "music").map(c => c.id)).toEqual(["p3"]);
+    expect(mediaChain([everypixel], "video")).toEqual([]);
   });
 });

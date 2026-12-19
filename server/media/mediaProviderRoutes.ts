@@ -8,6 +8,7 @@ import { addProviderKey } from "../providerKeys";
 import { adapterFor, generateMedia, MEDIA_ADAPTERS, MEDIA_KINDS, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { testMediaConnection } from "./mediaTest";
 import { runMediaJob } from "./mediaRunner";
+import { mediaProviderStatus } from "./mediaProviderStatus";
 import { isAdminRole } from "../lib/roles";
 
 const isKind = (value: unknown): value is MediaKind => typeof value === "string" && (MEDIA_KINDS as string[]).includes(value);
@@ -26,10 +27,18 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
       .order("created_at", { ascending: true })
       .limit(100);
     if (error) return c.json({ error: "MEDIA_PROVIDERS_READ_FAILED" }, 502);
+    const { data: models } = await auth.client
+      .from("ai_models")
+      .select("provider_connection_id,category")
+      .eq("enabled", true)
+      .limit(2_000);
+    const readyModels = (models ?? []) as Array<{ provider_connection_id: string; category: string | null }>;
     const providers = (data ?? []).map(row => {
       const metadata = (row.metadata ?? {}) as Record<string, unknown>;
       const adapter = adapterFor({ ...row, metadata });
       const kinds = Array.isArray(metadata.media_kinds) ? metadata.media_kinds : adapter.kinds;
+      const hasReadyModel = readyModels.some(model => model.provider_connection_id === row.id && kinds.includes(String(model.category)));
+      const status = mediaProviderStatus({ ...row, metadata } as MediaConnection, { hasReadyModel });
       return {
         id: row.id,
         providerName: row.provider_name,
@@ -44,6 +53,8 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
         kinds,
         order: Number(metadata.media_order ?? 100),
         isMedia: metadata.media === true || adapter.id !== "generic",
+        ineffective: status.ineffective,
+        ineffectiveReason: status.ineffectiveReason,
       };
     }).filter(row => row.isMedia);
     return c.json({ providers, adapters: MEDIA_ADAPTERS.map(a => ({ id: a.id, label: a.label, kinds: a.kinds })), kinds: MEDIA_KINDS });
@@ -102,9 +113,18 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "INVALID_PROVIDER" }, 400);
     const body = await readBody(c);
+    const { data: existing } = await auth.client
+      .from("provider_connections")
+      .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata,last_error")
+      .eq("id", id).maybeSingle();
+    if (!existing) return c.json({ error: "PROVIDER_NOT_FOUND" }, 404);
+    const status = mediaProviderStatus(existing as MediaConnection);
+    if (body?.enabled === true && status.ineffective) {
+      return c.json({ error: "MEDIA_PROVIDER_INEFFECTIVE", detail: status.ineffectiveReason }, 409);
+    }
     const patch: Record<string, unknown> = {};
     if (typeof body?.enabled === "boolean") patch.enabled = body.enabled;
-    if (typeof body?.order === "number") patch.metadata = { media_order: Math.round(body.order) };
+    if (typeof body?.order === "number") patch.metadata = { ...((existing.metadata ?? {}) as Record<string, unknown>), media_order: Math.round(body.order) };
     if (Object.keys(patch).length === 0) return c.json({ error: "NO_CHANGES" }, 400);
     const { error } = await auth.client.from("provider_connections").update(patch).eq("id", id);
     if (error) return c.json({ error: "MEDIA_PROVIDER_SAVE_FAILED" }, 502);
@@ -127,6 +147,31 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
       .maybeSingle();
     if (!connection) return c.json({ error: "PROVIDER_NOT_FOUND" }, 404);
     const result = await testMediaConnection(svc, connection as MediaConnection, kind);
+    const adapter = adapterFor(connection as MediaConnection);
+    const update: Record<string, unknown> = {
+      health_status: result.ok ? "healthy" : "error",
+      last_tested_at: new Date().toISOString(),
+      last_error: result.ok ? null : result.detail.slice(0, 300),
+    };
+    // Media-only adapters that fail their real generation test are switched off and marked so the
+    // owner panel never shows them green and the media chain does not try them again.
+    if (!result.ok && ["everypixel", "musicapi"].includes(adapter.id)) {
+      update.enabled = false;
+      update.metadata = {
+        ...((connection.metadata ?? {}) as Record<string, unknown>),
+        ineffective: true,
+        ineffectiveReason: `تست واقعی ناموفق بود: ${result.detail}`,
+      };
+    }
+    if (adapter.generation === false) {
+      update.enabled = false;
+      update.metadata = {
+        ...((connection.metadata ?? {}) as Record<string, unknown>),
+        ineffective: true,
+        ineffectiveReason: "این ارائه‌دهنده فقط تحلیل تصویر انجام می‌دهد و خروجی نمی‌سازد؛ از زنجیرهٔ رسانه بیرون است.",
+      };
+    }
+    await svc.from("provider_connections").update(update).eq("id", id);
     await auth.client.from("audit_logs").insert({
       actor_id: auth.user.id,
       action: "admin.media_provider.test",

@@ -23,6 +23,8 @@ export type ProviderRow = {
   lastTestedAt: string | null;
   keyConfigured: boolean;
   memberVisible: boolean;
+  ineffective?: boolean;
+  ineffectiveReason?: string | null;
 };
 
 export type ProviderSortKey = "providerName" | "healthStatus" | "lastTestedAt";
@@ -107,7 +109,17 @@ export function ProviderTable({
                 </div>
               </td>
               <td className="provider-status-cell">
-                <HealthBadge status={p.healthStatus} />
+                {p.ineffective ? (
+                  <span
+                    className="provider-health-badge"
+                    style={{ fontSize: 11, padding: "3px 9px", borderRadius: "var(--sk-radius-pill)", background: "var(--sk-error)22", color: "var(--sk-error)", fontWeight: 600, whiteSpace: "nowrap" }}
+                  >
+                    {t("ناکارآمد", "Ineffective", "Etkisiz")}
+                  </span>
+                ) : (
+                  <HealthBadge status={p.healthStatus} />
+                )}
+                {p.ineffective && p.ineffectiveReason && <div className="provider-error" title={p.ineffectiveReason}>{p.ineffectiveReason}</div>}
                 {p.lastError && <div className="provider-error" title={p.lastError}>{p.lastError}</div>}
               </td>
               <td className="provider-tested-cell">

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
 import { cloudflareAccountBase, isCloudflareAi } from "../providers/modelList";
+import { isUsableMediaModel } from "./mediaModels";
 
 export type MediaKind = "image" | "video" | "music" | "voice";
 export const MEDIA_KINDS: MediaKind[] = ["image", "video", "music", "voice"];
@@ -64,6 +65,8 @@ export type MediaAdapter = {
   parse(payload: unknown, kind: MediaKind): MediaOutput[];
   /** True when the adapter can edit a photo with reference images (image-to-image). */
   supportsEdit?: boolean;
+  /** False for analysis-only providers (Everypixel); they never enter a generation chain. */
+  generation?: boolean;
   /** For providers that answer with a task id (video, music): create, poll, then return the file. */
   run?(ctx: MediaRunContext): Promise<MediaOutput[]>;
 };
@@ -79,8 +82,9 @@ function openAiEditRequest(input: MediaBuildInput, baseEndpoint: string): MediaR
       ? `${base}/images/edits`
       : `${base}/v1/images/edits`;
   const parsed = normalizeSpec(input.spec);
+  const editModel = input.model && !isUsableImageModel(input.model) ? "gpt-image-1" : input.model || "gpt-image-1";
   const form = new FormData();
-  form.append("model", input.model || "gpt-image-1");
+  form.append("model", editModel);
   form.append("prompt", input.prompt);
   form.append("n", "1");
   form.append("size", openAiImageSize(parsed));
@@ -161,6 +165,11 @@ export function zhipuVideoSize(spec: MediaSpec): string {
 
 const normalizeBase = (endpoint: string) => endpoint.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
 
+/** True when a catalog key can really draw an image (not a chat/audio model). */
+function isUsableImageModel(model: string | null | undefined): boolean {
+  return Boolean(model) && isUsableMediaModel("image", { provider_connection_id: null, catalog_key: String(model) });
+}
+
 /** Some panels store the full path already; both forms work. */
 function joinPath(base: string, path: string, suffix: string): string {
   if (base.endsWith(suffix)) return base;
@@ -211,6 +220,9 @@ const openAiImages: MediaAdapter = {
   build: (input) => {
     const { endpoint, model, apiKey, prompt, spec, edit } = input;
     if (edit) return openAiEditRequest(input, endpoint);
+    // A chat default model (for example gpt-4o) must never be sent to an image endpoint: it returns 400.
+    if (model && !isUsableImageModel(model)) return null;
+    const chosen = model || "gpt-image-1";
     const parsed = normalizeSpec(spec);
     const base = normalizeBase(endpoint);
     const url = /\/images\/generations$/.test(base) ? base : base.endsWith("/v1") ? `${base}/images/generations` : `${base}/v1/images/generations`;
@@ -219,13 +231,13 @@ const openAiImages: MediaAdapter = {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: model || "gpt-image-1",
+        model: chosen,
         prompt,
         n: 1,
         size: openAiImageSize(parsed),
         ...(parsed.format === "png" || parsed.format === "jpeg" || parsed.format === "webp" ? { output_format: parsed.format } : {}),
-        // Ask for bytes, so the panel does not depend on a link that may expire.
-        response_format: "b64_json",
+        // DALL-E accepts response_format; GPT Image models always return base64 and reject the parameter.
+        ...(/^dall-e/i.test(chosen) ? { response_format: "b64_json" } : {}),
       }),
     };
   },
@@ -234,6 +246,9 @@ const openAiImages: MediaAdapter = {
     const first = record.data?.[0];
     if (typeof first?.b64_json === "string" && first.b64_json.length > 100) {
       return [{ kind, bytes: base64Bytes(first.b64_json), mimeType: "image/png", extension: "png" }];
+    }
+    if (typeof first?.url === "string" && /^https?:\/\//i.test(first.url)) {
+      return [{ kind, bytes: new TextEncoder().encode(JSON.stringify({ url: first.url })), mimeType: "application/json", extension: "json" }];
     }
     return [];
   },
@@ -248,8 +263,10 @@ const geminiImages: MediaAdapter = {
   supportsEdit: true,
   build: (input) => {
     const { endpoint, model, apiKey, prompt, spec, edit, referenceImages } = input;
+    if (model && !isUsableImageModel(model)) return null;
     const parsed = normalizeSpec(spec);
-    const base = normalizeBase(endpoint);
+    // The connection may store the OpenAI-compatible endpoint (.../v1beta/openai); native generateContent lives under /v1beta.
+    const base = normalizeBase(endpoint).replace(/\/openai$/i, "");
     const chosen = (model || "gemini-2.5-flash-image").replace(/^models\//, "");
     const url = `${base}/models/${chosen}:generateContent`;
     const refs = edit ? (referenceImages ?? []).filter(ref => ref.base64) : [];
@@ -350,6 +367,7 @@ const everypixel: MediaAdapter = {
   id: "everypixel",
   label: "Everypixel",
   kinds: ["video", "image"],
+  generation: false,
   matches: connection => /everypixel/i.test(`${connection.provider_name ?? ""} ${connection.display_name ?? ""} ${connection.endpoint ?? ""}`),
   build: ({ endpoint, apiKey, prompt }) => {
     const base = normalizeBase(endpoint);
@@ -452,6 +470,7 @@ const generic: MediaAdapter = {
   build: (input) => {
     if (input.edit) return openAiEditRequest(input, input.endpoint);
     const { endpoint, model, apiKey, prompt, kind, spec } = input;
+    if (kind === "image" && model && !isUsableImageModel(model)) return null;
     const parsed = normalizeSpec(spec);
     const base = normalizeBase(endpoint);
     const path = kind === "image" ? "/v1/images/generations" : kind === "video" ? "/v1/videos/generations" : "/v1/audio/generations";
@@ -502,6 +521,8 @@ export type MediaConnection = {
   default_model: string | null;
   enabled: boolean | null;
   metadata: Record<string, unknown> | null;
+  last_error?: string | null;
+  health_status?: string | null;
 };
 
 /** Connections that can serve this kind, in the owner's order (metadata.media_order, then creation). */
@@ -522,6 +543,7 @@ export function mediaChain(connections: MediaConnection[], kind: MediaKind, opti
           ? (metadata.media === true ? MEDIA_KINDS : [])
           : adapter.kinds;
       if (!declared.includes(kind)) return false;
+      if (adapter.generation === false) return false;
       if (options.edit) return kind === "image" && adapter.supportsEdit === true;
       return true;
     })

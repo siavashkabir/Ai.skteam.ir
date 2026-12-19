@@ -14,6 +14,9 @@ import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { listProviderModels } from "./providers/modelList";
 import { ROUTING_CATEGORIES, normalizeCategory, type RoutingCategory } from "./lib/categories";
 import { notifyMember } from "./push/notifyMember";
+import { adapterFor, type MediaConnection, type MediaKind } from "./media/mediaProviders";
+import { mediaProviderStatus } from "./media/mediaProviderStatus";
+import { mediaReadiness } from "./media/mediaReadiness";
 
 const BUILTIN_PROVIDERS = [
   "Cloudflare", "DeepSeek", "Gemini", "Groq", "HuggingFace", "Mistral", "OpenRouter", "SambaNova", "xAI/Grok", "Apinex",
@@ -43,7 +46,7 @@ function configuredProvider() {
 
 function text(value: unknown, fallback = "") { return typeof value === "string" ? value.trim() : fallback; }
 function safeLimit(value: unknown) { const number = Number(value); return Number.isSafeInteger(number) && number >= 0 ? number : null; }
-function publicProvider(row: Record<string, unknown>, counts?: KeyCounts) {
+function publicProvider(row: Record<string, unknown>, counts?: KeyCounts, media?: { ineffective: boolean; ineffectiveReason: string | null }) {
   const keys = counts?.get(row.id as string);
   return {
     id: row.id, providerName: row.provider_name, displayName: row.display_name, endpoint: row.endpoint,
@@ -53,6 +56,42 @@ function publicProvider(row: Record<string, unknown>, counts?: KeyCounts) {
     keyConfigured: (keys?.total ?? 0) > 0 || Boolean(row.secret_ref), keyCount: keys?.total ?? 0, activeKeyCount: keys?.active ?? 0, metadata: row.metadata ?? {},
     // false = "فقط مدیر". The panel warns when this is true but no key is healthy.
     memberVisible: row.member_visible === true,
+    ineffective: media?.ineffective === true,
+    ineffectiveReason: media?.ineffectiveReason ?? null,
+  };
+}
+
+/** Media-only providers get an honest badge; ordinary chat providers are left untouched. */
+function mediaStatusFor(row: Record<string, unknown>, readyModels: Array<{ provider_connection_id: string; category: string | null }>) {
+  const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+  if (metadata.media !== true) return undefined;
+  const connection = { ...row, metadata } as unknown as MediaConnection;
+  const adapter = adapterFor(connection);
+  const hasReadyModel = readyModels.some(model => model.provider_connection_id === row.id && adapter.kinds.includes(String(model.category) as MediaKind));
+  return mediaProviderStatus(connection, { hasReadyModel });
+}
+
+async function effectiveMediaSettings(base: Record<string, unknown> | null) {
+  const svc = createServiceRoleClient();
+  const [image, music, voice] = svc
+    ? await Promise.all([
+        mediaReadiness(svc, "image", { allowAllProviders: true }),
+        mediaReadiness(svc, "music", { allowAllProviders: true }),
+        mediaReadiness(svc, "voice", { allowAllProviders: true }),
+      ])
+    : [null, null, null];
+  const row = base ?? {
+    id: true, music_provider: null, voice_provider: null, image_provider: null, enabled: false,
+    voice_consent_required: true, voice_sample_bucket: "sk-private-files", updated_at: null,
+  };
+  return {
+    ...row,
+    // The live chain is the only truth: a stale row must never disagree with /api/media/ready.
+    image_provider: image?.ready ? image.provider : null,
+    music_provider: music?.ready ? music.provider : null,
+    voice_provider: voice?.ready ? voice.provider : null,
+    enabled: Boolean(image?.ready || music?.ready || voice?.ready),
+    readiness: { image, music, voice },
   };
 }
 
@@ -134,7 +173,9 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const { data, error } = await auth.client.from("provider_connections").select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").order("created_at", { ascending: true }).limit(100);
     if (error) return c.json({ error: "PROVIDERS_READ_FAILED" }, 502);
     const counts = await keyCounts(auth.client);
-    return c.json({ configured: Boolean(env.SK_AI_API_KEY?.trim() && env.SK_AI_BASE_URL?.trim() && env.SK_AI_MODEL?.trim()), ...configuredProvider(), providers: (data ?? []).map(row => publicProvider(row, counts)), supportedProviders: BUILTIN_PROVIDERS });
+    const { data: mediaModels } = await auth.client.from("ai_models").select("provider_connection_id,category").eq("enabled", true).limit(2_000);
+    const readyModels = (mediaModels ?? []) as Array<{ provider_connection_id: string; category: string | null }>;
+    return c.json({ configured: Boolean(env.SK_AI_API_KEY?.trim() && env.SK_AI_BASE_URL?.trim() && env.SK_AI_MODEL?.trim()), ...configuredProvider(), providers: (data ?? []).map(row => publicProvider(row, counts, mediaStatusFor(row, readyModels))), supportedProviders: BUILTIN_PROVIDERS });
   });
 
   app.get("/api/admin/providers", async c => {
@@ -142,7 +183,9 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const { data, error } = await auth.client.from("provider_connections").select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,member_visible,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").order("created_at", { ascending: true }).limit(100);
     if (error) return c.json({ error: "PROVIDERS_READ_FAILED" }, 502);
     const counts = await keyCounts(auth.client);
-    return c.json({ providers: (data ?? []).map(row => publicProvider(row, counts)), supportedProviders: BUILTIN_PROVIDERS });
+    const { data: mediaModels } = await auth.client.from("ai_models").select("provider_connection_id,category").eq("enabled", true).limit(2_000);
+    const readyModels = (mediaModels ?? []) as Array<{ provider_connection_id: string; category: string | null }>;
+    return c.json({ providers: (data ?? []).map(row => publicProvider(row, counts, mediaStatusFor(row, readyModels))), supportedProviders: BUILTIN_PROVIDERS });
   });
 
   app.post("/api/admin/providers", async c => {
@@ -360,7 +403,8 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const auth = await requireAdmin(c);
     const { data, error } = await auth.client.from("admin_media_settings").select("id,music_provider,voice_provider,image_provider,enabled,voice_consent_required,voice_sample_bucket,updated_at").eq("id", true).limit(1).maybeSingle();
     if (error) return c.json({ error: "MEDIA_SETTINGS_READ_FAILED" }, 502);
-    return c.json({ settings: data });
+    const settings = await effectiveMediaSettings((data ?? null) as Record<string, unknown> | null);
+    return c.json({ settings });
   });
 
   app.put("/api/admin/media-settings", async c => {
@@ -370,7 +414,8 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const { data, error } = await auth.client.from("admin_media_settings").upsert({ id: true, music_provider: typeof body.musicProvider === "string" ? body.musicProvider.trim() || null : null, voice_provider: typeof body.voiceProvider === "string" ? body.voiceProvider.trim() || null : null, image_provider: typeof body.imageProvider === "string" ? body.imageProvider.trim() || null : null, enabled: body.enabled === true, voice_consent_required: body.voiceConsentRequired !== false, voice_sample_bucket: "sk-private-files", updated_by: auth.user.id, updated_at: new Date().toISOString() }).select("id,music_provider,voice_provider,image_provider,enabled,voice_consent_required,voice_sample_bucket,updated_at").limit(1).single();
     if (error || !data) return c.json({ error: "MEDIA_SETTINGS_SAVE_FAILED" }, 502);
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.media_settings.update", metadata: { enabled: data.enabled } });
-    return c.json({ settings: data });
+    const settings = await effectiveMediaSettings(data as Record<string, unknown>);
+    return c.json({ settings });
   });
 
   /**

@@ -17,7 +17,7 @@ type Report = {
 
 const STATUS_TEXT: Record<Status, string> = { ok: "سالم", warn: "هشدار", fail: "خراب" };
 type Tab = "issues" | "fail" | "all";
-type MediaCheck = { kind: "image" | "video"; state: "ok" | "no_key" | "no_provider" | "no_model" | "error"; detailFa: string; provider?: string | null; latencyMs: number };
+type MediaCheck = { kind: "image" | "video" | "music"; state: "ok" | "no_key" | "no_provider" | "no_model" | "error"; detailFa: string; provider?: string | null; latencyMs: number };
 type MediaReport = { state: string; detailFa: string; checkedAt: string; kinds: MediaCheck[] };
 
 /** One page that tests the panel for the owner: routes, tables, reads, keys and numbers. */
@@ -143,12 +143,12 @@ export default function AdminHealth() {
 
       <div className="admin-panel media-health-panel">
         <div className="card-title-row">
-          <div><span className="eyebrow">تست واقعی رسانه</span><h2>ساخت عکس و ویدیو</h2></div>
+          <div><span className="eyebrow">تست واقعی رسانه</span><h2>ساخت عکس، ویدیو و صدا</h2></div>
           <button className="sk-primary" onClick={() => void checkMedia(true)} disabled={mediaBusy}>
             <RefreshCw size={15} className={mediaBusy ? "spin" : ""} />{mediaBusy ? "در حال ساخت یک فایل واقعی…" : "تست واقعی دوباره"}
           </button>
         </div>
-        <p className="panel-lead">این تست یک عکس کوچک و یک ویدیوی کوتاه واقعی می‌خواهد. فقط وقتی فایل برگردد سبز می‌شود؛ نبودن کلید، «بدون کلید» است نه سبز.</p>
+        <p className="panel-lead">این تست یک عکس کوچک، یک ویدیوی کوتاه و یک قطعهٔ صوتی واقعی می‌خواهد. فقط وقتی فایل برگردد سبز می‌شود؛ نبودن کلید یا مدل، «بدون کلید» یا «بدون مدل» است نه سبز.</p>
         {!media && <div className="sk-empty">هنوز تستی اجرا نشده است.</div>}
         {media && (
           <div className="health-list">
@@ -156,7 +156,7 @@ export default function AdminHealth() {
               <div className={`health-item is-${item.state === "ok" ? "ok" : "fail"}`} key={item.kind}>
                 <span className="health-dot" aria-hidden="true" />
                 <div>
-                  <strong>{item.kind === "image" ? "عکس" : "ویدیو"}{item.provider ? ` · ${item.provider}` : ""}</strong>
+                  <strong>{item.kind === "image" ? "عکس" : item.kind === "video" ? "ویدیو" : "صدا"}{item.provider ? ` · ${item.provider}` : ""}</strong>
                   <small dir="auto">{item.detailFa}</small>
                 </div>
                 <span className={`status-pill status-${item.state === "ok" ? "ready" : "disabled"}`}>

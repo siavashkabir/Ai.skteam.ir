@@ -4,8 +4,9 @@ import type { AppEnv } from "../env";
 import { env } from "../env";
 import { allow, isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
-import { adapterFor, generateMedia, mediaChain, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
-import { effectiveMediaModel, pickMediaModels, hasReadyMediaModel, type MediaModelRow } from "./mediaModels";
+import { generateMedia, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
+import { pickMediaModels, type MediaModelRow } from "./mediaModels";
+import { mediaReadiness } from "./mediaReadiness";
 import { runMediaJob } from "./mediaRunner";
 import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
 import { requireAdmin } from "../lib/api";
@@ -48,38 +49,10 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       const edit = await imageEditReadiness(svc, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
       return c.json(edit);
     }
-    const { data: connections } = await svc
-      .from("provider_connections")
-      .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
-      .eq("enabled", true)
-      .limit(100);
     // The cost module names kinds "image.generate"; the adapter chain uses the short name.
     const shortKind = kind.split(".")[0] as MediaKind;
-    // A member may only see a provider the owner marked as visible for members.
-    const visible = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean | null }>).filter(row => privileged || row.member_visible === true);
-    const chain = mediaChain(visible, shortKind);
-    if (chain.length === 0) return c.json({ ready: false, reason: "NO_MEDIA_PROVIDER", hint: privileged ? "هیچ ارائه‌دهنده‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن." : "هیچ ارائه‌دهنده‌ای برای اعضا فعال نیست. به مدیر بگو ارائه‌دهنده را برای اعضا روشن کند." });
-    const { data: models } = await svc
-      .from("ai_models")
-      .select("provider_connection_id,catalog_key,category,enabled,availability_status")
-      .in("provider_connection_id", chain.map(item => item.id))
-      .eq("enabled", true)
-      .limit(2_000);
-    const chosen = pickMediaModels(shortKind, (models ?? []) as MediaModelRow[]);
-    if (!hasReadyMediaModel(shortKind, (models ?? []) as MediaModelRow[])) {
-      return c.json({ ready: false, reason: "NO_MEDIA_MODEL", hint: `مدل ${kind === "image.generate" ? "تصویر" : "رسانه"} آماده‌ای روشن نیست. در فهرست مدل‌ها یکی را روشن کن.` });
-    }
-    const { data: keys } = await svc
-      .from("ai_provider_keys")
-      .select("provider_connection_id,status")
-      .in("provider_connection_id", chain.map(item => item.id))
-      .eq("status", "active")
-      .limit(500);
-    if ((keys ?? []).length === 0) return c.json({ ready: false, reason: "NO_MEDIA_KEY", hint: "کلید فعالی برای ارائه‌دهنده‌های رسانه ذخیره نشده است." });
-    const provider = chain.find(item => chosen[item.id]) ?? chain[0];
-    const adapter = provider ? adapterFor(provider) : null;
-    const model = provider ? effectiveMediaModel(shortKind, chosen[provider.id], provider.default_model, adapter?.id) : null;
-    return c.json({ ready: true, reason: null, provider: provider?.display_name ?? provider?.provider_name ?? null, model });
+    const readiness = await mediaReadiness(svc, shortKind, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
+    return c.json(readiness);
   });
   // Real media health: one small image and one small video request. Green only when a file returns.
   app.get("/api/health/media", async (c) => {
