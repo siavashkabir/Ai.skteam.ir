@@ -1,0 +1,71 @@
+name: android
+
+# Builds the debug-signed SK Team WebView APK on every push to main (and on demand).
+# The APK is uploaded as a workflow artifact and to the fixed release tag "android-latest",
+# so the download link never changes:
+#   https://github.com/siavashkabir/Ai.skteam.ir/releases/download/android-latest/sk-team-android.apk
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle -p android assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist-android
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist-android/sk-team-android.apk
+          ls -lh dist-android/sk-team-android.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sk-team-android-debug
+          path: dist-android/sk-team-android.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish APK to fixed GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release upload android-latest dist-android/sk-team-android.apk --clobber
+            gh release edit android-latest --title "SK Team Android (آخرین نسخه)" --latest
+          else
+            gh release create android-latest dist-android/sk-team-android.apk \
+              --title "SK Team Android (آخرین نسخه)" \
+              --notes "اپلیکیشن اندروید SK Team (نسخهٔ WebView با امضای debug). این فایل روی هر push به main دوباره ساخته و جایگزین می‌شود. نصب: فایل APK را روی گوشی اندروید باز کن و اجازهٔ نصب از منبع ناشناس را بده." \
+              --latest
+          fi

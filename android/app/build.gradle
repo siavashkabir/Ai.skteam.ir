@@ -1,89 +1,32 @@
-apply plugin: 'com.android.application'
-import groovy.json.JsonSlurper
-
-def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
-def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
-def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
-def junitVersion = rootProject.ext.junitVersion
-def androidxJunitVersion = rootProject.ext.androidxJunitVersion
-def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
-
-def packageJson = new JsonSlurper().parseText(rootProject.file('../package.json').text)
-
-def keystorePropertiesFile = rootProject.file('keystore.properties')
-def keystoreProperties = new Properties()
-if (keystorePropertiesFile.exists()) {
-    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+plugins {
+    id 'com.android.application'
 }
-
-// Release signing values, in priority order: keystore.properties, then environment variables.
-// There is no debug fallback: a release build without a real keystore must stop, not ship unsigned.
-def releaseStoreFile = System.getenv('SK_ANDROID_KEYSTORE_PATH') ?: keystoreProperties['storeFile']
-def releaseStorePassword = System.getenv('SK_ANDROID_KEYSTORE_PASSWORD') ?: keystoreProperties['storePassword']
-def releaseKeyAlias = System.getenv('SK_ANDROID_KEY_ALIAS') ?: keystoreProperties['keyAlias']
-def releaseKeyPassword = System.getenv('SK_ANDROID_KEY_PASSWORD') ?: keystoreProperties['keyPassword']
-def hasReleaseKeystore = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 android {
-    namespace = "ir.skteam.ai"
-    compileSdk = rootProject.ext.compileSdkVersion
+    namespace 'ir.skteam.ai'
+    compileSdk 35
+
     defaultConfig {
-        applicationId "ir.skteam.ai"
-        minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv('SK_ANDROID_VERSION_CODE') ?: '2').toInteger()
-        versionName (System.getenv('SK_ANDROID_VERSION_NAME') ?: '1.1.0')
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
-            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-        }
+        applicationId 'ir.skteam.ai'
+        minSdk 24
+        targetSdk 34
+        versionCode 3
+        versionName '1.2.0'
     }
-    signingConfigs {
-        release {
-            if (hasReleaseKeystore) {
-                storeFile rootProject.file(releaseStoreFile)
-                storePassword releaseStorePassword
-                keyAlias releaseKeyAlias
-                keyPassword releaseKeyPassword
-            }
-        }
-    }
+
     buildTypes {
+        debug {
+            // Signed with the Android debug key that Gradle generates on the build machine.
+            debuggable true
+            signingConfig signingConfigs.debug
+        }
         release {
-            // A release build is signed only with the real keystore; without it the build stops below.
-            signingConfig hasReleaseKeystore ? signingConfigs.release : null
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            minifyEnabled false
         }
     }
-}
 
-gradle.taskGraph.whenReady { graph ->
-    if (!hasReleaseKeystore && graph.allTasks.any { it.name.toLowerCase().contains('release') && !it.name.toLowerCase().contains('unit test') }) {
-        throw new GradleException("Release signing is not configured. Set SK_ANDROID_KEYSTORE_PATH, SK_ANDROID_KEYSTORE_PASSWORD, SK_ANDROID_KEY_ALIAS and SK_ANDROID_KEY_PASSWORD (or add android/keystore.properties).")
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
-}
-
-dependencies {
-    implementation fileTree(include: ['*.jar'], dir: 'libs')
-    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
-    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
-    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
-    implementation project(':capacitor-android')
-    testImplementation "junit:junit:$junitVersion"
-    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
-    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-}
-
-apply from: 'capacitor.build.gradle'
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }

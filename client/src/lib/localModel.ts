@@ -262,7 +262,8 @@ type ProgressCallback = (percent: number, text: string) => void;
 export async function registerModelCacheWorker(): Promise<void> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
   try {
-    await navigator.serviceWorker.register("/model-cache-sw.js");
+    // The main worker imports model-cache-sw.js, so local models keep the app shell offline too.
+    await navigator.serviceWorker.register("/sw.js");
     await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(resolve, 3000))]);
     // The worker claims the page on activate; wait briefly so WebLLM's first fetch is served locally.
     for (let i = 0; i < 20 && !navigator.serviceWorker.controller; i += 1) {

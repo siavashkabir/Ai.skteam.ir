@@ -16,6 +16,7 @@ import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import RobotAvatar from "./components/chat/RobotAvatar";
 import BrandTypeLine from "./components/ui/BrandTypeLine";
 import OfflineGate from "./components/system/OfflineGate";
+import InstallPrompt from "./components/system/InstallPrompt";
 import SharedConversation from "./pages/SharedConversation";
 
 // NOTE: About pages
@@ -56,6 +57,7 @@ function App() {
           <OfflineGate>
             <AuthGate />
           </OfflineGate>
+          <InstallPrompt />
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

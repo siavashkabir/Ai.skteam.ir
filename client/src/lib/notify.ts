@@ -81,7 +81,8 @@ export async function enableWebPush(deviceId: string): Promise<PushSetupResult> 
   const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (permission !== "granted") return { ok: false, message: "اجازهٔ اعلان داده نشد. از تنظیمات مرورگر اجازه بده." };
   try {
-    const registration = await navigator.serviceWorker.register("/push-sw.js");
+    // The main worker imports push-sw.js, so push never replaces the app-shell worker.
+    const registration = await navigator.serviceWorker.register("/sw.js");
     const existing = await registration.pushManager.getSubscription();
     const subscription = existing ?? await registration.pushManager.subscribe({
       userVisibleOnly: true,

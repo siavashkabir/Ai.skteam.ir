@@ -2003,3 +2003,14 @@ html, body { max-width: 100%; overflow-x: clip; }
 @keyframes role-loading-spin { to { transform: rotate(360deg); } }
 .unrestricted-badge.is-ineffective { background: rgba(239,68,68,.16); color: #fca5a5; border-color: rgba(239,68,68,.35); }
 .unrestricted-ineffective { color: #fca5a5; }
+
+/* PWA install guide: shown only after the browser fires beforeinstallprompt. */
+.install-guide { position: fixed; inset-inline: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 1200; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px; border-radius: 18px; border: 1px solid rgba(66, 220, 255, .32); background: rgba(10, 18, 27, .96); color: #f4f8ff; box-shadow: 0 18px 50px rgba(0, 0, 0, .5); backdrop-filter: blur(16px); direction: rtl; }
+.install-guide-icon { width: 48px; height: 48px; border-radius: 12px; flex: 0 0 auto; }
+.install-guide-copy { flex: 1 1 190px; min-width: 0; }
+.install-guide-copy strong { display: block; font-size: 14px; margin-bottom: 4px; }
+.install-guide-copy p { margin: 0; color: #c5e0ed; font-size: 12px; line-height: 1.8; }
+.install-guide-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.install-guide-accept { border: 0; border-radius: 10px; padding: 9px 18px; background: linear-gradient(135deg, #22d3ee, #3b82f6); color: #04121a; font-weight: 800; cursor: pointer; }
+.install-guide-dismiss { border: 1px solid rgba(148, 163, 184, .3); border-radius: 10px; padding: 9px 14px; background: transparent; color: #c5e0ed; cursor: pointer; }
+@media (max-width: 420px) { .install-guide-actions { width: 100%; } .install-guide-actions button { flex: 1; } }
