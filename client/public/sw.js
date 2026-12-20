@@ -7,7 +7,8 @@
  */
 const SHELL_CACHE = "sk-team-shell-v1";
 const SHELL_URL = "/";
-const OFFLINE_URL = "/offline.html";
+// Cloudflare Assets serves offline.html at the clean URL /offline (the .html URL redirects).
+const OFFLINE_URL = "/offline";
 const PRECACHE = [
   OFFLINE_URL,
   "/manifest.webmanifest",

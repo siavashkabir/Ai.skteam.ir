@@ -58,7 +58,7 @@ describe("PWA manifest, icons and service worker", () => {
   it("has an app-shell service worker with offline fallback and keeps push and model cache handlers", () => {
     const sw = readFileSync(path.join(publicDir, "sw.js"), "utf8");
     expect(sw).toContain("const SHELL_CACHE =");
-    expect(sw).toContain('const OFFLINE_URL = "/offline.html"');
+    expect(sw).toContain('const OFFLINE_URL = "/offline"');
     expect(sw).toContain('const SHELL_URL = "/"');
     expect(sw).toContain('importScripts("/push-sw.js")');
     expect(sw).toContain('importScripts("/model-cache-sw.js")');
