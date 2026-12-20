@@ -8,7 +8,7 @@ import {
 } from "../integrations/github";
 import { executeAgent, type AgentStep } from "./agent";
 import { loadFiles, pickFiles } from "./filePick";
-import { approvalRequired, deleteFileGate, dispatchRun, ensureRunWorkflow, getRun } from "./githubRunner";
+import { approvalRequired, deleteFileGate, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun } from "./githubRunner";
 import { AGENT_MODEL, askModel } from "./model";
 
 const integrationAad = (id: string, ownerId: string, workspaceId: string, provider: string) =>
@@ -43,7 +43,7 @@ async function runTestsInRepo(token: string, repo: string, branch: string): Prom
   const workflow = await ensureRunWorkflow(fetch, token, repo);
   if (!workflow.ok) return { status: "unknown", detail: workflow.message };
   const dispatched = await dispatchRun(fetch, token, repo, "npm test --if-present", branch);
-  if (!dispatched.ok) return { status: "unknown", detail: dispatched.message };
+  if (!dispatched.ok) return { status: "unknown", detail: dispatchFailure(dispatched, branch).detail };
   let runId: number | null = null;
   for (let attempt = 0; attempt < 4 && !runId; attempt += 1) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
