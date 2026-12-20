@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASSISTANT_IDENTITY, CAPABILITIES_PROMPT, OWNER_IDENTITY, composeSystemPrompt } from "./prompts";
+import { ASSISTANT_IDENTITY, CAPABILITIES_PROMPT, OWNER_IDENTITY, OWNER_PERSON, composeSystemPrompt } from "./prompts";
 import { ASSISTANT_DEFAULTS } from "./assistantDefaults";
 
 const OWNER_PROMPT = "تو نیلا هستی و همسر مالک پنل هستی. با لحن گرم و صمیمی جواب بده.";
@@ -23,6 +23,11 @@ describe("role system prompts", () => {
     expect(prompt).toContain(OWNER_PROMPT);
     expect(prompt).toContain("نیلا");
     expect(prompt).toContain(OWNER_IDENTITY);
+    expect(prompt).toContain(OWNER_PERSON);
+    // The owner is known by name, so "what is my name?" has the right answer.
+    expect(prompt).toContain("سیاوش");
+    expect(prompt).toContain("Siavash");
+    expect(prompt).toContain("اگر مالک نام خودش را پرسید، پاسخ درست «سیاوش» است");
     // No fixed panel identity, no company name, no capabilities text and no rewrite to SK Team.
     expect(prompt).not.toContain(ASSISTANT_IDENTITY);
     expect(prompt).not.toContain(CAPABILITIES_PROMPT);

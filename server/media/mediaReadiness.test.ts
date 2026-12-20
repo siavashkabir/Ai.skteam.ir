@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mediaReadiness } from "./mediaReadiness";
+import { mediaReadiness, parseMediaReadyKind } from "./mediaReadiness";
 
 type Data = { connections?: Array<Record<string, unknown>>; models?: Array<Record<string, unknown>>; keys?: Array<Record<string, unknown>> };
 
@@ -66,5 +66,30 @@ describe("media readiness is the single truth for media settings and /api/media/
     expect(ready.ready).toBe(false);
     expect(ready.reason).toBe("NO_MEDIA_MODEL");
     expect(ready.hint).toContain("موسیقی");
+  });
+
+  it("accepts the voice key the voice section sends", () => {
+    expect(parseMediaReadyKind("voice")).toBe("voice");
+    expect(parseMediaReadyKind("voice.generate")).toBe("voice");
+    expect(parseMediaReadyKind("video")).toBe("video");
+    expect(parseMediaReadyKind("music.generate")).toBe("music");
+    expect(parseMediaReadyKind("image.edit")).toBe("image.edit");
+    expect(parseMediaReadyKind("nope")).toBeNull();
+  });
+
+  it("gives a clear status for voice without a provider instead of a 400", async () => {
+    const ready = await mediaReadiness(fakeSvc({ connections: [], models: [], keys: [] }), "voice", { allowAllProviders: true });
+    expect(ready.ready).toBe(false);
+    expect(ready.reason).toBe("NO_MEDIA_PROVIDER");
+    expect(ready.hint).toContain("صدا");
+  });
+
+  it("gives clear status sentences for video and music with no provider", async () => {
+    const video = await mediaReadiness(fakeSvc({ connections: [], models: [], keys: [] }), "video", { allowAllProviders: true });
+    const music = await mediaReadiness(fakeSvc({ connections: [], models: [], keys: [] }), "music", { allowAllProviders: true });
+    expect(video).toMatchObject({ ready: false, reason: "NO_MEDIA_PROVIDER" });
+    expect(video.hint).toContain("ویدیو");
+    expect(music).toMatchObject({ ready: false, reason: "NO_MEDIA_PROVIDER" });
+    expect(music.hint).toContain("موسیقی");
   });
 });

@@ -59,11 +59,11 @@ export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: {
   const ids = rows.map(row => row.id);
   const { data: models } = await svc
     .from("ai_models")
-    .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+    .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
     .in("provider_connection_id", ids)
     .eq("enabled", true)
     .limit(2_000);
-  const chosen = pickMediaModels(kind, (models ?? []) as MediaModelRow[]);
+  const chosen = pickMediaModels(kind, (models ?? []) as MediaModelRow[], { edit: isEdit });
 
   await svc.from("media_jobs").update({ status: "running", started_at: new Date().toISOString(), progress: 10 }).eq("id", job.id);
   const result = await generateMedia(svc, {
@@ -112,7 +112,9 @@ export async function runMediaJob(svc: SupabaseClient, job: MediaJobRow, opts: {
     if (file.error) return fail("MEDIA_FILE_SAVE_FAILED", "عکس ویرایش شد ولی در فایل‌های عضو ثبت نشد.");
   }
 
-  await svc.from("media_jobs").update({ status: "succeeded", progress: 100, completed_at: new Date().toISOString(), error: null }).eq("id", job.id);
+  await svc.from("media_jobs").update({
+    status: "succeeded", progress: 100, completed_at: new Date().toISOString(), error: null, output_paths: [path],
+  }).eq("id", job.id);
   if (job.reservation_id) await svc.rpc("commit_credit_reservation", { p_reservation_id: job.reservation_id });
   await svc.rpc("append_media_job_event", {
     p_job_id: job.id,

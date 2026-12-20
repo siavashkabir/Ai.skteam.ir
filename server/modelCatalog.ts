@@ -4,6 +4,7 @@ import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { cacheInvalidate, usageSummary } from "./turso";
 import { ROUTING_CATEGORIES } from "./lib/categories";
 import { modelBilling } from "./lib/modelCost";
+import { isImageEditCapable } from "./media/mediaModels";
 
 /**
  * The six categories the owner can put a model in. A model may be in several at once.
@@ -73,6 +74,7 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 type CatalogModelRow = {
   id: string; catalog_key: string; category: string | null; enabled: boolean | null;
   visible_to_member: boolean | null; availability_status: string | null; provider_connection_id: string | null;
+  capabilities?: Record<string, unknown> | null;
   cost_per_1k_tokens: number | string | null; fixed_unit: string | null; fixed_unit_cost: number | string | null;
   free_daily_units: number | null;
   provider_connections?: { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null } | null;
@@ -86,7 +88,7 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
     const auth = await requireAdmin(c);
     const { data, error } = await auth.client
       .from("ai_models")
-      .select("id,catalog_key,category,enabled,visible_to_member,availability_status,provider_connection_id,cost_per_1k_tokens,fixed_unit,fixed_unit_cost,free_daily_units,provider_connections(provider_name,display_name,endpoint,metadata),ai_model_categories(category,sort_order,enabled,is_default),ai_model_daily_usage(day,units,requests,credits)")
+      .select("id,catalog_key,category,enabled,visible_to_member,availability_status,provider_connection_id,capabilities,cost_per_1k_tokens,fixed_unit,fixed_unit_cost,free_daily_units,provider_connections(provider_name,display_name,endpoint,metadata),ai_model_categories(category,sort_order,enabled,is_default),ai_model_daily_usage(day,units,requests,credits)")
       .order("catalog_key", { ascending: true })
       .limit(1000);
     if (error) return c.json({ error: "CATALOG_READ_FAILED" }, 502);
@@ -124,6 +126,10 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
         enabled: row.enabled === true,
         visibleToMember: row.visible_to_member === true,
         availability: row.availability_status ?? "unknown",
+        // Marked editable: the photo editor may use this model for an uploaded photo.
+        supportsImageEdit: isImageEditCapable({ provider_connection_id: row.provider_connection_id, catalog_key: row.catalog_key, category: row.category, capabilities: row.capabilities }),
+        ineffective: row.capabilities?.ineffective === true,
+        ineffectiveReason: typeof row.capabilities?.ineffectiveReason === "string" ? row.capabilities.ineffectiveReason : null,
         categories: (row.ai_model_categories ?? [])
           .filter(item => isCategory(item.category))
           .map(item => ({ category: item.category as ModelCategory, sortOrder: item.sort_order, enabled: item.enabled, isDefault: item.is_default })),

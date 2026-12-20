@@ -4,7 +4,7 @@ import { env } from "../env";
 import { isUuid, readBody, requireMember } from "../lib/api";
 import { decryptSecret } from "../providerSecrets";
 import {
-  commitGithubFile, createGithubPull, deleteGithubFile, readGithubFile, readGithubTree, splitRepo,
+  commitGithubFile, createGithubPull, deleteGithubFile, ensureGithubBranch, readGithubFile, readGithubTree, splitRepo,
 } from "../integrations/github";
 import { executeAgent, type AgentStep } from "./agent";
 import { loadFiles, pickFiles } from "./filePick";
@@ -97,7 +97,20 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
       let prUrl = "";
       let edits: unknown[] = [];
       try {
+        // A fresh working branch may not exist yet; create it from main before reading files.
+        const ensured = await ensureGithubBranch(fetch, token, repo, branch, "main");
+        if (!ensured.ok) {
+          await record({ key: "stop", title: "توقف", detail: `ساخت شاخهٔ ${branch} از main انجام نشد: ${ensured.message}`, status: "failed" });
+          throw new Error("BRANCH_CREATE_FAILED");
+        }
         const tree = await readGithubTree(fetch, token, repo, branch);
+        if (!tree.ok) {
+          // Fall back to main when the branch cannot be read; the branch itself was just checked above.
+          const fromMain = await readGithubTree(fetch, token, repo, "main");
+          if (!fromMain.ok) throw new Error(tree.message || "TREE_READ_FAILED");
+          tree.entries = fromMain.entries;
+          tree.truncated = fromMain.truncated;
+        }
         const result = await executeAgent({
           listFiles: async () => tree.entries,
           readFile: path => readGithubFile(fetch, token, repo, path, branch),
@@ -123,9 +136,11 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
         reason = result.reason;
         prUrl = result.prUrl;
         edits = result.edits;
-      } catch {
-        reason = "AGENT_ERROR";
-        await record({ key: "stop", title: "توقف", detail: "خطای غیرمنتظره در عامل.", status: "failed" });
+      } catch (error) {
+        reason = error instanceof Error && error.message === "BRANCH_CREATE_FAILED" ? "BRANCH_CREATE_FAILED" : "AGENT_ERROR";
+        if (reason === "AGENT_ERROR") {
+          await record({ key: "stop", title: "توقف", detail: "خطای غیرمنتظره در عامل.", status: "failed" });
+        }
       }
       await session.client.from("coding_agent_runs").update({
         status, reason, pr_url: prUrl || null, edits, updated_at: new Date().toISOString(),

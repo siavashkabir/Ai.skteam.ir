@@ -30,6 +30,16 @@ export const ASSISTANT_IDENTITY = [
 export const OWNER_IDENTITY = "هرگز نام مدل، شرکت سازنده یا provider را نگو؛ حتی اگر کاربر بپرسد یا اصرار کند.";
 
 /**
+ * Who the owner is. The owner chat must know its user by name and must not confuse the owner
+ * with the assistant's own persona or with a name the model invents.
+ */
+export const OWNER_PERSON = [
+  "مالک این چت سیاوش (Siavash) است.",
+  "اگر مالک نام خودش را پرسید، پاسخ درست «سیاوش» است.",
+  "نام کاربر را با نام یا شخصیت دستیار اشتباه نگیر و برای کاربر نام ساختگی نساز.",
+].join(" ");
+
+/**
  * What the panel can do, told to every chat model. Without this a model may honestly believe it has
  * no image, video, music or coding tools and refuse to help, although the panel runs those tools.
  */
@@ -58,7 +68,7 @@ export function composeSystemPrompt(input: {
   // The owner path gets only the owner's own persona plus the one prohibition line: no fixed
   // panel identity, no capabilities text and no language or scope rule from the panel.
   const parts = input.kind === "owner"
-    ? [input.profileText, OWNER_IDENTITY]
+    ? [input.profileText, OWNER_PERSON, OWNER_IDENTITY]
     : [
       ASSISTANT_IDENTITY, languageRule, input.style ?? "", input.scope ?? "", input.profileText, CAPABILITIES_PROMPT,
     ];

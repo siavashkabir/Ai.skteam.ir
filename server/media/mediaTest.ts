@@ -86,7 +86,7 @@ export async function testMediaConnection(
 
     const { data: modelRows } = await svc
       .from("ai_models")
-      .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+      .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
       .eq("provider_connection_id", connection.id)
       .eq("enabled", true)
       .limit(500);

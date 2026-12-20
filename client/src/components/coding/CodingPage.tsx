@@ -430,7 +430,11 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
 
   const startRun = async () => {
     const response = await authenticatedFetch("/api/coding/run", { method: "POST", body: JSON.stringify({ workspaceId, command, branch }) });
-    if (!response.ok) { setError("اجرا راه نیفتاد. ورک‌فلوی skteam-run را بررسی کن."); return; }
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as { detail?: string; error?: string };
+      setError(payload.detail ?? payload.error ?? "اجرا راه نیفتاد. ورک‌فلوی skteam-run را بررسی کن.");
+      return;
+    }
     const { run: created } = await response.json() as { run: Run };
     setRun(created);
     chooseTab("output");

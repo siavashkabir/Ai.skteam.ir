@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  approvalRequired, cancelRun, compareFiles, deleteFileGate, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
+  approvalRequired, cancelRun, compareFiles, deleteFileGate, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
   latestRun, zipStored,
 } from "./githubRunner";
 
@@ -52,13 +52,29 @@ describe("workflow setup", () => {
 });
 
 describe("dispatch and status", () => {
-  it("dispatches the command and branch", async () => {
+  it("dispatches from main and passes the working branch as an input", async () => {
     const { fetcher, calls } = fakeFetch(() => ({ status: 204 }));
     const result = await dispatchRun(fetcher, "t", REPO, "npm test", "feature/x");
     expect(result.ok).toBe(true);
     const body = JSON.parse(String(calls[0].init?.body));
-    expect(body.ref).toBe("feature/x");
+    // The workflow file lives on main; dispatching the new branch directly gave GitHub 404.
+    expect(body.ref).toBe("main");
     expect(body.inputs).toEqual({ command: "npm test", branch: "feature/x" });
+  });
+
+  it("explains the missing Actions permission in Persian", () => {
+    const failure = dispatchFailure({ status: 403, message: "Resource not accessible by personal access token" }, "skteam/work");
+    expect(failure.error).toBe("GITHUB_ACTIONS_PERMISSION");
+    expect(failure.status).toBe(403);
+    expect(failure.detail).toContain("Actions: Read and write");
+    expect(failure.detail).toContain("توکن");
+  });
+
+  it("explains a missing workflow or branch in Persian", () => {
+    const failure = dispatchFailure({ status: 404, message: "Not Found" }, "skteam/work");
+    expect(failure.error).toBe("DISPATCH_FAILED");
+    expect(failure.detail).toContain("skteam-run");
+    expect(failure.detail).toContain("skteam/work");
   });
 
   it("finds the newest run", async () => {

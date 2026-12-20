@@ -21,8 +21,9 @@ import { callOnce } from "./provider";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, logUsage } from "./turso";
 import { grantInviteReward } from "./lib/invite";
-import { attachmentContext, imageAttachmentIds } from "./lib/attachments";
-import { isVisionCapable, orderVisionFirst } from "./lib/vision";
+import { attachmentBundle, imageAttachmentIds } from "./lib/attachments";
+import { buildVisionChain, isVisionCapable, MODEL_CANNOT_READ_IMAGE_FA } from "./lib/vision";
+import type { Target } from "./lib/providers";
 import { memoryBlock } from "./lib/memory";
 import { loadMemory, rememberMessage } from "./memoryRoutes";
 import { consumeGuestCredit, guestIdentity, guestStatus } from "./guest";
@@ -45,7 +46,7 @@ const clamp = (value: unknown, min: number, max: number, fallback: number) => {
  * client, so an admin's prompt can never reach a member.
  */
 async function loadRuntime(svc: SupabaseClient, category: Category, kind: ProfileKind): Promise<Runtime> {
-  const cacheKey = `runtime:${category}:${kind}`;
+  const cacheKey = `runtime:v2:${category}:${kind}`;
   const cached = await cacheGet<Runtime>(cacheKey);
   if (cached) return cached;
   // Only the row of THIS role is read. No fallback to another role's row and no legacy row.
@@ -148,6 +149,52 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   };
   if (chain.length > 0) await cacheSet(cacheKey, runtime, RUNTIME_TTL_SECONDS);
   return runtime;
+}
+
+/**
+ * Vision models available to this role. Models in the normal chain keep their order; other
+ * enabled vision models are added so a photo never goes to a text-only model by accident.
+ */
+async function visionChainFor(svc: SupabaseClient, chain: Target[], roleKind: ProfileKind): Promise<Target[]> {
+  // Two simple reads instead of a nested relation: every provider shape works the same way.
+  const [modelsRead, providersRead] = await Promise.all([
+    svc.from("ai_models")
+      .select("catalog_key,capabilities,enabled,availability_status,provider_connection_id")
+      .eq("enabled", true)
+      .limit(2_000),
+    svc.from("provider_connections")
+      .select("id,provider_name,endpoint,enabled,member_visible")
+      .eq("enabled", true)
+      .limit(200),
+  ]);
+  const providers = new Map<string, { provider_name?: string | null; endpoint?: string | null; member_visible?: boolean | null }>();
+  for (const raw of providersRead.data ?? []) {
+    const provider = raw as { id?: string; provider_name?: string | null; endpoint?: string | null; enabled?: boolean; member_visible?: boolean | null };
+    if (!provider.id || provider.enabled === false || !provider.endpoint) continue;
+    providers.set(String(provider.id), provider);
+  }
+  const visionTargets: Target[] = [];
+  for (const raw of modelsRead.data ?? []) {
+    const row = raw as {
+      catalog_key?: string | null; capabilities?: unknown; availability_status?: string | null;
+      provider_connection_id?: string | null;
+    };
+    const model = String(row.catalog_key ?? "").trim();
+    if (!model || (row.availability_status && row.availability_status !== "available")) continue;
+    if (!isVisionCapable(model, row.capabilities)) continue;
+    const provider = providers.get(String(row.provider_connection_id ?? ""));
+    if (!provider) continue;
+    if (roleKind === "member" && provider.member_visible !== true) continue;
+    visionTargets.push({
+      providerId: String(row.provider_connection_id ?? ""),
+      provider: String(provider.provider_name ?? ""),
+      endpoint: String(provider.endpoint).trim().replace(/\/+$/, ""),
+      model,
+    });
+  }
+  // An image turn goes only to vision models: a text-only fallback must never receive image data.
+  const visionKeys = new Set(visionTargets.map(target => `${target.providerId}|${target.model}`));
+  return buildVisionChain(chain, visionTargets).filter(target => visionKeys.has(`${target.providerId}|${target.model}`));
 }
 
 /** Round-robin key pool in Postgres + one HTTP call to the chosen provider. */
@@ -398,17 +445,11 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   let runtime = await loadRuntime(svc, category, roleKind);
   // An image needs a model that reads images. The vision model goes first; with none, the member
   // gets one clear sentence instead of a vague "the model rejected the photo".
-  if ((await imageAttachmentIds(svc, session.user.id, body.attachmentIds)).length > 0) {
-    const { data: visionRows } = await svc
-      .from("ai_models")
-      .select("catalog_key,capabilities")
-      .in("catalog_key", runtime.chain.map(target => target.model))
-      .limit(100);
-    const visionModels = new Set((visionRows ?? [])
-      .filter(row => isVisionCapable(String((row as { catalog_key: string }).catalog_key), (row as { capabilities?: unknown }).capabilities))
-      .map(row => String((row as { catalog_key: string }).catalog_key)));
-    if (visionModels.size === 0) throw new ChatError(400, "MODEL_CANNOT_READ_IMAGE");
-    runtime = { ...runtime, chain: orderVisionFirst(runtime.chain, visionModels) };
+  const hasImageAttachments = (await imageAttachmentIds(svc, session.user.id, body.attachmentIds)).length > 0;
+  if (hasImageAttachments) {
+    const visionChain = await visionChainFor(svc, runtime.chain, roleKind);
+    if (visionChain.length === 0) throw new ChatError(400, "MODEL_CANNOT_READ_IMAGE", { detail: MODEL_CANNOT_READ_IMAGE_FA });
+    runtime = { ...runtime, chain: visionChain };
   }
   // Only the answer is checked as a whole when it is short; the first sentence is checked early so
   // the rest can stream live. A rejected answer is not shown, and the same model gets one nudge for
@@ -452,9 +493,9 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       );
     }
   }
-  // Files the member attached in this turn become readable text for the model.
-  const attachments = await attachmentContext(svc, session.user.id, body.attachmentIds).catch(() => "");
-  const messageWithFiles = attachments ? `${message}\n\n${attachments}`.slice(0, MAX_MESSAGE_LENGTH) : message;
+  // Files the member attached become readable text; images become real image content parts.
+  const attachments = await attachmentBundle(svc, session.user.id, body.attachmentIds).catch(() => ({ context: "", images: [] }));
+  const messageWithFiles = attachments.context ? `${message}\n\n${attachments.context}`.slice(0, MAX_MESSAGE_LENGTH) : message;
 
   // A member has a small, private memory. It is added to THIS turn's prompt only, never to the
   // cached role runtime, and it is saved from the member's own words.
@@ -475,6 +516,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
     body: {
       conversationId: body.conversationId,
       message: messageWithFiles,
+      images: attachments.images,
       regenerate,
       // Ignore a member-supplied persona: the member profile comes from the admin panel only.
       personaId: isAdmin ? body.personaId : undefined,

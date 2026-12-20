@@ -18,6 +18,10 @@ type ModelRow = {
   enabled: boolean;
   visibleToMember: boolean;
   availability: string;
+  /** Marked as a real photo editor (image-to-image). */
+  supportsImageEdit?: boolean;
+  ineffective?: boolean;
+  ineffectiveReason?: string | null;
   categories: Array<{ category: Category; sortOrder: number; enabled: boolean; isDefault: boolean }>;
   keyCount: number;
   keyHint: string | null;
@@ -231,6 +235,19 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
                       {canTranscribe(model.catalogKey)
                         ? text("رونویسی صدا", "transcribes audio", "sesi metne çevirir")
                         : text("رونویسی نمی‌کند", "no transcription", "çeviri yapmaz")}
+                    </span>
+                  )}
+                  {model.supportsImageEdit && (
+                    <span className="catalog-voice-flag can">
+                      {" · "}
+                      {text("قابل ویرایش عکس", "photo editing", "fotoğraf düzenleme")}
+                    </span>
+                  )}
+                  {model.ineffective && (
+                    <span className="catalog-voice-flag">
+                      {" · "}
+                      {text("ناکارآمد", "ineffective", "etkisiz")}
+                      {model.ineffectiveReason ? `: ${model.ineffectiveReason}` : ""}
                     </span>
                   )}
                 </small>

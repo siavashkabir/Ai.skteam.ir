@@ -132,6 +132,26 @@ describe("model pick", () => {
     expect(hasReadyMediaModel("video", rows)).toBe(true);
     expect(hasReadyMediaModel("music", rows)).toBe(false);
   });
+
+  it("keeps plain image generation on flux-1-schnell even when flux-2 is marked ready", () => {
+    const rows: MediaModelRow[] = [
+      { provider_connection_id: "p1", catalog_key: "@cf/black-forest-labs/flux-1-schnell", category: "image", enabled: true, availability_status: "available" },
+      { provider_connection_id: "p1", catalog_key: "@cf/black-forest-labs/flux-2-klein-4b", category: "image", enabled: true, availability_status: "ready", capabilities: { image_edit: true } },
+    ];
+    expect(pickMediaModels("image", rows)).toEqual({ p1: "@cf/black-forest-labs/flux-1-schnell" });
+    expect(pickMediaModels("image", rows, { edit: true })).toEqual({ p1: "@cf/black-forest-labs/flux-2-klein-4b" });
+  });
+
+  it("picks an edit-capable model for photo editing and skips ineffective rows", () => {
+    const editRows: MediaModelRow[] = [
+      { provider_connection_id: "p1", catalog_key: "@cf/black-forest-labs/flux-1-schnell", category: "image", enabled: true, availability_status: "available" },
+      { provider_connection_id: "p1", catalog_key: "@cf/black-forest-labs/flux-2-klein-4b", category: "image", enabled: true, availability_status: "available", capabilities: { image_edit: true } },
+      { provider_connection_id: "p1", catalog_key: "@cf/stabilityai/stable-diffusion-xl-base-1.0", category: "image", enabled: true, availability_status: "available", capabilities: { ineffective: true, ineffectiveReason: "retired" } },
+    ];
+    expect(pickMediaModels("image", editRows, { edit: true })).toEqual({ p1: "@cf/black-forest-labs/flux-2-klein-4b" });
+    expect(hasReadyMediaModel("image", [editRows[0]], { edit: true })).toBe(false);
+    expect(hasReadyMediaModel("image", editRows, { edit: true })).toBe(true);
+  });
 });
 
 describe("honest media health", () => {

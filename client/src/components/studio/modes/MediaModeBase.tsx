@@ -3,6 +3,7 @@ import { Clock3, Download, FolderPlus, RefreshCw, Sparkles, XCircle, X } from "l
 import { authenticatedFetch } from "@/lib/api";
 import type { JobState, StudioModeProps } from "@/types/studio";
 import { uploadFile, uploadMessage, UploadError } from "@/lib/upload";
+import { shrinkImageForEdit } from "@/lib/shrinkImage";
 import { isImageEditRequest } from "@/lib/imageEdit";
 
 export interface MediaField {
@@ -181,7 +182,9 @@ export function MediaModeBase({ language, title, intro, fields, specFields = [],
   const attach = async (file?: File) => {
     if (!file) return;
     try {
-      const uploaded = await uploadFile(file);
+      // Image references go to FLUX.2, which accepts only small (<512px) photos; shrink before upload.
+      const prepared = kind === "image.generate" && file.type.startsWith("image/") ? await shrinkImageForEdit(file) : file;
+      const uploaded = await uploadFile(prepared);
       if (kind === "image.generate") {
         setSources(current => {
           if (current.length >= 2) { setNotice(t("maxImages")); return current; }

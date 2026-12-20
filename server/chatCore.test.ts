@@ -138,4 +138,17 @@ describe("chat turn", () => {
     await expect(prepareChatTurn({ store: unknown.store, runtime: runtimeOf(), router: answer("x"), body: { message: "hi", personaId: "nope" } })).rejects.toThrow("PERSONA_NOT_FOUND");
     expect(unknown.state.messages.length).toBe(0);
   });
+
+  it("attaches real images only to the newest user message of the turn", async () => {
+    const { store } = fakeStore({ messages: [{ id: "h1", actor: "member", body: "old question" }, { id: "h2", actor: "assistant", body: "old answer" }] });
+    let seen: Array<{ role: string; content: string; images?: Array<{ mimeType: string; base64: string }> }> = [];
+    const router: Router = async (messages, signal) => { seen = messages; return answer("ok")(messages, signal); };
+    const images = [{ mimeType: "image/png", base64: "QUJD" }];
+    const prepared = await prepareChatTurn({ store, runtime: runtimeOf(), router, body: { conversationId: "c1", message: "describe it", images } });
+    await executeChatTurn(prepared, { signal: neverAborted() });
+    expect(seen[seen.length - 1].role).toBe("user");
+    expect(seen[seen.length - 1].images).toEqual(images);
+    expect(seen.filter(message => message.images?.length).length).toBe(1);
+    expect(seen[0].images).toBeUndefined();
+  });
 });

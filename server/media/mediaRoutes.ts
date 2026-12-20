@@ -6,7 +6,7 @@ import { allow, isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
 import { generateMedia, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { pickMediaModels, type MediaModelRow } from "./mediaModels";
-import { mediaReadiness } from "./mediaReadiness";
+import { mediaReadiness, parseMediaReadyKind } from "./mediaReadiness";
 import { runMediaJob } from "./mediaRunner";
 import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
 import { requireAdmin } from "../lib/api";
@@ -37,9 +37,9 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
   app.get("/api/media/ready", async (c) => {
     const session = await requireUser(c);
     const rawKind = c.req.query("kind") ?? "image";
-    // The panel asks with "image"/"image.edit"/"video"/"music"; older forms use the full name.
-    const kind = rawKind === "image" ? "image.generate" : rawKind === "image.edit" || rawKind === "image-edit" ? "image.edit" : rawKind === "video" ? "video.generate" : rawKind === "music" ? "music.generate" : rawKind;
-    if (!isMediaKind(kind)) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
+    // The panel asks with "image"/"image.edit"/"video"/"music"/"voice"; older forms use the full name.
+    const kind = parseMediaReadyKind(rawKind);
+    if (!kind) return c.json({ error: "INVALID_MEDIA_KIND" }, 400);
     const svc = serviceClient();
     if (!svc) return c.json({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
     const isEdit = kind === "image.edit";
@@ -49,8 +49,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       const edit = await imageEditReadiness(svc, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
       return c.json(edit);
     }
-    // The cost module names kinds "image.generate"; the adapter chain uses the short name.
-    const shortKind = kind.split(".")[0] as MediaKind;
+    // "voice" is already the adapter chain name; the other kinds drop the ".generate" suffix.
+    const shortKind = (kind === "voice" ? "voice" : kind.split(".")[0]) as MediaKind;
     const readiness = await mediaReadiness(svc, shortKind, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
     return c.json(readiness);
   });
@@ -379,10 +379,13 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       params: (job.params ?? {}) as Record<string, unknown>,
       reservation_id: reservationId,
     }, { allowAllProviders });
+    // Read the row back after the run so the first response carries the real timestamps and
+    // output_paths, exactly like GET /api/media/jobs later.
+    const { data: freshJob } = await service.from("media_jobs").select("*").eq("id", job.id).maybeSingle();
     if (outcome.status === "failed") {
       return c.json(
         {
-          job: { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservationId },
+          job: freshJob ?? { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservationId },
           error: outcome.reason,
           detail: outcome.detail,
           attempts: outcome.attempts,
@@ -393,7 +396,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     }
     return c.json(
       {
-        job: { ...job, status: "succeeded", progress: 100, reservation_id: reservationId },
+        job: freshJob ?? { ...job, status: "succeeded", progress: 100, reservation_id: reservationId, output_paths: [outcome.storagePath] },
         output: { id: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter, mimeType: outcome.mimeType },
         reservation: { configured: true, id: reservationId },
       },

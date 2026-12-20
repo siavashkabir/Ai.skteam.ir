@@ -119,6 +119,29 @@ export async function createGithubBranch(fetcher: Fetcher, token: string, fullNa
 }
 
 /**
+ * Makes sure a working branch exists. A missing branch is created from the base branch (main).
+ * An existing branch is left untouched.
+ */
+export async function ensureGithubBranch(
+  fetcher: Fetcher, token: string, fullName: string, branch: string, from = "main",
+): Promise<{ ok: boolean; created: boolean; branch: string; message: string }> {
+  const parts = splitRepo(fullName);
+  if (!parts) return { ok: false, created: false, branch, message: "INVALID_REPO" };
+  const name = branch.trim();
+  if (!/^[A-Za-z0-9._/-]{1,100}$/.test(name) || name.startsWith("main") || name.startsWith("master")) {
+    return { ok: false, created: false, branch: name, message: "INVALID_BRANCH" };
+  }
+  const existing = await call<{ object?: { sha?: string } }>(fetcher, token, `/repos/${parts.owner}/${parts.repo}/git/ref/heads/${encodeURIComponent(name)}`);
+  if (existing.ok) return { ok: true, created: false, branch: name, message: "BRANCH_EXISTS" };
+  if (existing.status !== 404) return { ok: false, created: false, branch: name, message: existing.message || `GITHUB_${existing.status}` };
+  const created = await createGithubBranch(fetcher, token, fullName, name, from);
+  if (created.ok) return { ok: true, created: true, branch: name, message: "BRANCH_CREATED" };
+  // A parallel request may have created the same branch just now.
+  if (/already exists/i.test(created.message)) return { ok: true, created: false, branch: name, message: "BRANCH_EXISTS" };
+  return { ok: false, created: false, branch: name, message: created.message || "BRANCH_CREATE_FAILED" };
+}
+
+/**
  * Without a green test run, main and deploy are locked. A feature branch is allowed.
  * This is the single rule every commit and deploy route asks.
  */

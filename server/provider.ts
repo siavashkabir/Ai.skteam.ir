@@ -3,6 +3,7 @@ import { ChatError, type Completed } from "./chatCore";
 import { resolveUsage } from "./lib/billing";
 import type { ModelMessage } from "./lib/chatContext";
 import { readCompletionStream } from "./lib/sse";
+import type { ModelImage } from "./lib/chatContext";
 import type { Target } from "./lib/providers";
 import { ProviderHttpError } from "./router";
 import type { Tuning } from "./chatCore";
@@ -37,12 +38,27 @@ export async function callOnce(input: { target: Target; apiKey: string; messages
   if (signal.aborted) controller.abort(); else signal.addEventListener("abort", forward, { once: true });
   let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), resolveFirstByteTimeout(tuning));
   const totalTimer = setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS);
+  const wireMessages = messages.map(message => {
+    const images = message.images ?? [];
+    if (images.length === 0) return { role: message.role, content: message.content };
+    // OpenAI-compatible vision input: a text part plus one image_url part per real photo.
+    return {
+      role: message.role,
+      content: [
+        { type: "text", text: message.content },
+        ...images.map((image: ModelImage) => ({
+          type: "image_url",
+          image_url: { url: `data:${image.mimeType};base64,${image.base64}` },
+        })),
+      ],
+    };
+  });
   const send = (temperature: number) => fetch(`${target.endpoint}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model: target.model,
-      messages,
+      messages: wireMessages,
       max_tokens: maxOutputTokens(tuning?.maxTokens),
       ...(tuning ? { temperature, top_p: tuning.topP } : {}),
       stream: streaming,

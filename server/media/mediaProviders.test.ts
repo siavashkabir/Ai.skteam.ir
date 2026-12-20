@@ -29,6 +29,13 @@ describe("media providers as plug-ins", () => {
     expect(request?.body).toContain("a cat");
   });
 
+  it("sends FLUX.2 a multipart form even for text-to-image", () => {
+    const request = adapterFor(workersAi).build({ endpoint: workersAi.endpoint!, model: "@cf/black-forest-labs/flux-2-klein-4b", apiKey: "k", prompt: "a cat", kind: "image", spec: {} });
+    expect(request?.url).toContain("/ai/run/@cf/black-forest-labs/flux-2-klein-4b");
+    expect(request?.form).toBeInstanceOf(FormData);
+    expect(request?.form?.get("prompt")).toBe("a cat");
+  });
+
   it("calls the documented MusicAPI create path", () => {
     const request = adapterFor(musicApi).build({ endpoint: musicApi.endpoint!, model: null, apiKey: "k", prompt: "calm piano", kind: "music", spec: {} });
     expect(request?.url).toBe("https://api.musicapi.ai/api/v1/sonic/create");

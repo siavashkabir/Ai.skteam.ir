@@ -2,6 +2,26 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { adapterFor, mediaChain, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { effectiveMediaModel, hasReadyMediaModel, pickMediaModels, type MediaModelRow } from "./mediaModels";
 
+export type ReadyKind = "image" | "image.edit" | "video" | "music" | "voice";
+
+/** Maps every key the panel sends (short or full) to one media kind; null means invalid. */
+export function parseMediaReadyKind(raw: string): ReadyKind | null {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (value === "image" || value === "image.generate") return "image";
+  if (value === "image.edit" || value === "image-edit") return "image.edit";
+  if (value === "video" || value === "video.generate") return "video";
+  if (value === "music" || value === "music.generate") return "music";
+  if (value === "voice" || value === "voice.generate") return "voice";
+  return null;
+}
+
+const KIND_LABEL_FA: Record<MediaKind, string> = { image: "ساخت عکس", video: "ساخت ویدیو", music: "ساخت موسیقی", voice: "صدا" };
+
+function noProviderHint(kind: MediaKind, allowAll: boolean): string {
+  if (allowAll) return `ارائه‌دهنده‌ای برای ${KIND_LABEL_FA[kind]} وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن.`;
+  return `ارائه‌دهنده‌ای برای ${KIND_LABEL_FA[kind]} برای اعضا فعال نیست. به مدیر بگو ارائه‌دهنده را برای اعضا روشن کند.`;
+}
+
 export type MediaReadiness = {
   ready: boolean;
   reason: string | null;
@@ -32,15 +52,13 @@ export async function mediaReadiness(
   if (chain.length === 0) {
     return {
       ready: false, reason: "NO_MEDIA_PROVIDER", provider: null, providerId: null, model: null, adapter: null,
-      hint: options.allowAllProviders === true || options.memberVisibleOnly !== true
-        ? "هیچ ارائه‌دهنده‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده اضافه کن."
-        : "هیچ ارائه‌دهنده‌ای برای اعضا فعال نیست. به مدیر بگو ارائه‌دهنده را برای اعضا روشن کند.",
+      hint: noProviderHint(kind, options.allowAllProviders === true || options.memberVisibleOnly !== true),
     };
   }
   const ids = chain.map(item => item.id);
   const { data: models } = await svc
     .from("ai_models")
-    .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+    .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
     .in("provider_connection_id", ids)
     .eq("enabled", true)
     .limit(2_000);

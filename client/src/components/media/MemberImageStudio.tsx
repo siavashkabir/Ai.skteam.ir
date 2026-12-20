@@ -3,6 +3,7 @@ import { Download, Image as ImageIcon, Loader2, Sparkles, UploadCloud } from "lu
 import { authenticatedFetch } from "@/lib/api";
 import { mediaReadyMessage } from "@/lib/mediaReady";
 import { uploadFile, uploadMessage, UploadError } from "@/lib/upload";
+import { shrinkImageForEdit } from "@/lib/shrinkImage";
 import { IMAGE_EDIT_NOT_CONFIGURED_FA, isImageEditRequest } from "@/lib/imageEdit";
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -90,7 +91,7 @@ export default function MemberImageStudio({ isGuest = false }: { isGuest?: boole
       if (editMode) {
         try {
           const uploaded = [];
-          for (const ref of refs) uploaded.push(await uploadFile(ref.file));
+          for (const ref of refs) uploaded.push(await uploadFile(await shrinkImageForEdit(ref.file)));
           referenceIds = uploaded.map(item => item.id);
         } catch (error) {
           setNotice(error instanceof UploadError ? uploadMessage("fa", error.code) : "آپلود عکس‌ها انجام نشد؛ دوباره تلاش کن.");

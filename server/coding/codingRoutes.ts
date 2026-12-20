@@ -2,9 +2,9 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { isUuid, readBody, requireMember } from "../lib/api";
 import { decryptSecret } from "../providerSecrets";
-import { commitGithubFile, readGithubFile, splitRepo } from "../integrations/github";
+import { commitGithubFile, ensureGithubBranch, readGithubFile, splitRepo } from "../integrations/github";
 import {
-  approvalRequired, cancelRun, compareFiles, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
+  approvalRequired, cancelRun, compareFiles, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
   latestRun, zipStored, type ApprovalAction,
 } from "./githubRunner";
 
@@ -44,9 +44,31 @@ export function registerCodingRoutes(app: Hono<AppEnv>): void {
     if (!repo || !splitRepo(repo)) return c.json({ error: "REPO_NOT_SELECTED" }, 409);
 
     const workflow = await ensureRunWorkflow(fetch, token, repo);
-    if (!workflow.ok) return c.json({ error: "WORKFLOW_SETUP_FAILED", detail: workflow.message }, 502);
+    if (!workflow.ok) {
+      const forbidden = /not accessible|forbidden|permission/i.test(workflow.message);
+      return c.json({
+        error: forbidden ? "GITHUB_ACTIONS_PERMISSION" : "WORKFLOW_SETUP_FAILED",
+        detail: forbidden
+          ? "توکن گیت‌هاب به دسترسی Actions: Read and write نیاز دارد. توکن را در GitHub ویرایش کن و این دسترسی را بده."
+          : `بررسی ورک‌فلوی skteam-run انجام نشد: ${workflow.message}`,
+      }, forbidden ? 403 : 502);
+    }
+    // The frontend often runs on a working branch that does not exist yet; create it from main
+    // before dispatch instead of letting GitHub answer 404.
+    if (!/^main$/i.test(branch)) {
+      const ensured = await ensureGithubBranch(fetch, token, repo, branch, "main");
+      if (!ensured.ok) {
+        return c.json({
+          error: "BRANCH_CREATE_FAILED",
+          detail: `ساخت شاخهٔ ${branch} از main انجام نشد: ${ensured.message}`,
+        }, 502);
+      }
+    }
     const dispatched = await dispatchRun(fetch, token, repo, command, branch);
-    if (!dispatched.ok) return c.json({ error: "DISPATCH_FAILED", detail: dispatched.message }, 502);
+    if (!dispatched.ok) {
+      const failure = dispatchFailure(dispatched, branch);
+      return c.json({ error: failure.error, detail: failure.detail }, failure.status);
+    }
 
     // The dispatch route returns nothing, so wait a moment for the run to appear.
     let run = null;

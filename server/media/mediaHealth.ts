@@ -51,7 +51,7 @@ export async function checkMediaKind(
 
   const { data: models } = await svc
     .from("ai_models")
-    .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+    .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
     .in("provider_connection_id", chain.map(row => row.id))
     .eq("enabled", true)
     .limit(2_000);

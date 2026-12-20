@@ -33,6 +33,7 @@ export function cloudflareAccountBase(endpoint: string): string | null {
 const TASK_CATEGORY: Record<string, RoutingCategory[]> = {
   "Text Generation": ["chat", "coding"],
   "Text-to-Image": ["image"],
+  "Image-to-Image": ["image"],
   "Text-to-Video": ["video"],
   "Text-to-Speech": ["voice"],
   "Automatic Speech Recognition": ["voice"],
@@ -51,7 +52,7 @@ export async function listProviderModels(
   if (isCloudflareAi(provider)) {
     const base = cloudflareAccountBase(endpoint);
     if (!base) return { ok: false, status: 0, models: [], error: "INVALID_CLOUDFLARE_ENDPOINT" };
-    const tasks = ["Text Generation", "Text-to-Image", "Text-to-Video", "Text-to-Speech", "Automatic Speech Recognition"];
+    const tasks = ["Text Generation", "Text-to-Image", "Image-to-Image", "Text-to-Video", "Text-to-Speech", "Automatic Speech Recognition"];
     const byKey = new Map<string, ListedModel>();
     let status = 0;
     for (const task of tasks) {

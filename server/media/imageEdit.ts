@@ -130,14 +130,14 @@ export async function imageEditReadiness(svc: SupabaseClient, options: { allowAl
   const ids = chain.map(row => row.id);
   const { data: models } = await svc
     .from("ai_models")
-    .select("provider_connection_id,catalog_key,category,enabled,availability_status")
+    .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
     .in("provider_connection_id", ids)
     .eq("enabled", true)
     .limit(2_000);
-  // Only models of edit-capable providers count: a ready Workers AI flux model cannot edit photos.
+  // Only edit-capable models count: flux-1-schnell and other text-to-image models cannot edit photos.
   const modelRows = ((models ?? []) as MediaModelRow[]).filter(row => ids.includes(String(row.provider_connection_id)));
-  if (!hasReadyMediaModel("image", modelRows)) {
-    return { ready: false, reason: "NO_IMAGE_EDIT_MODEL", hint: "مدل تصویر برای ویرایش روشن نیست. در فهرست مدل‌ها یک مدل تصویری قابل ویرایش (مثل gpt-image-1 یا gemini-2.5-flash-image) را روشن کن.", provider: null, model: null };
+  if (!hasReadyMediaModel("image", modelRows, { edit: true })) {
+    return { ready: false, reason: "NO_IMAGE_EDIT_MODEL", hint: "مدل تصویر برای ویرایش روشن نیست. در فهرست مدل‌ها یک مدل تصویری قابل ویرایش (مثل Cloudflare flux-2-klein-4b، gpt-image-1 یا gemini-2.5-flash-image) را روشن کن.", provider: null, model: null };
   }
   const { data: keys } = await svc
     .from("ai_provider_keys")
@@ -148,7 +148,7 @@ export async function imageEditReadiness(svc: SupabaseClient, options: { allowAl
   if ((keys ?? []).length === 0) {
     return { ready: false, reason: "NO_IMAGE_EDIT_KEY", hint: "کلید فعالی برای ارائه‌دهندهٔ ویرایش تصویر ذخیره نشده است. در تب رسانه یک کلید ذخیره کن.", provider: null, model: null };
   }
-  const chosen = pickMediaModels("image", modelRows);
+  const chosen = pickMediaModels("image", modelRows, { edit: true });
   const provider = chain.find(item => chosen[item.id]) ?? chain[0];
   const model = provider ? chosen[provider.id] ?? provider.default_model ?? null : null;
   return { ready: true, reason: null, hint: null, provider: provider?.display_name ?? provider?.provider_name ?? null, model };

@@ -85,14 +85,42 @@ export async function ensureRunWorkflow(
 
 export async function dispatchRun(
   fetcher: Fetcher, token: string, fullName: string, command: string, branch: string,
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; status: number }> {
   const base = repoPath(fullName);
-  if (!base) return { ok: false, message: "INVALID_REPO" };
+  if (!base) return { ok: false, message: "INVALID_REPO", status: 0 };
+  // The workflow file lives on the default branch. Dispatch from main and let the workflow check
+  // out `inputs.branch`, so a new working branch never causes a 404 from GitHub.
   const result = await call(fetcher, token, `${base}/actions/workflows/skteam-run.yml/dispatches`, {
     method: "POST",
-    body: JSON.stringify({ ref: branch, inputs: { command, branch } }),
+    body: JSON.stringify({ ref: "main", inputs: { command, branch } }),
   });
-  return { ok: result.ok || result.status === 204, message: result.ok ? "DISPATCHED" : result.message || `GITHUB_${result.status}` };
+  return { ok: result.ok || result.status === 204, message: result.ok ? "DISPATCHED" : result.message || `GITHUB_${result.status}`, status: result.status };
+}
+
+export type DispatchFailure = { error: string; detail: string; status: 403 | 404 | 502 };
+
+/** Turns a GitHub dispatch error into a clear Persian message the member can act on. */
+export function dispatchFailure(result: { status: number; message: string }, branch: string): DispatchFailure {
+  const raw = String(result.message ?? "");
+  if (result.status === 403 || /not accessible|forbidden|permission/i.test(raw)) {
+    return {
+      error: "GITHUB_ACTIONS_PERMISSION",
+      detail: "توکن گیت‌هاب به دسترسی Actions: Read and write نیاز دارد. توکن را در GitHub ویرایش کن، دسترسی Actions را روی Read and write بگذار و دوباره وصل کن.",
+      status: 403,
+    };
+  }
+  if (result.status === 404 || /not found/i.test(raw)) {
+    return {
+      error: "DISPATCH_FAILED",
+      detail: `ورک‌فلو skteam-run روی شاخهٔ main پیدا نشد یا شاخهٔ ${branch} وجود ندارد. ورک‌فلو را در GitHub بررسی کن و دوباره تلاش کن.`,
+      status: 404,
+    };
+  }
+  return {
+    error: "DISPATCH_FAILED",
+    detail: `ارسال اجرا به GitHub انجام نشد (${raw || `HTTP ${result.status}`}). دسترسی Actions: Read and write توکن را بررسی کن.`,
+    status: 502,
+  };
 }
 
 export type RunState = {

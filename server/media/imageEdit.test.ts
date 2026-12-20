@@ -36,6 +36,11 @@ const workersAi: MediaConnection = {
   id: "p-cf", provider_name: "Cloudflare Workers AI", display_name: "Workers AI",
   endpoint: "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1", default_model: "@cf/black-forest-labs/flux-1-schnell", enabled: true, metadata: null,
 };
+const everypixel: MediaConnection = {
+  id: "p-ep", provider_name: "Everypixel", display_name: "Everypixel",
+  endpoint: "https://api.everypixel.com/v1", default_model: null, enabled: true, metadata: { media: true, media_kinds: ["image"] },
+};
+const fluxEditModel = "@cf/black-forest-labs/flux-2-klein-4b";
 
 describe("image edit intent on the server", () => {
   it("detects an edit only when reference photos are present", () => {
@@ -79,8 +84,43 @@ describe("image-to-image provider request", () => {
     ]);
   });
 
-  it("keeps generation-only providers out of the edit chain", () => {
-    expect(mediaChain([workersAi, openAi, gemini], "image", { edit: true }).map(item => item.id)).toEqual(["p-openai", "p-gemini"]);
+  it("sends both uploaded photos to Cloudflare FLUX.2 as multipart input_image_0 and input_image_1", () => {
+    const request = adapterFor(workersAi).build({
+      endpoint: workersAi.endpoint!, model: fluxEditModel, apiKey: "k", prompt: "put the shirt on the person",
+      kind: "image", spec: {}, edit: true, referenceImages: refs,
+    });
+    expect(request).toBeTruthy();
+    expect(request?.url).toBe(`https://api.cloudflare.com/client/v4/accounts/abc/ai/run/${fluxEditModel}`);
+    expect(request?.form).toBeInstanceOf(FormData);
+    const form = request!.form!;
+    expect(form.get("prompt")).toBe("put the shirt on the person");
+    expect(form.getAll("input_image_0")).toHaveLength(1);
+    expect(form.getAll("input_image_1")).toHaveLength(1);
+    expect((form.get("input_image_0") as File).name).toBe("person.png");
+    expect((form.get("input_image_1") as File).name).toBe("shirt.jpg");
+  });
+
+  it("sends a Stable Diffusion img2img model the first photo as base64", () => {
+    const request = adapterFor(workersAi).build({
+      endpoint: workersAi.endpoint!, model: "@cf/stabilityai/stable-diffusion-xl-base-1.0", apiKey: "k", prompt: "put the shirt on the person",
+      kind: "image", spec: {}, edit: true, referenceImages: refs,
+    });
+    expect(request?.url).toContain("/ai/run/@cf/stabilityai/stable-diffusion-xl-base-1.0");
+    const body = JSON.parse(request!.body!) as { prompt: string; image_b64: string; strength: number };
+    expect(body.image_b64).toBe(refs[0].base64);
+    expect(body.strength).toBeGreaterThan(0);
+  });
+
+  it("never uses The text-to-image flux-1 model for an edit", () => {
+    const request = adapterFor(workersAi).build({
+      endpoint: workersAi.endpoint!, model: "@cf/black-forest-labs/flux-1-schnell", apiKey: "k", prompt: "edit",
+      kind: "image", spec: {}, edit: true, referenceImages: refs,
+    });
+    expect(request).toBeNull();
+  });
+
+  it("keeps analysis-only providers out of the edit chain but allows Workers AI editing", () => {
+    expect(mediaChain([workersAi, openAi, gemini, everypixel], "image", { edit: true }).map(item => item.id)).toEqual(["p-cf", "p-openai", "p-gemini"]);
     // Plain generation still allows Workers AI.
     expect(mediaChain([workersAi, openAi, gemini], "image").map(item => item.id)).toEqual(["p-cf", "p-openai", "p-gemini"]);
   });
@@ -89,13 +129,68 @@ describe("image-to-image provider request", () => {
     const svc = { rpc: vi.fn() } as unknown as SupabaseClient;
     const actual = await vi.importActual<typeof import("./mediaProviders")>("./mediaProviders");
     const result = await actual.generateMedia(svc, {
-      kind: "image", prompt: "put the shirt on the person", spec: {}, connections: [workersAi], edit: true, referenceImages: refs,
+      kind: "image", prompt: "put the shirt on the person", spec: {}, connections: [everypixel], edit: true, referenceImages: refs,
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.attempts[0].error).toBe("IMAGE_EDIT_NOT_CONFIGURED");
       expect(mediaErrorFa(result.attempts)).toContain("مدل یا ارائه‌دهندهٔ ویرایش تصویر تنظیم نشده است");
     }
+    // A Cloudflare connection with only a text-to-image default model is skipped, not called.
+    const skipped = await actual.generateMedia(svc, {
+      kind: "image", prompt: "put the shirt on the person", spec: {}, connections: [workersAi], edit: true, referenceImages: refs,
+    });
+    expect(skipped.ok).toBe(false);
+    if (!skipped.ok) expect(skipped.attempts[0].error).toBe("IMAGE_EDIT_NOT_CONFIGURED");
+    expect(svc.rpc).not.toHaveBeenCalled();
+  });
+
+  it("explains a 429 quota error and a 410 retired model in Persian", () => {
+    expect(mediaErrorFa([{ provider: "Google Gemini", status: 429, error: "HTTP_429" }])).toContain("سهمیه یا اعتبار");
+    expect(mediaErrorFa([{ provider: "Cloudflare Workers AI", status: 410, error: "HTTP_410" }])).toContain("بازنشسته شده");
+  });
+
+  it("marks FLUX.2 and Stable Diffusion as editors but not flux-1-schnell", async () => {
+    const { isImageEditModel, pickMediaModels, hasReadyMediaModel } = await import("./mediaModels");
+    const rows = [
+      { provider_connection_id: "p-cf", catalog_key: "@cf/black-forest-labs/flux-1-schnell", category: "image", enabled: true, availability_status: "available" },
+      { provider_connection_id: "p-cf", catalog_key: fluxEditModel, category: "image", enabled: true, availability_status: "available" },
+      { provider_connection_id: "p-cf", catalog_key: "@cf/stabilityai/stable-diffusion-xl-base-1.0", category: "image", enabled: true, availability_status: "available" },
+    ];
+    expect(isImageEditModel(rows[0])).toBe(false);
+    expect(isImageEditModel(rows[1])).toBe(true);
+    expect(isImageEditModel(rows[2])).toBe(true);
+    expect(pickMediaModels("image", rows)).toEqual({ "p-cf": "@cf/black-forest-labs/flux-1-schnell" });
+    expect(pickMediaModels("image", rows, { edit: true })).toEqual({ "p-cf": fluxEditModel });
+    expect(hasReadyMediaModel("image", [rows[0]], { edit: true })).toBe(false);
+    expect(hasReadyMediaModel("image", rows, { edit: true })).toBe(true);
+  });
+
+  it("reports image edit readiness from the real edit model, not from flux-1", async () => {
+    const { imageEditReadiness } = await import("./imageEdit");
+    const fake = (data: Record<string, unknown[]>) => ({
+      from: (table: string) => {
+        const list = data[table] ?? [];
+        const q = { select: () => q, eq: () => q, in: () => q, limit: async () => ({ data: list, error: null }) };
+        return q;
+      },
+    }) as never;
+    const connections = [{ id: "p-cf", provider_name: "Cloudflare Workers AI", display_name: "Workers AI", endpoint: workersAi.endpoint, default_model: "@cf/openai/gpt-oss-120b", enabled: true, member_visible: true, metadata: {} }];
+    const result = await imageEditReadiness(fake({
+      provider_connections: connections,
+      ai_models: [{ provider_connection_id: "p-cf", catalog_key: fluxEditModel, category: "image", enabled: true, availability_status: "available" }],
+      ai_provider_keys: [{ provider_connection_id: "p-cf", status: "active" }],
+    }), { allowAllProviders: true });
+    expect(result.ready).toBe(true);
+    expect(result.model).toBe(fluxEditModel);
+
+    const noEditor = await imageEditReadiness(fake({
+      provider_connections: connections,
+      ai_models: [{ provider_connection_id: "p-cf", catalog_key: "@cf/black-forest-labs/flux-1-schnell", category: "image", enabled: true, availability_status: "available" }],
+      ai_provider_keys: [{ provider_connection_id: "p-cf", status: "active" }],
+    }), { allowAllProviders: true });
+    expect(noEditor.ready).toBe(false);
+    expect(noEditor.reason).toBe("NO_IMAGE_EDIT_MODEL");
   });
 });
 
@@ -211,6 +306,7 @@ function fakeRunnerClient() {
 describe("image edit runner", () => {
   it("passes both reference photos to the image-edit provider and saves the output in member files", async () => {
     const { svc, tables } = fakeRunnerClient();
+    tables.media_jobs.push({ id: "job-1", owner_id: OWNER_ID, kind: "image.edit", status: "reserved" });
     generateMock.mockReset().mockResolvedValue({
       ok: true, provider: "OpenAI", adapter: "openai-images",
       output: { kind: "image", bytes: new Uint8Array([137, 80, 78, 71]), mimeType: "image/png", extension: "png" },
@@ -230,6 +326,12 @@ describe("image edit runner", () => {
     expect(saved?.object_key).toContain(`${OWNER_ID}/media/job-1.png`);
     expect(tables.media_job_outputs).toHaveLength(1);
     expect(tables.files).toHaveLength(3);
+    // The job row itself carries the real output path and timestamps for the first response.
+    const job = tables.media_jobs.find(row => row.id === "job-1");
+    expect(job?.status).toBe("succeeded");
+    expect(job?.output_paths).toEqual([`${OWNER_ID}/media/job-1.png`]);
+    expect(job?.started_at).toBeTruthy();
+    expect(job?.completed_at).toBeTruthy();
   });
 
   it("records an owner-visible audit row when no image-edit provider is configured", async () => {

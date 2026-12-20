@@ -1,7 +1,8 @@
 import { isBrokenAnswer } from "./answerQuality";
 
 export type StoredMessage = { actor: string; body: string };
-export type ModelMessage = { role: "system" | "user" | "assistant"; content: string };
+export type ModelImage = { mimeType: string; base64: string; name?: string };
+export type ModelMessage = { role: "system" | "user" | "assistant"; content: string; images?: ModelImage[] };
 
 /** Rough size estimate: about 3.5 characters per token, good enough for a budget. */
 export function estimateTokens(text: string): number {

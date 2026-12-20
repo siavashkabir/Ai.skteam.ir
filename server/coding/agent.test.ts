@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentDecision, buildAgentPrompt, diffLines, executeAgent, extractEdits, type AgentDeps, type AgentStep } from "./agent";
-import { loadFiles, pickFiles, MAX_BYTES, MAX_FILES } from "./filePick";
+import { isCreateFileRequest, loadFiles, pickFiles, requestedPaths, MAX_BYTES, MAX_FILES } from "./filePick";
 
 const tree = (paths: string[], size = 2_000) => paths.map(path => ({ path, type: "blob" as const, size }));
 
@@ -37,6 +37,24 @@ describe("file picking", () => {
     expect(result.files.map(file => file.path)).toEqual(["a.ts", "b.ts"]);
     expect(result.skipped).toEqual(["huge.ts"]);
     expect(result.bytes).toBeLessThanOrEqual(MAX_BYTES);
+  });
+
+  it("understands Persian requests and picks the related source files", () => {
+    const entries = tree(["src/auth/login.ts", "src/auth/login.test.ts", "src/pages/Home.tsx", "src/media/image.ts"]);
+    const picked = pickFiles(entries, "تست ورود کاربر را بررسی کن و خطای ورود را اصلاح کن");
+    expect(picked.files).toContain("src/auth/login.ts");
+    expect(picked.files).toContain("src/auth/login.test.ts");
+  });
+
+  it("finds an explicit new Persian file request and accepts an empty existing-file list", () => {
+    const entries = tree(["README.md", "src/index.ts"]);
+    const request = "یک فایل docs/agent-health.txt بساز";
+    const picked = pickFiles(entries, request);
+    expect(requestedPaths(request)).toEqual(["docs/agent-health.txt"]);
+    expect(picked.createsNew).toBe(true);
+    expect(picked.missingPaths).toEqual(["docs/agent-health.txt"]);
+    expect(isCreateFileRequest(request)).toBe(true);
+    expect(picked.files).not.toContain("docs/agent-health.txt");
   });
 });
 
@@ -155,5 +173,34 @@ describe("agent run", () => {
     const result = await executeAgent(run.deps, { request: "x", branch: "feature/x", pick: pickAll });
     expect(result.reason).toBe("MODEL_UNAVAILABLE");
     expect(run.writes).toEqual([]);
+  });
+
+  it("creates a new file from a Persian request even when no existing file is read", async () => {
+    const run = deps({
+      tests: ["green"],
+      listFiles: async () => [],
+      readFile: async () => ({ ok: false, text: "" }),
+      askModel: async prompt => {
+        expect(prompt).toContain("docs/agent-health.txt");
+        expect(prompt).toContain("No existing files matched");
+        return { ok: true, text: "===FILE: docs/agent-health.txt===\nok\n===END===" };
+      },
+    });
+    const result = await executeAgent(run.deps, {
+      request: "یک فایل docs/agent-health.txt بساز",
+      branch: "skteam/agent",
+      pick: async () => [],
+    });
+    expect(result.status).toBe("green");
+    expect(result.reason).not.toBe("NO_FILE_TO_READ");
+    expect(run.writes).toEqual(["docs/agent-health.txt"]);
+    expect(run.steps[0].status).toBe("done");
+  });
+
+  it("still reports NO_FILE_TO_READ for a non-create request with no matching files", async () => {
+    const run = deps({ tests: ["green"], listFiles: async () => [] });
+    const result = await executeAgent(run.deps, { request: "رفع باگ ورود", branch: "feature/x", pick: async () => [] });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("NO_FILE_TO_READ");
   });
 });

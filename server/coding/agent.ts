@@ -3,6 +3,7 @@
  * run the tests through GitHub Actions, and commit only on green. One retry on red, then stop.
  */
 import type { LoadedFile } from "./filePick";
+import { isCreateFileRequest } from "./filePick";
 
 export type AgentStep = {
   key: "read" | "propose" | "diff" | "test" | "retry" | "commit" | "pr" | "stop" | "approval";
@@ -18,6 +19,9 @@ export function buildAgentPrompt(request: string, files: LoadedFile[]): string {
   const context = files.map(file => `--- FILE: ${file.path}\n${file.text}\n--- END ${file.path}`).join("\n\n");
   return [
     "You are a careful coding agent. Change only the files you need.",
+    ...(files.length === 0
+      ? ["No existing files matched. Create the requested file(s) from scratch and use the exact path from the Request."]
+      : []),
     "Answer with one block per file, exactly in this form:",
     "===FILE: path/to/file===",
     "...full new file content...",
@@ -93,8 +97,14 @@ export async function executeAgent(
     const read = await deps.readFile(path);
     if (read.ok) files.push({ path, text: read.text });
   }
-  await deps.record({ key: "read", title: "خواندن فایل‌ها", detail: `${files.length} فایل خوانده شد.`, status: files.length ? "done" : "failed" });
-  if (files.length === 0) return { status: "failed", prUrl: "", reason: "NO_FILE_TO_READ", edits: [] };
+  const createsNewFile = files.length === 0 && isCreateFileRequest(input.request);
+  await deps.record({
+    key: "read",
+    title: createsNewFile ? "ساخت فایل جدید" : "خواندن فایل‌ها",
+    detail: createsNewFile ? "فایل موجودی برای خواندن نبود؛ فایل جدید از صفر ساخته می‌شود." : `${files.length} فایل خوانده شد.`,
+    status: files.length || createsNewFile ? "done" : "failed",
+  });
+  if (files.length === 0 && !createsNewFile) return { status: "failed", prUrl: "", reason: "NO_FILE_TO_READ", edits: [] };
 
   const answer = await deps.askModel(buildAgentPrompt(input.request, files));
   if (!answer.ok) {

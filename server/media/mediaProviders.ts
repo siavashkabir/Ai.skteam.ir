@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
 import { cloudflareAccountBase, isCloudflareAi } from "../providers/modelList";
-import { isUsableMediaModel } from "./mediaModels";
+import { isImageEditModel, isUsableMediaModel } from "./mediaModels";
 
 export type MediaKind = "image" | "video" | "music" | "voice";
 export const MEDIA_KINDS: MediaKind[] = ["image", "video", "music", "voice"];
@@ -182,17 +182,65 @@ const workersAi: MediaAdapter = {
   label: "Cloudflare Workers AI",
   kinds: ["image", "voice"],
   matches: connection => isCloudflareAi(connection),
-  build: ({ endpoint, model, apiKey, prompt, kind, spec }) => {
+  supportsEdit: true,
+  build: ({ endpoint, model, apiKey, prompt, kind, spec, edit, referenceImages }) => {
     const base = cloudflareAccountBase(endpoint);
     if (!base) return null;
+    const parsed = normalizeSpec(spec);
+    if (edit) {
+      // Only a real image-to-image model may edit: flux-1-schnell is text-to-image only.
+      if (!model || !isImageEditModel({ provider_connection_id: null, catalog_key: model })) return null;
+      const refs = (referenceImages ?? []).filter(ref => ref.base64);
+      if (refs.length === 0) return null;
+      const url = `${base}/ai/run/${model.replace(/^\/+/, "")}`;
+      if (/^@cf\/black-forest-labs\/flux-2-/i.test(model)) {
+        // FLUX.2 takes multipart form data with up to four reference photos (person, garment, ...).
+        const form = new FormData();
+        form.append("prompt", prompt);
+        form.append("width", String(Math.min(1920, Math.max(256, parsed.width ?? 1024))));
+        form.append("height", String(Math.min(1920, Math.max(256, parsed.height ?? 1024))));
+        if (parsed.seed !== null) form.append("seed", String(parsed.seed));
+        refs.slice(0, 4).forEach((ref, index) => {
+          const bytes = base64Bytes(ref.base64);
+          const blob = new Blob([bytes], { type: ref.mimeType || "image/png" });
+          form.append(`input_image_${index}`, blob, ref.name || `reference-${index + 1}.png`);
+        });
+        const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+        return { url, method: "POST", headers, body: null, form };
+      }
+      // Stable Diffusion img2img takes one input photo as base64.
+      const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+      return {
+        url,
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          prompt,
+          image_b64: refs[0].base64,
+          strength: 0.75,
+          num_steps: 12,
+          ...(parsed.seed !== null ? { seed: parsed.seed } : {}),
+        }),
+      };
+    }
     // Only an image model may draw; the chat default model is replaced.
     const imageModel = model && /flux|stable-diffusion|sdxl|image/i.test(model) ? model : "@cf/black-forest-labs/flux-1-schnell";
     const voiceModel = "@cf/openai/whisper-large-v3-turbo";
     const chosen = kind === "image" ? imageModel : kind === "voice" ? voiceModel : model;
     if (!chosen) return null;
-    const parsed = normalizeSpec(spec);
+    const url = `${base}/ai/run/${chosen.replace(/^\/+/, "")}`;
+    if (kind === "image" && /^@cf\/black-forest-labs\/flux-2-/i.test(chosen)) {
+      // FLUX.2 takes multipart form data even for a text-only prompt.
+      const form = new FormData();
+      form.append("prompt", prompt);
+      form.append("width", String(Math.min(1920, Math.max(256, parsed.width ?? 1024))));
+      form.append("height", String(Math.min(1920, Math.max(256, parsed.height ?? 1024))));
+      if (parsed.seed !== null) form.append("seed", String(parsed.seed));
+      const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+      return { url, method: "POST", headers, body: null, form };
+    }
     return {
-      url: `${base}/ai/run/${chosen.replace(/^\/+/, "")}`,
+      url,
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(kind === "image" ? { prompt, steps: 4, ...(parsed.seed !== null ? { seed: parsed.seed } : {}) } : { prompt }),
@@ -204,7 +252,10 @@ const workersAi: MediaAdapter = {
     const encoded = result.image ?? result.audio;
     if (typeof encoded === "string" && encoded.length > 100) {
       const bytes = base64Bytes(encoded);
-      return [{ kind, bytes, ...(kind === "image" ? { mimeType: "image/png", extension: "png" } : { mimeType: "audio/mpeg", extension: "mp3" }) }];
+      // Workers AI answers JPEG for some image models and PNG for others; sniff the real type.
+      const starts = typeof encoded === "string" ? encoded.slice(0, 16) : "";
+      const imageType = starts.startsWith("/9j/") ? { mimeType: "image/jpeg", extension: "jpg" } : { mimeType: "image/png", extension: "png" };
+      return [{ kind, bytes, ...(kind === "image" ? imageType : { mimeType: "audio/mpeg", extension: "mp3" }) }];
     }
     return [];
   },
@@ -602,12 +653,14 @@ export async function generateMedia(
   for (const connection of chain) {
     const adapter = adapterFor(connection);
     const label = String(connection.display_name ?? connection.provider_name);
+    const model = input.models?.[connection.id] ?? connection.default_model;
+    // An edit must never ask a provider that has no edit model (for example a chat default).
+    if (input.edit && adapter.id !== "generic" && (!model || !isImageEditModel({ provider_connection_id: connection.id, catalog_key: model }))) continue;
     const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: connection.id, p_exclude: [] });
     const claim = Array.isArray(claimed) ? claimed[0] : null;
     if (!claim) { attempts.push({ provider: label, status: 0, error: "NO_KEY" }); continue; }
     const apiKey = await decryptSecret(String(claim.r_ciphertext), providerKeyAad(String(claim.r_id), connection.id));
     if (!apiKey) { attempts.push({ provider: label, status: 0, error: "KEY_DECRYPT_FAILED" }); continue; }
-    const model = input.models?.[connection.id] ?? connection.default_model;
     const request = adapter.build({
       endpoint: String(connection.endpoint),
       model,
@@ -661,6 +714,9 @@ export async function generateMedia(
       attempts.push({ provider: label, status: 0, error: error instanceof Error ? error.message.slice(0, 160) : "MEDIA_REQUEST_FAILED" });
     }
   }
+  if (input.edit && attempts.length === 0) {
+    return { ok: false, attempts: [{ provider: "image-edit", status: 0, error: "IMAGE_EDIT_NOT_CONFIGURED" }] };
+  }
   return { ok: false, attempts };
 }
 
@@ -668,13 +724,15 @@ export async function generateMedia(
 export function mediaErrorFa(attempts: Array<{ provider: string; status: number; error: string }>, adapterLabel?: string): string {
   if (attempts.length === 0) return "هیچ ارائه‌دهندهٔ رسانه‌ای برای این دسته وصل نیست. در تب رسانه یک ارائه‌دهنده و مدل اضافه کن.";
   if (attempts.some(attempt => attempt.error === "IMAGE_EDIT_NOT_CONFIGURED")) {
-    return "مدل یا ارائه‌دهندهٔ ویرایش تصویر تنظیم نشده است. برای ویرایش عکس با عکس آپلودی، یک ارائه‌دهندهٔ تصویری با قابلیت ویرایش (مثل OpenAI gpt-image-1 یا Gemini flash-image) وصل کن و مدل تصویر را روشن کن.";
+    return "مدل یا ارائه‌دهندهٔ ویرایش تصویر تنظیم نشده است. برای ویرایش عکس با عکس آپلودی، یک ارائه‌دهندهٔ تصویری با قابلیت ویرایش (مثل Cloudflare flux-2-klein-4b، Gemini flash-image یا OpenAI gpt-image-1) وصل کن و مدل تصویر قابل ویرایش را روشن کن.";
   }
   const first = attempts[0];
   if (first.error === "NO_KEY") return `برای ${first.provider} کلید فعال نیست. در تب رسانه یک کلید ذخیره کن.`;
   if (first.error === "KEY_DECRYPT_FAILED") return `کلید ${first.provider} رمزگشایی نشد. کلید را دوباره ذخیره کن.`;
   if (first.error === "PROVIDER_NOT_READY") return `آدرس یا مدل ${first.provider} کامل نیست. آدرس پایه و نام مدل را در تب رسانه بررسی کن.`;
   if (first.error.includes("401")) return `کلید ${first.provider} رد شد. کلید را بررسی کن.`;
+  if (first.error.includes("429")) return `سهمیه یا اعتبار ${first.provider} برای این درخواست تمام شده یا درخواست‌ها زیاد است (429). کمی بعد یا بعد از شارژ اعتبار دوباره تلاش کن.`;
+  if (first.error.includes("410")) return `این مدل در ${first.provider} بازنشسته شده و دیگر در دسترس نیست (410). یک مدل دیگر را روشن کن.`;
   if (first.error.includes("403")) {
     const detail = first.error.split(":").slice(1).join(":").trim();
     return `حساب ${first.provider} درخواست را رد کرد (403)${detail ? `: ${detail}` : ""}. اعتبار/اشتراک یا محدودیت محتوا را بررسی کن.`;

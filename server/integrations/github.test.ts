@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  commitGithubFile, createGithubBranch, deployAllowed, exchangeGithubCode, githubOAuthUrl,
+  commitGithubFile, createGithubBranch, deployAllowed, ensureGithubBranch, exchangeGithubCode, githubOAuthUrl,
   listGithubRepos, readGithubFile, readGithubTree, splitRepo, testGithubConnection, tokenEnd,
 } from "./github";
 
@@ -90,6 +90,26 @@ describe("branches", () => {
   it("refuses to create a branch called main", async () => {
     const { fetcher } = fakeFetch(() => ({ body: {} }));
     expect((await createGithubBranch(fetcher, "t", REPO, "main")).message).toBe("INVALID_BRANCH");
+  });
+
+  it("keeps an existing working branch untouched", async () => {
+    const { fetcher, calls } = fakeFetch(() => ({ body: { object: { sha: "abc" } } }));
+    const result = await ensureGithubBranch(fetcher, "t", REPO, "skteam/agent", "main");
+    expect(result).toMatchObject({ ok: true, created: false, message: "BRANCH_EXISTS" });
+    expect(calls.some(call => call.init?.method === "POST")).toBe(false);
+  });
+
+  it("creates a missing working branch from main", async () => {
+    const { fetcher, calls } = fakeFetch(({ url, init }) => {
+      if ((init?.method ?? "GET") === "GET" && url.includes("/git/ref/heads/skteam%2Fagent")) return { status: 404, body: { message: "Not Found" } };
+      if (url.includes("/git/ref/heads/main")) return { body: { object: { sha: "base123" } } };
+      if (url.endsWith("/git/refs") && init?.method === "POST") return { status: 201, body: { ref: "refs/heads/skteam/agent" } };
+      return { status: 404, body: {} };
+    });
+    const result = await ensureGithubBranch(fetcher, "t", REPO, "skteam/agent", "main");
+    expect(result).toMatchObject({ ok: true, created: true, message: "BRANCH_CREATED" });
+    const create = calls.find(call => call.url.endsWith("/git/refs"));
+    expect(JSON.parse(String(create?.init?.body))).toEqual({ ref: "refs/heads/skteam/agent", sha: "base123" });
   });
 });
 

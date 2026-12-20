@@ -10,7 +10,7 @@ export default function UnifiedStudio({ language, initialMode, isGuest = false }
   const [active, setActive] = useSessionState<StudioModeKey>("sk-studio-mode", initialMode ?? "chat");
   // Media modes ask the server what is really connected; no static "needs a provider" line.
   const [media, setMedia] = useState<{ ready: boolean; hint?: string | null; provider?: string | null; model?: string | null } | null>(null);
-  const mediaKind = active === "image" ? "image" : active === "video" ? "video" : active === "music" ? "music" : null;
+  const mediaKind = active === "image" ? "image" : active === "video" ? "video" : active === "music" ? "music" : active === "voice" ? "voice" : null;
   useEffect(() => {
     if (!mediaKind) { setMedia(null); return; }
     let alive = true;

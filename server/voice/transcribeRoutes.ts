@@ -4,6 +4,16 @@ import { isUuid, readBody, requireMember } from "../lib/api";
 import { createServiceRoleClient } from "../supabase";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
 import { selectTranscriptionModel, type TranscriptionCandidate } from "../lib/voiceModels";
+import { cloudflareAccountBase, isCloudflareAi } from "../providers/modelList";
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
 
 const BUCKET = "sk-private-files";
 /** Speech-to-text services usually accept 25 MB per request. */
@@ -21,18 +31,21 @@ async function pickTranscriptionModel(svc: NonNullable<ReturnType<typeof createS
     .eq("enabled", true)
     .order("sort_order", { ascending: true })
     .limit(50);
+  type ProviderRow = { id: string; endpoint: string | null; enabled: boolean };
   type Row = {
     sort_order: number;
     enabled: boolean;
     ai_models?: {
       id: string; catalog_key: string; enabled: boolean; availability_status: string; provider_connection_id: string;
-      provider_connections?: Array<{ id: string; endpoint: string | null; enabled: boolean }>;
+      // PostgREST returns an object for a many-to-one join; some clients wrap it in an array.
+      provider_connections?: ProviderRow[] | ProviderRow | null;
     } | null;
   };
   const candidates: TranscriptionCandidate[] = [];
   for (const row of (data ?? []) as unknown as Row[]) {
     const model = row.ai_models;
-    const provider = model?.provider_connections?.[0];
+    const relation = model?.provider_connections;
+    const provider = Array.isArray(relation) ? relation[0] : relation ?? null;
     if (!model || !provider) continue;
     candidates.push({
       modelId: model.id,
@@ -93,24 +106,44 @@ export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
     const { data: blob, error: downloadError } = await svc.storage.from(BUCKET).download(String(file.object_key));
     if (downloadError || !blob) return c.json({ error: "AUDIO_READ_FAILED" }, 502);
 
-    const form = new FormData();
-    form.append("file", blob, `voice.${String(file.mime_type).includes("ogg") ? "ogg" : String(file.mime_type).includes("mp4") ? "mp4" : "webm"}`);
-    form.append("model", model.catalogKey);
-    form.append("response_format", "json");
-
+    const endpoint = String(model.endpoint).replace(/\/+$/, "");
     let status = 0;
     let transcript: string | null = null;
     try {
-      const response = await fetch(`${String(model.endpoint).replace(/\/+$/, "")}/audio/transcriptions`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}` },
-        body: form,
-        signal: AbortSignal.timeout(45_000),
-      });
-      status = response.status;
-      if (response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { text?: string };
-        transcript = typeof payload.text === "string" ? payload.text.trim().slice(0, 20_000) : null;
+      if (isCloudflareAi({ endpoint })) {
+        // Workers AI has no OpenAI /audio/transcriptions route: whisper runs on /ai/run/<model>.
+        const accountBase = cloudflareAccountBase(endpoint);
+        if (!accountBase) throw new Error("INVALID_CLOUDFLARE_ENDPOINT");
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const audio = /whisper-large-v3-turbo/i.test(model.catalogKey) ? toBase64(bytes) : Array.from(bytes);
+        const response = await fetch(`${accountBase}/ai/run/${model.catalogKey}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ audio }),
+          signal: AbortSignal.timeout(45_000),
+        });
+        status = response.status;
+        if (response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as { result?: { text?: string }; text?: string };
+          const text = payload.result?.text ?? payload.text;
+          transcript = typeof text === "string" ? text.trim().slice(0, 20_000) : null;
+        }
+      } else {
+        const form = new FormData();
+        form.append("file", blob, `voice.${String(file.mime_type).includes("ogg") ? "ogg" : String(file.mime_type).includes("mp4") ? "mp4" : "webm"}`);
+        form.append("model", model.catalogKey);
+        form.append("response_format", "json");
+        const response = await fetch(`${endpoint}/audio/transcriptions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: form,
+          signal: AbortSignal.timeout(45_000),
+        });
+        status = response.status;
+        if (response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as { text?: string };
+          transcript = typeof payload.text === "string" ? payload.text.trim().slice(0, 20_000) : null;
+        }
       }
     } catch {
       status = 0;

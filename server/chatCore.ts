@@ -1,4 +1,4 @@
-import { buildModelMessages, makeTitle, type ModelMessage } from "./lib/chatContext";
+import { buildModelMessages, makeTitle, type ModelImage, type ModelMessage } from "./lib/chatContext";
 import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing";
 import type { Target } from "./lib/providers";
 import { modelFingerprint } from "./lib/fingerprint";
@@ -43,7 +43,7 @@ export function resolveModelRate(modelCredits: Record<string, number> | undefine
   return typeof own === "number" && Number.isFinite(own) && own > 0 ? own : fallback;
 }
 
-export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string };
+export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string; images?: ModelImage[] };
 export type ChatResult = {
   conversationId: string; messageId: string | null; text: string; tokens: number; partial: boolean;
   usage: UsageNumbers; credits: number; provider: string; model: string; keyId: string | null; attempts: number;
@@ -93,6 +93,15 @@ export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtim
   const systemPrompt = [runtime.systemPrompt, personaText].map(part => part?.trim()).filter(Boolean).join("\n\n");
   const messages = buildModelMessages(recent, { systemPrompt });
   if (!messages.some(m => m.role === "user")) throw new ChatError(400, "NOTHING_TO_ANSWER");
+  // Real image attachments belong to the newest user message of this turn only.
+  if (body.images?.length) {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user") {
+        messages[index] = { ...messages[index], images: body.images };
+        break;
+      }
+    }
+  }
   return { conversationId, messages, replacedMessageId, store, runtime, router: input.router };
 }
 
