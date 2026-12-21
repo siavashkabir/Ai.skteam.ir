@@ -13,8 +13,6 @@ import PublicSite, { PUBLIC_PATHS } from "./pages/PublicSite";
 import { applySeo, seoForPanel } from "./lib/seo";
 import { APP_PATHS } from "./lib/appRoutes";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
-import RobotAvatar from "./components/chat/RobotAvatar";
-import BrandTypeLine from "./components/ui/BrandTypeLine";
 import OfflineGate from "./components/system/OfflineGate";
 import InstallPrompt from "./components/system/InstallPrompt";
 import SharedConversation from "./pages/SharedConversation";
@@ -109,7 +107,7 @@ function AuthGate() {
   }, []);
 
   if (shareToken) return <SharedConversation token={shareToken} />;
-  if (loading) return <div className="auth-shell"><div className="auth-card sk-wait-card"><span className="auth-mascot"><RobotAvatar size={64} /></span><span className="eyebrow">دستیار هوشمند SK</span><BrandTypeLine text="دستیار هوشمند پنل SK Team" /><h1>در حال بررسی نشست…</h1></div></div>;
+  if (loading) return <div className="auth-shell"><div className="auth-card sk-wait-card"><img className="auth-brand-logo" src="/skteam-ring.png" alt="SK Team" width={112} height={112} /><h1>در حال بررسی نشست…</h1></div></div>;
   // Public pages carry their own title, description and JSON-LD; the panel and the sign-in page
   // tell search engines not to index them.
   // A signed-in member who opens /invite, /coding or /media gets the app section, not the public page.

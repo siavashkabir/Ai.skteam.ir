@@ -45,7 +45,7 @@ describe("technical SEO of the released files", () => {
   });
 
   it("lists the public home page plus the content pages and the indexable auth pages", () => {
-    expect([...PUBLIC_PATHS].sort()).toEqual(["/", "/about", "/coding", "/faq", "/features", "/invite", "/media", "/pricing", "/terms"]);
+    expect([...PUBLIC_PATHS].sort()).toEqual(["/", "/about", "/coding", "/download", "/faq", "/features", "/invite", "/media", "/pricing", "/terms"]);
     expect([...INDEXABLE_AUTH_PATHS]).toEqual(["/login", "/signup"]);
   });
 

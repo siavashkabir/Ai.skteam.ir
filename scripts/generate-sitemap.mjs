@@ -18,6 +18,7 @@ const pages = [
   { path: "/faq", priority: "0.8" },
   { path: "/about", priority: "0.6" },
   { path: "/invite", priority: "0.6" },
+  { path: "/download", priority: "0.8" },
 ];
 
 const today = new Date().toISOString().slice(0, 10);

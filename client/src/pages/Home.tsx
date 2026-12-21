@@ -36,6 +36,8 @@ import BackupButton from "@/components/admin/BackupButton";
 import MemberImageStudio from "@/components/media/MemberImageStudio";
 import LocalModelsManager from "@/components/chat/LocalModelsManager";
 import MemoryPanel from "@/components/account/MemoryPanel";
+import DownloadView from "@/components/system/DownloadView";
+import InstallAppBar from "@/components/system/InstallAppBar";
 import { startSessionHeartbeat } from "@/lib/session";
 import {
   Activity,
@@ -86,6 +88,7 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   TerminalSquare,
   Trash2,
@@ -111,7 +114,7 @@ import AssistantProfiles from "@/components/admin/AssistantProfiles";
 import AdminInbox from "@/components/admin/AdminInbox";
 import InviteView from "@/components/account/InviteView";
 
-type ViewKey = "studio" | "chat" | "coding" | "media" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings" | "events" | "localModels";
+type ViewKey = "studio" | "chat" | "coding" | "media" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings" | "events" | "localModels" | "download";
 type Language = "fa" | "en" | "tr";
 type JobStatus = "queued" | "running" | "waiting" | "done";
 
@@ -133,6 +136,9 @@ Object.assign(labels.tr, trOverrides);
 Object.assign(labels.fa, { rejected: "ردشده", chatErrorUnconfigured: "اتصال ارائه‌دهندهٔ هوش مصنوعی هنوز توسط مدیر تنظیم نشده است؛ پیام ذخیره شد اما اجرا نشد و هزینه‌ای ثبت نشد.", chatErrorGeneric: "اجرای درخواست انجام نشد؛ پیام شما ذخیره شده و پس از رفع اتصال می‌توان دوباره تلاش کرد.", fileHint: "سقف این bucket خصوصی ۵۰ مگابایت برای هر فایل است و رکورد مالکیت در دیتابیس ثبت می‌شود.", settingsDescription: "زبان، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند.", languageDescription: "انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.", modelDescription: "در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.", externalDescription: "GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند." });
 Object.assign(labels.en, { rejected: "Rejected", chatErrorUnconfigured: "The AI provider is not configured by the owner yet; your message was saved but not executed and no usage was recorded.", chatErrorGeneric: "The request was not executed; your message was saved and can be retried after the connection is fixed.", fileHint: "The private bucket limit is 50 MB per file and ownership is recorded in the database.", settingsDescription: "Control language, model-name privacy and personal connections here.", languageDescription: "Your language choice is stored on the account and restored on later sign-ins.", modelDescription: "Members see only “SK intelligent assistant” and general work status.", externalDescription: "GitHub, Cloudflare, Turso and Supabase connect only through OAuth or encrypted credentials with limited scope." });
 Object.assign(labels.tr, { rejected: "Reddedildi", chatErrorUnconfigured: "Yapay zeka sağlayıcısı henüz yönetici tarafından yapılandırılmadı; mesajınız kaydedildi ancak çalıştırılmadı ve kullanım yazılmadı.", chatErrorGeneric: "İstek çalıştırılmadı; mesajınız kaydedildi ve bağlantı düzeltildikten sonra yeniden denenebilir.", fileHint: "Özel bucket dosya başına 50 MB ile sınırlıdır ve sahiplik veritabanına kaydedilir.", settingsDescription: "Dil, model adı gizliliği ve kişisel bağlantıları buradan yönetin.", languageDescription: "Dil seçiminiz hesaba kaydedilir ve sonraki girişlerde geri yüklenir.", modelDescription: "Üyeler yalnızca “SK akıllı asistanı” ve genel çalışma durumunu görür.", externalDescription: "GitHub, Cloudflare, Turso ve Supabase yalnızca OAuth veya sınırlı kapsamlı şifreli kimlik bilgileriyle bağlanır." });
+Object.assign(labels.fa, { downloadApp: "دانلود اپلیکیشن" });
+Object.assign(labels.en, { downloadApp: "Download app" });
+Object.assign(labels.tr, { downloadApp: "Uygulamayı indir" });
 function useUiLanguage() { return useContext(LanguageContext); }
 function tr(key: string, language: Language) { return labels[language][key] ?? labels.fa[key] ?? key; }
 
@@ -159,7 +165,7 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
 
 const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
 
-const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events", "localModels"];
+const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events", "localModels", "download"];
 
 // Persian is the default for this panel. Only a valid saved choice changes it.
 function initialLanguage(): Language {
@@ -922,6 +928,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
     if (activeView === "settings") return tr("settings", language);
     if (activeView === "help") return tr("help", language);
     if (activeView === "invite") return language === "en" ? "Invite" : language === "tr" ? "Davet" : "دعوت دوستان";
+    if (activeView === "download") return tr("downloadApp", language);
     return getLabel(navItems.find((item) => item.key === activeView) || navItems[0], language);
   }, [activeView, language]);
 
@@ -965,7 +972,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
       <LanguageContext.Provider value={language}>
         <div className="app-shell neon-dashboard role-loading-screen" role="status" aria-live="polite">
           <div className="role-loading-card">
-            <div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div>
+            <img className="role-loading-logo" src="/skteam-ring.png" alt="SK Team" width={112} height={112} />
             <span className="role-loading-spinner" aria-hidden="true" />
             <strong>{language === "en" ? "Checking your account…" : language === "tr" ? "Hesabınız denetleniyor…" : "در حال بررسی نقش حساب…"}</strong>
             <small>{viewer.failed
@@ -979,10 +986,10 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
 
   return <LanguageContext.Provider value={language}><div className="app-shell neon-dashboard">
     <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
-      <div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><div><strong>Ai.Skteam</strong><small>{language === "en" ? "فضای کار هوشمند" : language === "tr" ? "akıllı çalışma alanı" : "فضای کار هوشمند"}</small></div><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button></div>
+      <div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><button className="sidebar-close" onClick={() => setSidebarOpen(false)} aria-label={tr("closeMenu", language)}><X size={18} /></button></div>
       <div className="workspace-switcher"><div className="workspace-switcher-icon"><FolderKanban size={16} /></div><div><small>{tr("activeWorkspace", language)}</small><strong>{language === "en" ? "SK Control Room" : language === "tr" ? "SK Kontrol Odası" : "اتاق فرمان SK"}</strong></div><ChevronDown size={15} /></div>
       <nav className="main-nav"><span className="nav-label">{tr("workArea", language)}</span>{navItems.filter((item) => menuVisible(viewer.role, item.key)).map((item) => <button key={item.key} className={activeView === item.key ? "active" : ""} onClick={() => navigate(item.key)}><item.icon size={17} /><span>{getLabel(item, language)}</span>{item.key === "inbox" && unreadInbox > 0 && <em>{formatCount(unreadInbox, localeOf(language))}</em>}</button>)}{isAdmin && <><span className="nav-label nav-admin-label">{isOwner ? tr("ownerPreview", language) : tr("adminPanel", language)}</span><button className={activeView === "admin" ? "active" : ""} onClick={() => navigate("admin")}><LayoutDashboard size={17} /><span>{isOwner ? tr("admin", language) : tr("adminPanel", language)}</span>{isOwner && <span className="admin-badge">مالک</span>}</button></>}</nav>
-      <div className="sidebar-bottom"><button className="quota-mini quota-mini-button" onClick={() => navigate("usage")}><div className="quota-head"><span>{tr("usage", language)}</span><StatusPill status={quota ? "ready" : "disabled"} label={quota ? tr("availableCredit", language) : tr("loading", language)} /></div><strong>{shownBalance === null || shownBalance === undefined ? "۰" : formatCount(shownBalance, localeOf(language))}</strong><small>{preview && !preview.usageConfigured ? "لاگ مصرف عضو وصل نیست" : `${formatCount(shownTokens, localeOf(language))} توکن امروز`}</small></button><button className="sidebar-link" onClick={() => navigate("settings")}><Settings2 size={16} /> {tr("settings", language)}</button><button className="sidebar-link" onClick={() => navigate("help")}><CircleDot size={16} /> {tr("help", language)} <ArrowUpRight size={13} /></button><button className="sidebar-link" onClick={onSignOut}><LogOut size={16} /> {tr("signOut", language)}</button></div>
+      <div className="sidebar-bottom"><button className="quota-mini quota-mini-button" onClick={() => navigate("usage")}><div className="quota-head"><span>{tr("usage", language)}</span><StatusPill status={quota ? "ready" : "disabled"} label={quota ? tr("availableCredit", language) : tr("loading", language)} /></div><strong>{shownBalance === null || shownBalance === undefined ? "۰" : formatCount(shownBalance, localeOf(language))}</strong><small>{preview && !preview.usageConfigured ? "لاگ مصرف عضو وصل نیست" : `${formatCount(shownTokens, localeOf(language))} توکن امروز`}</small></button><button className={`sidebar-link${activeView === "download" ? " active" : ""}`} onClick={() => navigate("download")}><Smartphone size={16} /> {tr("downloadApp", language)}</button><button className="sidebar-link" onClick={() => navigate("settings")}><Settings2 size={16} /> {tr("settings", language)}</button><button className="sidebar-link" onClick={() => navigate("help")}><CircleDot size={16} /> {tr("help", language)} <ArrowUpRight size={13} /></button><button className="sidebar-link" onClick={onSignOut}><LogOut size={16} /> {tr("signOut", language)}</button></div>
       <button className="profile-chip" onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={36} /><div><strong dir="auto">{shownName || (isOwner ? tr("ownerAccount", language) : isAdmin ? tr("adminPanel", language) : tr("user", language))}</strong><small>{previewMember ? (language === "fa" ? "پیش‌نمایش عضو" : language === "tr" ? "Üye önizlemesi" : "Member preview") : shownRole === "admin" || shownRole === "super_admin" ? tr("admin", language) : tr("user", language)}</small></div><MoreHorizontal size={16} /></button>
     </aside>
     {sidebarOpen && <button className="sidebar-overlay" aria-label={tr("closeMenu", language)} onClick={() => setSidebarOpen(false)} />}
@@ -995,7 +1002,8 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
           <button onClick={() => window.dispatchEvent(new CustomEvent("sk-preview-member", { detail: null }))}>خروج از پیش‌نمایش</button>
         </div>
       )}
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button" onClick={() => navigate("inbox")} aria-label={unreadInbox > 0 ? `${formatCount(unreadInbox, localeOf(language))} پیام نخوانده` : tr("inbox", language)} title={tr("inbox", language)}><Inbox size={18} />{unreadInbox > 0 && <span className="notification-count">{formatCount(unreadInbox, localeOf(language))}</span>}</button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button" onClick={() => navigate("inbox")} aria-label={unreadInbox > 0 ? `${formatCount(unreadInbox, localeOf(language))} پیام نخوانده` : tr("inbox", language)} title={tr("inbox", language)}><Inbox size={18} />{unreadInbox > 0 && <span className="notification-count">{formatCount(unreadInbox, localeOf(language))}</span>}</button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div>      </header>
+      <InstallAppBar language={language} onAction={() => { if (isGuest) window.location.assign("/download"); else navigate("download"); }} />
       <FirstVisitTour language={language} />
       {isGuest && (
         <div className="guest-topbar" role="status">
@@ -1012,7 +1020,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
       )}
       <ShortcutBar />
       <GlobalSearch />
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}</div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</div>
     </main>
   </div></LanguageContext.Provider>;
 }

@@ -1,31 +1,32 @@
-import { useEffect } from "react";
-import { ArrowLeft, ArrowUpRight, Check, HelpCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Download, HelpCircle, Languages, Menu, Smartphone, X } from "lucide-react";
 import { applySeo } from "@/lib/seo";
-
-type PageKey = "home" | "features" | "pricing" | "faq" | "about" | "coding" | "media" | "invite" | "terms";
-type Language = "fa" | "en" | "tr";
+import { APP_LANGUAGE_LABELS, directionOf, readStoredLanguage, saveStoredLanguage, type AppLanguage } from "@/lib/appLanguage";
+import { APK_DOWNLOAD_URL, DOWNLOAD_TEXT } from "@/lib/downloadContent";
+import { DownloadGuides } from "@/components/system/DownloadView";
+import InstallAppBar from "@/components/system/InstallAppBar";
+import {
+  NAV_LABELS,
+  PUBLIC_NAV_ITEMS,
+  PUBLIC_UI,
+  publicFaqFor,
+  publicPageFor,
+  type PublicFaqItem,
+  type PublicPage,
+  type PublicPageKey,
+} from "./publicI18n";
 
 const ORIGIN = "https://ai.skteam.ir";
+const LANGUAGE_STORAGE_KEY = "sk-public-language";
 
 /** The card the owner registered in the panel. Shown on the terms page. */
 export const TERMS_CARD_NUMBER = "۶۱۰۴-۳۳۷۸-۷۲۱۱-۱۱۱۵";
 export const TERMS_CARD_HOLDER = "صداقت مقدم";
 
-const NAV: Array<{ path: string; label: string }> = [
-  { path: "/", label: "خانه" },
-  { path: "/features", label: "امکانات" },
-  { path: "/coding", label: "کدنویسی" },
-  { path: "/media", label: "رسانه" },
-  { path: "/pricing", label: "تعرفه" },
-  { path: "/terms", label: "تعرفه و قوانین" },
-  { path: "/faq", label: "پرسش‌ها" },
-  { path: "/about", label: "درباره ما" },
-];
-
-export const CONTACT_LINKS = [
+export const CONTACT_LINKS: Array<{ href: string; label: string }> = [
   { href: "https://skteam.ir", label: "سایت SK Team" },
   { href: "https://t.me/Siavashska", label: "تلگرام مالک" },
-] as const;
+];
 
 const organizationJsonLd = {
   "@context": "https://schema.org",
@@ -48,7 +49,7 @@ const softwareJsonLd = {
   offers: { "@type": "Offer", price: "0", priceCurrency: "IRR", description: "اعتبار هدیهٔ شروع" },
 };
 
-const FAQ: Array<{ q: string; a: string }> = [
+const FAQ: PublicFaqItem[] = [
   { q: "برای شروع باید ثبت‌نام کنم؟", a: "نه. می‌توانی بدون ثبت‌نام و به‌صورت مهمان چند پاسخ رایگان بگیری و پنل را ببینی. برای ادامه، ذخیرهٔ کارها و اعتبار بیشتر یک حساب رایگان بساز." },
   { q: "مهمان چقدر می‌تواند استفاده کند؟", a: "هر مهمان یک اعتبار کوچک رایگان دارد. وقتی این اعتبار تمام شد، پیام روشن می‌بینی و می‌توانی با ساخت حساب رایگان ادامه بدهی." },
   { q: "چه کارهایی می‌توانم انجام دهم؟", a: "گفت‌وگو و پرسش، کمک در نوشتن و کدنویسی، ساخت عکس، و ساخت فیلم و آهنگ. همه‌چیز در یک پنل فارسی و ساده جمع شده است." },
@@ -68,13 +69,27 @@ const inviteContent = {
 /** Real Persian content for the pages that search engines may index. */
 export default function PublicSite({ path }: { path: string }) {
   const clean = path.replace(/^\//, "").split("?")[0];
-  const key = (clean || "home") as PageKey;
-  const page = PAGES[key] ?? PAGES.home;
+  const key = (clean || "home") as PublicPageKey;
+  const [language, setLanguage] = useState<AppLanguage>(() =>
+    typeof window === "undefined" ? "fa" : readStoredLanguage(LANGUAGE_STORAGE_KEY),
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const dir = directionOf(language);
+  const ui = PUBLIC_UI[language] ?? PUBLIC_UI.fa;
+  const page = publicPageFor(language, key, PAGES);
+  const faq = publicFaqFor(language, FAQ);
+  const download = DOWNLOAD_TEXT[language] ?? DOWNLOAD_TEXT.fa;
+  const navLabel = (item: PublicPageKey) => NAV_LABELS[language]?.[item] ?? NAV_LABELS.fa[item];
+  const startGuestLabel = ui.startGuest || "شروع مهمان";
   const canonicalPath = key === "home" ? "/" : `/${key}`;
+  const isActive = (itemPath: string) => (key === "home" ? itemPath === "/" : itemPath === `/${key}`);
+  const Arrow = dir === "rtl" ? ArrowLeft : ArrowRight;
+
   const faqJsonLd = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    mainEntity: FAQ.map(item => ({ "@type": "Question", name: item.q, acceptedAnswer: { "@type": "Answer", text: item.a } })),
+    mainEntity: faq.map(item => ({ "@type": "Question", name: item.q, acceptedAnswer: { "@type": "Answer", text: item.a } })),
   };
 
   useEffect(() => {
@@ -88,32 +103,121 @@ export default function PublicSite({ path }: { path: string }) {
           ? [organizationJsonLd, softwareJsonLd, faqJsonLd]
           : [softwareJsonLd, organizationJsonLd],
     });
-  }, [key, canonicalPath, page.title, page.description]);
+    // The page language wins over the Persian SEO defaults, including the Turkish direction.
+    document.documentElement.lang = language;
+    document.documentElement.dir = dir;
+  }, [key, canonicalPath, page.title, page.description, language, dir]);
+
+  useEffect(() => {
+    saveStoredLanguage(LANGUAGE_STORAGE_KEY, language);
+  }, [language]);
+
+  useEffect(() => {
+    return () => {
+      document.documentElement.lang = "fa";
+      document.documentElement.dir = "rtl";
+    };
+  }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [key]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
+
+  const handleLanguage = (value: string) => {
+    if (value === "fa" || value === "en" || value === "tr") setLanguage(value);
+  };
 
   return (
-    <div className="public-site" dir="rtl">
+    <div className={`public-site${menuOpen ? " menu-open" : ""}`} dir={dir} lang={language}>
       <header className="public-header">
-        <a className="public-brand" href="/"><img src="/skteam-ring.png" alt="نشان SK Team" width={36} height={36} /><span><strong>Ai.Skteam</strong><small>دستیار هوشمند SK Team</small></span></a>
-        <nav className="public-nav" aria-label="صفحه‌های عمومی">
-          {NAV.map(item => <a key={item.path} href={item.path} className={(key === "home" ? item.path === "/" : item.path === `/${key}`) ? "active" : ""}>{item.label}</a>)}
-        </nav>
-        <div className="public-cta">
-          <a className="public-link" href="/chat">شروع مهمان</a>
-          <a className="public-link" href="/invite">دعوت دوستان</a>
-          <a className="public-button" href="/login">ورود</a>
+        <div className="public-header-start">
+          <button
+            type="button"
+            className="public-menu-toggle"
+            aria-expanded={menuOpen}
+            aria-controls="public-mobile-menu"
+            aria-label={menuOpen ? ui.closeMenu : ui.menu}
+            onClick={() => setMenuOpen(value => !value)}
+          >
+            {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+          </button>
+          <nav className="public-nav" aria-label={ui.navLabel}>
+            {PUBLIC_NAV_ITEMS.map(item => (
+              <a key={item.path} href={item.path} className={isActive(item.path) ? "active" : ""} aria-current={isActive(item.path) ? "page" : undefined}>
+                {navLabel(item.key)}
+              </a>
+            ))}
+          </nav>
+        </div>
+        <a className="public-logo" href="/" aria-label="SK Team">
+          <img src="/skteam-ring.png" alt="SK Team" width={52} height={52} />
+        </a>
+        <div className="public-header-end">
+          <label className="public-language">
+            <Languages size={15} aria-hidden="true" />
+            <select value={language} onChange={event => handleLanguage(event.target.value)} aria-label={ui.language} title={ui.language}>
+              {(["fa", "en", "tr"] as AppLanguage[]).map(code => (
+                <option key={code} value={code}>{APP_LANGUAGE_LABELS[code]}</option>
+              ))}
+            </select>
+          </label>
+          <a className="public-button public-login" href="/login">{ui.login}</a>
         </div>
       </header>
 
+      {menuOpen && (
+        <div id="public-mobile-menu" className="public-mobile-menu">
+          <nav aria-label={ui.navLabel}>
+            {PUBLIC_NAV_ITEMS.map(item => (
+              <a key={item.path} href={item.path} className={isActive(item.path) ? "active" : ""} onClick={() => setMenuOpen(false)}>
+                {navLabel(item.key)}
+              </a>
+            ))}
+            <a href="/download" onClick={() => setMenuOpen(false)}>{navLabel("download")}</a>
+          </nav>
+          <div className="public-mobile-cta">
+            <a className="public-link" href="/chat">{startGuestLabel}</a>
+            <a className="public-link" href="/invite">{ui.inviteFriends}</a>
+          </div>
+        </div>
+      )}
+
+      {key === "home" && <InstallAppBar language={language} href="/download" />}
+
       <main>
-        <section className="public-hero">
+        <section className={`public-hero${key === "download" ? " public-hero-download" : ""}`}>
           <span className="eyebrow">{page.eyebrow}</span>
           <h1>{page.h1}</h1>
           <p>{page.lead}</p>
-          <div className="public-actions">
-            <a className="public-button" href="/login">{page.cta}</a>
-            <a className="public-link" href="/chat">امتحان بدون ثبت‌نام <ArrowLeft size={14} /></a>
-          </div>
+          {key === "download" ? (
+            <>
+              <div className="public-actions">
+                <a className="download-apk-button" href={APK_DOWNLOAD_URL} download>
+                  <Download size={20} aria-hidden="true" /> {download.apkButton}
+                </a>
+                <a className="public-link" href="/chat">{startGuestLabel} <Arrow size={14} aria-hidden="true" /></a>
+              </div>
+              <small className="download-apk-note">{download.apkNote}</small>
+            </>
+          ) : (
+            <div className="public-actions">
+              <a className="public-button" href="/login">{page.cta}</a>
+              <a className="public-link" href="/chat">{ui.trialLink} <Arrow size={14} aria-hidden="true" /></a>
+              {key === "home" && <a className="public-link" href="/download"><Smartphone size={15} aria-hidden="true" /> {ui.downloadApp}</a>}
+            </div>
+          )}
         </section>
+
+        {key === "download" && <DownloadGuides language={language} className="public-download-guides" />}
 
         {page.sections.map(section => (
           <section className="public-section" key={section.title}>
@@ -134,9 +238,9 @@ export default function PublicSite({ path }: { path: string }) {
 
         {(key === "faq" || key === "home") && (
           <section className="public-section">
-            <h2>پرسش‌های پرتکرار</h2>
+            <h2>{ui.faqTitle}</h2>
             <div className="public-faq">
-              {FAQ.map(item => (
+              {faq.map(item => (
                 <details key={item.q}>
                   <summary><HelpCircle size={15} /> {item.q}</summary>
                   <p>{item.a}</p>
@@ -147,38 +251,32 @@ export default function PublicSite({ path }: { path: string }) {
         )}
 
         <section className="public-section public-links">
-          <h2>از کجا شروع کنم؟</h2>
+          <h2>{ui.startTitle}</h2>
           <div className="public-link-grid">
-            {NAV.map(item => <a key={item.path} href={item.path}>{item.label} <ArrowUpRight size={14} /></a>)}
+            {PUBLIC_NAV_ITEMS.map(item => <a key={item.path} href={item.path}>{navLabel(item.key)} <ArrowUpRight size={14} /></a>)}
+            <a href="/download">{navLabel("download")} <ArrowUpRight size={14} /></a>
           </div>
         </section>
       </main>
 
       <footer className="public-footer">
         <span>© {new Date().getFullYear()} SK Team</span>
-        <nav aria-label="پیوندهای پایین صفحه">
-          {NAV.map(item => <a key={item.path} href={item.path}>{item.label}</a>)}
-          <a href="/invite">دعوت</a>
-          <a href="/login">ورود</a>
-          <a href="/signup">ثبت‌نام</a>
-          {CONTACT_LINKS.map(link => <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a>)}
+        <nav aria-label={ui.footerNavLabel}>
+          {PUBLIC_NAV_ITEMS.map(item => <a key={item.path} href={item.path}>{navLabel(item.key)}</a>)}
+          <a href="/download">{ui.downloadApp}</a>
+          <a href="/invite">{ui.footerInvite}</a>
+          <a href="/login">{ui.footerLogin}</a>
+          <a href="/signup">{ui.footerSignup}</a>
+          {(language === "fa" ? CONTACT_LINKS : page.sections.find(section => section.links?.some(link => link.href === "https://skteam.ir"))?.links ?? []).map(link => (
+            <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a>
+          ))}
         </nav>
       </footer>
     </div>
   );
 }
 
-type Page = {
-  title: string;
-  description: string;
-  eyebrow: string;
-  h1: string;
-  lead: string;
-  cta: string;
-  sections: Array<{ title: string; text: string; items: string[]; links?: Array<{ href: string; label: string; external?: boolean }> }>;
-};
-
-const PAGES: Record<PageKey, Page> = {
+const PAGES: Record<PublicPageKey, PublicPage> = {
   home: {
     title: "دستیار هوشمند SK Team | چت، کدنویسی و ساخت عکس با هوش مصنوعی فارسی",
     description: "دستیار هوشمند فارسی SK Team برای گفت‌وگو، کدنویسی، ساخت عکس و ویدیو، موسیقی و صدا. بدون ثبت‌نام امتحان کن و چند پاسخ رایگان بگیر.",
@@ -337,9 +435,18 @@ const PAGES: Record<PageKey, Page> = {
     cta: "ساخت حساب",
     sections: [{ title: "قاعدهٔ پاداش", text: "پاداش بعد از اولین پاسخ واقعی پرداخت می‌شود، نه فقط با ثبت‌نام.", items: inviteContent.points }],
   },
+  download: {
+    title: "دانلود اپلیکیشن SK Team",
+    description: "اپلیکیشن اندروید (APK) یا نسخهٔ وب (PWA) SK Team را نصب کن و دستیار هوشمندت را سریع‌تر باز کن.",
+    eyebrow: "اپلیکیشن SK Team",
+    h1: "اپ SK Team را روی گوشی نصب کن",
+    lead: "نسخهٔ اندروید (APK) یا نسخهٔ وب (PWA) را انتخاب کن. هر دو همین پنل ai.skteam.ir را باز می‌کنند.",
+    cta: "دانلود اپلیکیشن اندروید",
+    sections: [],
+  },
 };
 
-export const PUBLIC_PATHS = ["/", "/features", "/pricing", "/faq", "/about", "/coding", "/media", "/invite", "/terms"];
+export const PUBLIC_PATHS = ["/", "/features", "/pricing", "/faq", "/about", "/coding", "/media", "/invite", "/terms", "/download"];
 
 /** The sign-in and sign-up pages are public and indexable too. */
 export const INDEXABLE_AUTH_PATHS = ["/login", "/signup"] as const;

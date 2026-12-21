@@ -71,9 +71,20 @@
         ]
       }
     </script>
+    <style>
+      html, body { background: #0a0c10; }
+      #root { min-height: 100vh; }
+      .boot-splash { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: radial-gradient(circle at 50% 42%, rgba(37,99,235,.24), transparent 56%), #0a0c10; }
+      .boot-splash img { width: clamp(108px, 30vw, 150px); height: auto; border-radius: 50%; box-shadow: 0 0 0 2px rgba(78,234,255,.35), 0 0 34px rgba(34,211,238,.55), 0 0 88px rgba(37,99,235,.45); animation: boot-glow 1.9s ease-in-out infinite; }
+      @keyframes boot-glow {
+        0%, 100% { box-shadow: 0 0 0 2px rgba(78,234,255,.3), 0 0 26px rgba(34,211,238,.42), 0 0 72px rgba(37,99,235,.34); }
+        50% { box-shadow: 0 0 0 2px rgba(78,234,255,.5), 0 0 46px rgba(34,211,238,.68), 0 0 120px rgba(37,99,235,.55); }
+      }
+      @media (prefers-reduced-motion: reduce) { .boot-splash img { animation: none; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot-splash" role="status" aria-label="SK Team"><img src="/skteam-ring.png" alt="SK Team" width="150" height="150" /></div></div>
     <noscript>برای استفاده از پنل، جاوااسکریپت را در مرورگر فعال کنید.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>

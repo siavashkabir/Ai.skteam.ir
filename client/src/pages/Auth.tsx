@@ -1,7 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import BrandTypeLine from "@/components/ui/BrandTypeLine";
-import ChatMascot from "@/components/chat/ChatMascot";
 import { applySeo } from "@/lib/seo";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
@@ -58,9 +56,7 @@ export default function AuthPage({ initialMode }: Props) {
   return (
     <main className="auth-shell" dir="rtl">
       <section className="auth-card">
-        <div className="auth-mascot"><ChatMascot mood="idle" language="fa" greetKey={mode} /></div>
-        <span className="eyebrow">دستیار هوشمند SK</span>
-        <BrandTypeLine text="دستیار هوشمند پنل SK Team" />
+        <img className="auth-brand-logo" src="/skteam-ring.png" alt="SK Team" width={112} height={112} />
         <h1>{mode === "signin" ? "ورود به حساب" : "ساخت حساب کاربری"}</h1>
         <form className="auth-form" onSubmit={(event) => void submit(event)}>
           {mode === "signup" && <label>نام نمایشی<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></label>}
