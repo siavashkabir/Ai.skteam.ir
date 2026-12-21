@@ -882,12 +882,12 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
   useEffect(() => {
     const syncFromUrl = () => {
       const fromHash = window.location.hash.replace(/^#\/?/, "").split("/")[0] as ViewKey;
-      if (viewKeys.includes(fromHash)) setActiveView(fromHash);
+      if (viewKeys.includes(fromHash) && panelViewAllowed(viewer.role, fromHash)) setActiveView(fromHash);
     };
     window.addEventListener("hashchange", syncFromUrl);
     window.addEventListener("popstate", syncFromUrl);
     return () => { window.removeEventListener("hashchange", syncFromUrl); window.removeEventListener("popstate", syncFromUrl); };
-  }, []);
+  }, [viewer.role]);
 
   useEffect(() => {
     void authenticatedFetch("/api/usage/summary").then(async response => {
@@ -1018,9 +1018,9 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
           <button onClick={() => navigate("usage")}>شارژ اعتبار</button>
         </div>
       )}
-      <ShortcutBar />
       <GlobalSearch />
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</div>
+      <ShortcutBar />
     </main>
   </div></LanguageContext.Provider>;
 }

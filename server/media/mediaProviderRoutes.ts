@@ -9,6 +9,7 @@ import { adapterFor, generateMedia, MEDIA_ADAPTERS, MEDIA_KINDS, type MediaConne
 import { testMediaConnection } from "./mediaTest";
 import { runMediaJob } from "./mediaRunner";
 import { mediaProviderStatus } from "./mediaProviderStatus";
+import { MEMBER_MEDIA_FAILED_FA } from "./mediaReadiness";
 import { isAdminRole } from "../lib/roles";
 
 const isKind = (value: unknown): value is MediaKind => typeof value === "string" && (MEDIA_KINDS as string[]).includes(value);
@@ -207,7 +208,7 @@ export function registerMediaProviderRoutes(app: Hono<AppEnv>): void {
       params: (job.params ?? {}) as Record<string, unknown>,
       reservation_id: job.reservation_id,
     }, { allowAllProviders });
-    if (outcome.status === "failed") return c.json({ error: outcome.reason, detail: outcome.detail, job: { id, status: "failed" } }, 502);
-    return c.json({ job: { id, status: "succeeded" }, outputId: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter });
+    if (outcome.status === "failed") return c.json({ error: outcome.reason, detail: allowAllProviders ? outcome.detail : MEMBER_MEDIA_FAILED_FA, job: { id, status: "failed" } }, 502);
+    return c.json({ job: { id, status: "succeeded" }, outputId: outcome.outputId, ...(allowAllProviders ? { provider: outcome.provider, adapter: outcome.adapter } : {}) });
   });
 }

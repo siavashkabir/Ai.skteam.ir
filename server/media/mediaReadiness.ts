@@ -32,6 +32,45 @@ export type MediaReadiness = {
   adapter?: string | null;
 };
 
+export type MemberMediaReadiness = { ready: boolean; reason: string | null; hint: string | null };
+
+export const MEMBER_MEDIA_FAILED_FA = "ساخت رسانه انجام نشد. کمی بعد دوباره تلاش کن یا به مدیر پنل اطلاع بده.";
+export const MEMBER_MEDIA_SETUP_FA = "این امکان برای اعضا آماده نیست. به مدیر پنل اطلاع بده.";
+
+/** Members never see provider or model names in readiness data, hints or raw failure text. */
+export function memberReadiness(readiness: { ready: boolean; reason: string | null; hint: string | null }): MemberMediaReadiness {
+  if (readiness.ready) return { ready: true, reason: null, hint: null };
+  const providerMissing = readiness.reason === "NO_MEDIA_PROVIDER" || readiness.reason === "NO_IMAGE_EDIT_PROVIDER";
+  return { ready: false, reason: readiness.reason, hint: providerMissing ? readiness.hint : MEMBER_MEDIA_SETUP_FA };
+}
+
+/** Replaces internal job errors and provider metadata before a member sees a media job. */
+export function memberMediaJob<T extends Record<string, unknown>>(job: T, privileged: boolean): T {
+  if (privileged || !job || typeof job !== "object") return job;
+  const copy = { ...job } as Record<string, unknown>;
+  if (copy.error) copy.error = "MEDIA_FAILED";
+  return copy as T;
+}
+
+export function memberOutputMetadata(metadata: unknown, privileged: boolean): Record<string, unknown> {
+  if (!metadata || typeof metadata !== "object") return {};
+  if (privileged) return metadata as Record<string, unknown>;
+  const { provider, providerId, adapter, model, ...rest } = metadata as Record<string, unknown>;
+  return rest;
+}
+
+/** Job events are visible to the job owner; strip provider/model data and raw errors for members. */
+export function memberMediaEvent<T extends Record<string, unknown>>(event: T, privileged: boolean): T {
+  if (privileged || !event || typeof event !== "object") return event;
+  const copy = { ...event } as Record<string, unknown>;
+  if (copy.payload && typeof copy.payload === "object") {
+    const payload = memberOutputMetadata(copy.payload, false);
+    if (payload.error) payload.error = "MEDIA_FAILED";
+    copy.payload = payload;
+  }
+  return copy as T;
+}
+
 /**
  * One source of truth for "can this panel make a real image/video/song right now?".
  * Both /api/media/ready and /api/admin/media-settings use this, so they can never disagree.

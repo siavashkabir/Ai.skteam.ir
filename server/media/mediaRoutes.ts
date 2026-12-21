@@ -1,12 +1,12 @@
 import type { Hono } from "hono";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { AppEnv } from "../env";
 import { env } from "../env";
 import { allow, isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
 import { generateMedia, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { pickMediaModels, type MediaModelRow } from "./mediaModels";
-import { mediaReadiness, parseMediaReadyKind } from "./mediaReadiness";
+import { MEMBER_MEDIA_FAILED_FA, mediaReadiness, memberMediaJob, memberOutputMetadata, memberReadiness, parseMediaReadyKind } from "./mediaReadiness";
 import { runMediaJob } from "./mediaRunner";
 import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
 import { requireAdmin } from "../lib/api";
@@ -22,6 +22,11 @@ function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
   const t = value.trim();
   return t ? t.slice(0, max) : null;
+}
+
+async function actorIsPrivileged(client: SupabaseClient, userId: string): Promise<boolean> {
+  const { data } = await client.from("profiles").select("role").eq("id", userId).maybeSingle();
+  return ["admin", "super_admin"].includes(String((data as { role?: string } | null)?.role ?? ""));
 }
 
 /** Service-role client for privileged RPCs (credit reservation). Never exposed to the browser. */
@@ -47,12 +52,12 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     const privileged = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
     if (isEdit) {
       const edit = await imageEditReadiness(svc, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
-      return c.json(edit);
+      return c.json(privileged ? edit : memberReadiness(edit));
     }
     // "voice" is already the adapter chain name; the other kinds drop the ".generate" suffix.
     const shortKind = (kind === "voice" ? "voice" : kind.split(".")[0]) as MediaKind;
     const readiness = await mediaReadiness(svc, shortKind, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
-    return c.json(readiness);
+    return c.json(privileged ? readiness : memberReadiness(readiness));
   });
   // Real media health: one small image and one small video request. Green only when a file returns.
   app.get("/api/health/media", async (c) => {
@@ -81,7 +86,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .limit(50);
 
     if (error) return c.json({ error: "JOBS_READ_FAILED" }, 502);
-    return c.json({ jobs: data ?? [] });
+    const privileged = await actorIsPrivileged(auth.client, auth.user.id);
+    return c.json({ jobs: (data ?? []).map(job => memberMediaJob(job as Record<string, unknown>, privileged)) });
   });
 
   // Playable and downloadable results. The bucket is private, so each file gets a short-lived URL.
@@ -105,13 +111,14 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       .limit(20);
     if (error) return c.json({ error: "JOB_OUTPUTS_READ_FAILED" }, 502);
     const service = serviceClient();
+    const privileged = await actorIsPrivileged(auth.client, auth.user.id);
     const outputs = await Promise.all((rows ?? []).map(async (row) => {
       let url: string | null = null;
       if (service) {
         const { data: signed } = await service.storage.from("sk-private-files").createSignedUrl(row.storage_path as string, 3600);
         url = signed?.signedUrl ?? null;
       }
-      return { ...row, url };
+      return { ...row, metadata: memberOutputMetadata(row.metadata, privileged), url };
     }));
     return c.json({ outputs });
   });
@@ -284,7 +291,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       const readiness = await imageEditReadiness(service, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
       if (!readiness.ready) {
         await logImageEditUnavailable(service, { actorId: auth.user.id, reason: readiness.reason, hint: readiness.hint, referenceCount: referenceFileIds.length });
-        return c.json({ error: "IMAGE_EDIT_NOT_CONFIGURED", reason: readiness.reason, detail: readiness.hint }, 409);
+        return c.json({ error: "IMAGE_EDIT_NOT_CONFIGURED", reason: readiness.reason, detail: privileged ? readiness.hint : memberReadiness(readiness).hint }, 409);
       }
       const checked = await loadReferenceImages(service, auth.user.id, referenceFileIds);
       if (!checked.ok) return c.json({ error: checked.error, detail: checked.detail }, 400);
@@ -383,21 +390,23 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     // output_paths, exactly like GET /api/media/jobs later.
     const { data: freshJob } = await service.from("media_jobs").select("*").eq("id", job.id).maybeSingle();
     if (outcome.status === "failed") {
+      const failedJob = freshJob ?? { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservationId };
       return c.json(
         {
-          job: freshJob ?? { ...job, status: "failed", error: outcome.detail || outcome.reason, reservation_id: reservationId },
+          job: memberMediaJob(failedJob as Record<string, unknown>, allowAllProviders),
           error: outcome.reason,
-          detail: outcome.detail,
-          attempts: outcome.attempts,
+          detail: allowAllProviders ? outcome.detail : MEMBER_MEDIA_FAILED_FA,
+          ...(allowAllProviders ? { attempts: outcome.attempts } : {}),
           reservation: { configured: true, id: reservationId },
         },
         502,
       );
     }
+    const succeededJob = freshJob ?? { ...job, status: "succeeded", progress: 100, reservation_id: reservationId, output_paths: [outcome.storagePath] };
     return c.json(
       {
-        job: freshJob ?? { ...job, status: "succeeded", progress: 100, reservation_id: reservationId, output_paths: [outcome.storagePath] },
-        output: { id: outcome.outputId, provider: outcome.provider, adapter: outcome.adapter, mimeType: outcome.mimeType },
+        job: memberMediaJob(succeededJob as Record<string, unknown>, allowAllProviders),
+        output: { id: outcome.outputId, mimeType: outcome.mimeType, ...(allowAllProviders ? { provider: outcome.provider, adapter: outcome.adapter } : {}) },
         reservation: { configured: true, id: reservationId },
       },
       201,
@@ -498,7 +507,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
 
     if (error) return c.json({ error: "JOB_READ_FAILED" }, 502);
     if (!data) return c.json({ error: "JOB_NOT_FOUND" }, 404);
-
-    return c.json({ job: data });
+    const privileged = await actorIsPrivileged(auth.client, auth.user.id);
+    return c.json({ job: memberMediaJob(data as Record<string, unknown>, privileged) });
   });
 }

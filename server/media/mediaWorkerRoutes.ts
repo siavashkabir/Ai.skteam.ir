@@ -5,6 +5,7 @@ import { ApiError, isUuid, readBody, requireUser } from "../lib/api";
 import { safeEqual } from "../providerSecrets";
 import { createServiceRoleClient } from "../supabase";
 import { isPaidMediaKind } from "./mediaOrders";
+import { memberMediaEvent } from "./mediaReadiness";
 
 const FINAL = new Set(["succeeded", "failed", "cancelled"]);
 
@@ -108,8 +109,9 @@ export function registerMediaWorkerRoutes(app: Hono<AppEnv>): void {
       .limit(500);
 
     if (error) throw new ApiError(502, "MEDIA_EVENTS_READ_FAILED");
-
-    return c.json({ events: data ?? [] });
+    const { data: actor } = await auth.client.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
+    const privileged = ["admin", "super_admin"].includes(String((actor as { role?: string } | null)?.role ?? ""));
+    return c.json({ events: (data ?? []).map(event => memberMediaEvent(event as Record<string, unknown>, privileged)) });
   });
 
   app.patch("/api/internal/media/jobs/:id", async (c) => {
