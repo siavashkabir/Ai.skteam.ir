@@ -17,6 +17,7 @@ import { notifyMember } from "./push/notifyMember";
 import { adapterFor, type MediaConnection, type MediaKind } from "./media/mediaProviders";
 import { mediaProviderStatus } from "./media/mediaProviderStatus";
 import { mediaReadiness } from "./media/mediaReadiness";
+import { modelSupportsTools } from "./lib/toolSupport";
 
 const BUILTIN_PROVIDERS = [
   "Cloudflare", "DeepSeek", "Gemini", "Groq", "HuggingFace", "Mistral", "OpenRouter", "SambaNova", "xAI/Grok", "Apinex",
@@ -459,7 +460,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const snapshot = await catalogSnapshot(auth.client);
     if ("error" in snapshot) return c.json({ error: "MODEL_CATALOG_READ_FAILED", detail: snapshot.error }, 502);
     return c.json({
-      models: snapshot.models,
+      models: snapshot.models.map(row => ({ ...row, supportsTools: modelSupportsTools(row.capabilities) })),
       total: snapshot.total,
       counts: snapshot.counts,
       ready: snapshot.ready,

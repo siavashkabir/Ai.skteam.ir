@@ -49,6 +49,8 @@ import { registerSessionRoutes } from "./sessionRoutes";
 import { registerBackupRoutes } from "./backupRoutes";
 import { registerShareRoutes } from "./shareRoutes";
 import { registerMemoryRoutes } from "./memoryRoutes";
+import { registerSocialRoutes } from "./social/routes";
+import { runSocialScheduler } from "./social/service";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 import { cleanupOldJobs } from "./jobRunner";
 import { createServiceRoleClient } from "./supabase";
@@ -159,6 +161,7 @@ registerSessionRoutes(app);
 registerBackupRoutes(app);
 registerShareRoutes(app);
 registerMemoryRoutes(app);
+registerSocialRoutes(app);
 // Registered last so it can see every route above it.
 registerAdminHealthRoutes(app);
 
@@ -182,9 +185,15 @@ app.onError((error, c) => {
 
 export default {
   fetch: app.fetch,
-  // Cron Trigger (every 30 minutes): refresh the AI model catalog when the admin's schedule says it is due.
-  async scheduled(_event: unknown, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }) {
+  // Two triggers: every minute for due Instagram/social schedules, every five minutes for the
+  // existing health, catalog and background jobs.
+  async scheduled(event: { cron?: string } | undefined, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }) {
     bindEnv(env);
+    const svc = createServiceRoleClient();
+    if (event?.cron === "*/1 * * * *") {
+      if (svc) ctx.waitUntil(runSocialScheduler(svc).catch(() => ({ claimed: 0, published: 0, failed: 0, needsReview: 0 })));
+      return;
+    }
     // Every five minutes: cheap health checks, one open alert per problem, and the model catalog
     // refresh only when its own daily schedule says it is due.
     ctx.waitUntil(runHealthAlerts().catch(() => ({ opened: 0, closed: 0 })));
@@ -195,7 +204,6 @@ export default {
     // Continue a running admin model-test run in the background too, one bounded batch per tick.
     ctx.waitUntil(runScheduledModelTestRun().catch(() => null));
     // Old finished jobs are removed after a week, so the table never grows without a limit.
-    const svc = createServiceRoleClient();
     if (svc) ctx.waitUntil(cleanupOldJobs(svc).catch(() => 0));
   },
 };

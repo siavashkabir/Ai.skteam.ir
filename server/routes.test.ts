@@ -37,6 +37,25 @@ const REQUIRED: Array<[string, string]> = [
   ["GET", "/api/local-models/github-search"],
   ["GET", "/api/local-models/github-inspect"],
   ["GET", "/api/usage/summary"],
+  ["GET", "/api/instagram/status"],
+  ["POST", "/api/instagram/consent"],
+  ["POST", "/api/instagram/connect"],
+  ["POST", "/api/instagram/login/start"],
+  ["POST", "/api/instagram/login/challenge"],
+  ["POST", "/api/instagram/disconnect"],
+  ["GET", "/api/instagram/account"],
+  ["GET", "/api/instagram/actions"],
+  ["POST", "/api/instagram/actions"],
+  ["POST", "/api/instagram/actions/:id/publish"],
+  ["POST", "/api/instagram/actions/:id/image"],
+  ["POST", "/api/instagram/actions/:id/schedule"],
+  ["DELETE", "/api/instagram/actions/:id"],
+  ["GET", "/api/instagram/cost"],
+  ["POST", "/api/instagram/assistant"],
+  ["GET", "/api/instagram/assistant/messages"],
+  ["GET", "/api/instagram/admin/overview"],
+  ["POST", "/api/instagram/admin/entitlements"],
+  ["GET", "/api/instagram/admin/status/:ownerId"],
 ];
 
 describe("every important route is registered", () => {
@@ -77,5 +96,12 @@ describe("every important route is registered", () => {
     expect(response.status).toBe(401);
     const profile = await app.request("https://ai.skteam.ir/api/v1/chat/profile");
     expect(profile.status).toBe(401);
+  });
+
+  it("refuses Instagram and its admin routes without a session", async () => {
+    for (const path of ["/api/instagram/status", "/api/instagram/actions", "/api/instagram/admin/overview"]) {
+      const response = await app.request(`https://ai.skteam.ir${path}`);
+      expect(response.status, path).toBe(401);
+    }
   });
 });

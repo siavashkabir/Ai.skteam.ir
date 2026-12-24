@@ -25,6 +25,7 @@ describe("viewer role comes from the server only", () => {
     expect(safeAdminTab("admin", "routing")).toBe("members");
     expect(safeAdminTab("admin", "inbox")).toBe("inbox");
     expect(safeAdminTab("owner", "models")).toBe("models");
+    expect(safeAdminTab("admin", "instagram")).toBe("instagram");
   });
 
   it("keeps the last role when a resume check fails or is offline", () => {

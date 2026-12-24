@@ -108,5 +108,5 @@ export function menuVisible(role: PanelRole, key: string): boolean {
 export function safeAdminTab(role: PanelRole, tab: string): string {
   if (role === "owner") return tab;
   // A plain admin keeps orders, credit and the inbox; every other tab is the owner's.
-  return ["orders", "members", "inbox"].includes(tab) ? tab : "members";
+  return ["orders", "members", "inbox", "instagram"].includes(tab) ? tab : "members";
 }

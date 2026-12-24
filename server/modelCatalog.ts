@@ -5,6 +5,7 @@ import { cacheInvalidate, usageSummary } from "./turso";
 import { ROUTING_CATEGORIES } from "./lib/categories";
 import { modelBilling } from "./lib/modelCost";
 import { isImageEditCapable } from "./media/mediaModels";
+import { modelSupportsTools, withToolSupport } from "./lib/toolSupport";
 
 /**
  * The six categories the owner can put a model in. A model may be in several at once.
@@ -128,6 +129,7 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
         availability: row.availability_status ?? "unknown",
         // Marked editable: the photo editor may use this model for an uploaded photo.
         supportsImageEdit: isImageEditCapable({ provider_connection_id: row.provider_connection_id, catalog_key: row.catalog_key, category: row.category, capabilities: row.capabilities }),
+        supportsTools: modelSupportsTools(row.capabilities),
         ineffective: row.capabilities?.ineffective === true,
         ineffectiveReason: typeof row.capabilities?.ineffectiveReason === "string" ? row.capabilities.ineffectiveReason : null,
         categories: (row.ai_model_categories ?? [])
@@ -171,6 +173,10 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
     if (typeof body.visibleToMember === "boolean") patch.visible_to_member = body.visibleToMember;
     if (categories.length > 0) patch.category = categories[0];
     if (body.pricing && typeof body.pricing === "object") Object.assign(patch, pricingColumns(body.pricing as PricingInput));
+    if (typeof body.supportsTools === "boolean") {
+      const current = await auth.client.from("ai_models").select("capabilities").eq("id", id).maybeSingle();
+      patch.capabilities = withToolSupport((current.data as { capabilities?: unknown } | null)?.capabilities, body.supportsTools);
+    }
 
     const { error } = await auth.client.from("ai_models").update(patch).eq("id", id);
     if (error) return c.json({ error: "MODEL_SAVE_FAILED" }, 502);
