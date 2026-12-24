@@ -330,8 +330,9 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
   // ---- Assistant with continuous memory and tools on the first model only -------------------------
   app.post("/api/instagram/assistant", async c => {
     const { ownerId, svc } = await requireAccess(c);
+    // No connected page is allowed here: the model still answers, calls read_page_status, and any
+    // action tool returns the safe message "اول پیج را وصل کن".
     const account = await getActiveAccount(svc, ownerId);
-    if (!account) throw new ApiError(409, "NO_ACCOUNT_CONNECTED", {}, { message: "اول پیج اینستاگرام را وصل کن." });
     const body = await readBody(c);
     try {
       const result = await runSocialAssistant({ svc, ownerId, account, message: String(body?.message ?? "") });
@@ -345,10 +346,11 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
   app.get("/api/instagram/assistant/messages", async c => {
     const { ownerId, svc } = await requireAccess(c);
     const account = await getActiveAccount(svc, ownerId);
-    if (!account) return c.json({ messages: [] });
-    const { data, error } = await svc.from("instagram_assistant_messages")
+    let messagesQuery = svc.from("instagram_assistant_messages")
       .select("id,role,content,tool_name,action_id,model,prompt_tokens,completion_tokens,total_tokens,created_at")
-      .eq("owner_id", ownerId).eq("account_id", account.id).order("created_at", { ascending: true }).limit(100);
+      .eq("owner_id", ownerId);
+    messagesQuery = account ? messagesQuery.eq("account_id", account.id) : messagesQuery.is("account_id", null);
+    const { data, error } = await messagesQuery.order("created_at", { ascending: true }).limit(100);
     if (error) throw new ApiError(502, "MESSAGES_READ_FAILED");
     const messages = ((data ?? []) as Array<Record<string, unknown>>).map(row => ({
       id: row.id, role: row.role, content: row.content, toolName: row.tool_name ?? null, actionId: row.action_id ?? null,

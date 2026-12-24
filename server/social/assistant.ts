@@ -5,7 +5,7 @@ import {
   claimActionForPublish, createActionRecord, executeClaimedAction, generateActionImage, loadActionForOwner, publishActionNow,
   recordActionUsage, type AccountRow, type ActionImageGenerator,
 } from "./service";
-import { buildAccountStatus, statusForPrompt, type StatusSummary } from "./status";
+import { buildAccountStatus, statusForPrompt, summarizeStatus, type StatusSummary } from "./status";
 import { parseTehranSchedule } from "./time";
 import { SESSION_EXPIRED_MESSAGE, SocialGatewayError } from "./types";
 
@@ -21,6 +21,7 @@ export const INSTAGRAM_SYSTEM_PROMPT = [
   "۷) برای زمان‌بندی از schedule_action استفاده کن. زمان را به وقت تهران بپذیر و در پاسخ واضح بگو.",
   "۸) هرگز sessionid، کوکی یا رمز را در پاسخ تکرار نکن. اگر سشن تمام شد بگو: «" + SESSION_EXPIRED_MESSAGE + "».",
   "۹) اگر ابزار خطا داد، خطا را صادقانه بگو و کاری را که انجام نشده ادعا نکن.",
+  "۱۰) اگر هنوز هیچ پیجی وصل نیست، اول وضعیت را بخوان و بعد صادقانه بگو برای ادامه باید اول پیج را وصل کند.",
 ].join("\n");
 
 export class AssistantError extends Error {
@@ -156,7 +157,7 @@ export type AssistantTurnResult = {
 
 /** Builds one assistant turn with durable history, first-model-only tool calling and cost logging. */
 export async function runSocialAssistant(input: {
-  svc: SupabaseClient; ownerId: string; account: AccountRow; message: string;
+  svc: SupabaseClient; ownerId: string; account: AccountRow | null; message: string;
   now?: () => number; fetchImpl?: typeof fetch; gatewayFetch?: typeof fetch; maxIterations?: number;
   imageGenerator?: ActionImageGenerator;
 }): Promise<AssistantTurnResult> {
@@ -174,19 +175,33 @@ export async function runSocialAssistant(input: {
   const model = await resolveAssistantModel(svc);
   if (!model.ok) throw new AssistantError(model.error.status, model.error.code, model.error.message);
 
+  const accountId = input.account?.id ?? null;
+  const platform = input.account?.platform ?? "instagram";
+  const loadStatus = async (): Promise<StatusSummary> => {
+    if (input.account) return buildAccountStatus(svc, ownerId, input.account);
+    let suggestions: string[] = [];
+    try {
+      const result = await svc.from("instagram_assistant_messages")
+        .select("content").eq("owner_id", ownerId).is("account_id", null).eq("role", "assistant")
+        .order("created_at", { ascending: false }).limit(8);
+      if (!result.error) suggestions = ((result.data ?? []) as Array<{ content?: unknown }>).map(row => (typeof row.content === "string" ? row.content.trim() : "")).filter(Boolean);
+    } catch { /* no page means an empty status */ }
+    return summarizeStatus({ account: null, actions: [], suggestions, nowIso: new Date(now()).toISOString() });
+  };
   // 1) Durable status first: every model or reconnect starts from the same truth.
-  let status = await buildAccountStatus(svc, ownerId, account);
+  let status = await loadStatus();
   // 2) Durable conversation history (survives model changes).
   let history: Array<{ role?: unknown; content?: unknown }> = [];
   try {
-    const { data } = await svc.from("instagram_assistant_messages")
-      .select("role,content,created_at").eq("owner_id", ownerId).eq("account_id", account.id)
-      .in("role", ["user", "assistant"]).order("created_at", { ascending: false }).limit(24);
+    let historyQuery = svc.from("instagram_assistant_messages")
+      .select("role,content,created_at").eq("owner_id", ownerId);
+    historyQuery = accountId ? historyQuery.eq("account_id", accountId) : historyQuery.is("account_id", null);
+    const { data } = await historyQuery.in("role", ["user", "assistant"]).order("created_at", { ascending: false }).limit(24);
     history = ((data ?? []) as Array<{ role?: unknown; content?: unknown }>).reverse();
   } catch { history = []; }
 
   await svc.from("instagram_assistant_messages").insert({
-    owner_id: ownerId, account_id: account.id, platform: account.platform, role: "user", content: message,
+    owner_id: ownerId, account_id: accountId, platform, role: "user", content: message,
   });
 
   const wire: WireMessage[] = [
@@ -208,9 +223,10 @@ export async function runSocialAssistant(input: {
     const name = call.function.name;
     const args = parseArgs(call.function.arguments);
     if (name === "read_page_status") {
-      status = await buildAccountStatus(svc, ownerId, account);
+      status = await loadStatus();
       return { output: status as unknown as Record<string, unknown> };
     }
+    if (!input.account) return { output: { error: "اول پیج را وصل کن" } };
     if (name === "create_post" || name === "create_story") {
       const caption = str(args.caption);
       const mediaPath = str(args.media_path) || null;
@@ -221,13 +237,13 @@ export async function runSocialAssistant(input: {
         return { output: { ok: true, reused: true, action_id: duplicate.id, status: duplicate.status, message: "این پیش‌نویس قبلاً ساخته شده و دوباره ساخته نشد." }, actionId: String(duplicate.id) };
       }
       const created = await createActionRecord(svc, {
-        ownerId, account, actionType: name === "create_post" ? "post" : "story",
+        ownerId, account: input.account, actionType: name === "create_post" ? "post" : "story",
         title: name === "create_post" ? (str(args.title) || null) : null,
         caption: caption || null, mediaPath, now: now(),
       });
       if (!created.ok) return { output: { error: created.message ?? created.code } };
       createdActionIds.push(created.action.id);
-      status = await buildAccountStatus(svc, ownerId, account);
+      status = await loadStatus();
       return { output: { ok: true, reused: false, action_id: created.action.id, status: created.action.status, message: "پیش‌نویس ساخته شد؛ هنوز منتشر نشده است." }, actionId: created.action.id, createdAction: true };
     }
     if (name === "schedule_action") {
@@ -236,12 +252,12 @@ export async function runSocialAssistant(input: {
       if (!actionId) return { output: { error: "شناسهٔ کار لازم است." } };
       if (!when) return { output: { error: "زمان معتبر نیست؛ مثال: 2026-12-25T20:30 به وقت تهران." } };
       const action = await loadActionForOwner(svc, ownerId, actionId);
-      if (!action || action.account_id !== account.id) return { output: { error: "کار پیدا نشد." } };
+      if (!action || action.account_id !== accountId) return { output: { error: "کار پیدا نشد." } };
       if (action.status === "published") return { output: { error: "این کار قبلاً منتشر شده است." } };
       const patch = { status: "scheduled", scheduled_at: when.toISOString(), error: null, updated_at: new Date(now()).toISOString() };
       const { error } = await svc.from("instagram_actions").update(patch).eq("id", actionId).eq("owner_id", ownerId);
       if (error) return { output: { error: "زمان‌بندی ذخیره نشد." } };
-      status = await buildAccountStatus(svc, ownerId, account);
+      status = await loadStatus();
       return { output: { ok: true, action_id: actionId, status: "scheduled", scheduled_at: when.toISOString(), timezone: "Asia/Tehran" }, actionId };
     }
     if (name === "generate_post_image") {
@@ -249,9 +265,9 @@ export async function runSocialAssistant(input: {
       const prompt = str(args.prompt);
       if (!actionId || !prompt) return { output: { error: "شناسهٔ کار و توضیح تصویر لازم است." } };
       const action = await loadActionForOwner(svc, ownerId, actionId);
-      if (!action || action.account_id !== account.id) return { output: { error: "کار پیدا نشد." } };
+      if (!action || action.account_id !== accountId) return { output: { error: "کار پیدا نشد." } };
       const generated = await generateActionImage(svc, { ownerId, actionId, prompt, imageGenerator: input.imageGenerator });
-      status = await buildAccountStatus(svc, ownerId, account);
+      status = await loadStatus();
       if (!generated.ok) return { output: { error: generated.message, code: generated.code }, actionId };
       return { output: { ok: true, action_id: actionId, media_path: generated.mediaPath, mime_type: generated.mimeType, images: 1 }, actionId };
     }
@@ -259,23 +275,23 @@ export async function runSocialAssistant(input: {
       const actionId = str(args.action_id);
       if (!actionId) return { output: { error: "شناسهٔ کار لازم است." } };
       const action = await loadActionForOwner(svc, ownerId, actionId);
-      if (!action || action.account_id !== account.id) return { output: { error: "کار پیدا نشد." } };
+      if (!action || action.account_id !== accountId) return { output: { error: "کار پیدا نشد." } };
       const result = await publishActionNow(svc, ownerId, actionId, { gatewayFetch: input.gatewayFetch ?? input.fetchImpl, now });
-      status = await buildAccountStatus(svc, ownerId, account);
+      status = await loadStatus();
       if (!result.ok) return { output: { error: result.message ?? result.code } };
       return { output: { ok: result.outcome.status === "published", ...result.outcome }, actionId };
     }
     // Targeted / profile actions are created as queued and executed once through the same gateway.
     const immediate = async (actionType: "profile_update" | "comment" | "dm" | "like" | "follow", fields: { targetRef?: string | null; caption?: string | null; params?: Record<string, unknown> }): Promise<ToolOutcome> => {
       const created = await createActionRecord(svc, {
-        ownerId, account, actionType, targetRef: fields.targetRef ?? null, caption: fields.caption ?? null,
+        ownerId, account: input.account!, actionType, targetRef: fields.targetRef ?? null, caption: fields.caption ?? null,
         params: fields.params ?? {}, status: "queued", now: now(),
       });
       if (!created.ok) return { output: { error: created.message ?? created.code } };
       const claimed = await claimActionForPublish(svc, created.action);
       if (!claimed) return { output: { error: "اجرای کار ممکن نشد." }, actionId: created.action.id };
       const outcome = await executeClaimedAction(svc, claimed, { gatewayFetch: input.gatewayFetch ?? input.fetchImpl, now });
-      status = await buildAccountStatus(svc, ownerId, account);
+      status = await loadStatus();
       if (outcome.status !== "published") return { output: { ok: false, action_id: created.action.id, status: outcome.status, message: outcome.message ?? null }, actionId: created.action.id };
       return { output: { ok: true, action_id: created.action.id, status: outcome.status, result: outcome.result ?? null }, actionId: created.action.id };
     };
@@ -314,16 +330,18 @@ export async function runSocialAssistant(input: {
     if (answer.toolCalls.length === 0) {
       reply = answer.content || "انجام شد.";
       await svc.from("instagram_assistant_messages").insert({
-        owner_id: ownerId, account_id: account.id, platform: account.platform, role: "assistant", content: reply,
+        owner_id: ownerId, account_id: accountId, platform, role: "assistant", content: reply,
         model: model.value.model, prompt_tokens: answer.usage.promptTokens, completion_tokens: answer.usage.completionTokens, total_tokens: answer.usage.totalTokens,
       });
       wire.push({ role: "assistant", content: reply });
       break;
     }
 
-    wire.push({ role: "assistant", content: answer.content || null, tool_calls: answer.toolCalls });
+    // Some OpenAI-compatible gateways (Cloudflare Workers AI) require string content even when
+    // tool_calls are present; empty string is valid for every compatible provider.
+    wire.push({ role: "assistant", content: answer.content || "", tool_calls: answer.toolCalls });
     await svc.from("instagram_assistant_messages").insert({
-      owner_id: ownerId, account_id: account.id, platform: account.platform, role: "assistant",
+      owner_id: ownerId, account_id: accountId, platform, role: "assistant",
       content: answer.content || "", tool_payload: { tool_calls: answer.toolCalls }, model: model.value.model,
       prompt_tokens: answer.usage.promptTokens, completion_tokens: answer.usage.completionTokens, total_tokens: answer.usage.totalTokens,
     });
@@ -338,7 +356,7 @@ export async function runSocialAssistant(input: {
       }
       toolCallsOut.push({ name: call.function.name, ok: outcome.output.ok !== false && !outcome.output.error });
       await svc.from("instagram_assistant_messages").insert({
-        owner_id: ownerId, account_id: account.id, platform: account.platform, role: "tool",
+        owner_id: ownerId, account_id: accountId, platform, role: "tool",
         content: JSON.stringify(outcome.output).slice(0, 20_000), tool_name: call.function.name,
         tool_payload: outcome.output, action_id: outcome.actionId ?? null,
       });
@@ -355,7 +373,7 @@ export async function runSocialAssistant(input: {
   const primaryAction = createdActionIds[0] ?? null;
   for (const usage of usages) {
     await recordActionUsage(svc, {
-      actionId: primaryAction, ownerId, platform: account.platform, kind: "text",
+      actionId: primaryAction, ownerId, platform, kind: "text",
       provider: model.value.target.provider, model: usage.model,
       promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens,
     });

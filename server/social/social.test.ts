@@ -91,8 +91,9 @@ function fakeSvc(seed: Record<string, Row[]>, rpcHandler: (name: string, args: R
       update(payload: Row) { state.op = "update"; state.payload = payload; return query; },
       upsert(payload: Row | Row[]) { state.op = "upsert"; state.payload = payload; return query; },
       delete() { state.op = "delete"; return query; },
-      eq(column: string, value: unknown) { state.filters.push(row => row[column] === value); return query; },
-      in(column: string, values: unknown[]) { state.filters.push(row => values.includes(row[column])); return query; },
+      eq(column: string, value: unknown) { state.filters.push(row => row[column] === value); return query; }
+      , in(column: string, values: unknown[]) { state.filters.push(row => values.includes(row[column])); return query; },
+      is(column: string, value: unknown) { state.filters.push(row => (row[column] ?? null) === value); return query; },
       order(column: string, opts?: { ascending?: boolean }) { state.orders.push({ column, ascending: opts?.ascending !== false }); return query; },
       limit(count: number) { state.limit = count; return query; },
       maybeSingle() { state.mode = "maybe"; return query; },
@@ -536,6 +537,31 @@ describe("assistant turn: durable memory, cost logging and first-model-only tool
     expect(contents).toContain("پیشنهاد قبلی: می‌خواهی الان پست بگذاری؟");
     expect(contents).toContain("ادامه از همان پیش‌نویس قبلی.");
     expect(fake.tables.instagram_account_status?.[0]?.summary?.drafts?.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("works without a connected page: calls the real model, runs read_page_status, and returns the safe connect message from action tools", async () => {
+    const fake = await assistantSeed();
+    const requests: Array<{ messages: Array<{ role: string; content: string | null; name?: string }> }> = [];
+    let turn = 0;
+    const fetchImpl = (async (_url: any, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body ?? "{}")));
+      turn += 1;
+      if (turn === 1) return new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [
+        { id: "call-1", type: "function", function: { name: "read_page_status", arguments: "{}" } },
+        { id: "call-2", type: "function", function: { name: "create_post", arguments: JSON.stringify({ caption: "تست" }) } },
+      ] } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }), { status: 200 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "اول پیج را وصل کن تا بتوانم پست بسازم." } }], usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await runSocialAssistant({ svc: fake.svc, ownerId: OWNER, account: null, message: "وضعیت پیج را بخوان", fetchImpl });
+    expect(result.reply).toContain("اول پیج را وصل کن");
+    expect(result.usage.totalTokens).toBe(35);
+    expect(requests[1].messages.some(message => message.role === "tool" && message.name === "read_page_status")).toBe(true);
+    const toolMessages = fake.inserts.filter(item => item.table === "instagram_assistant_messages" && item.row.role === "tool");
+    expect(toolMessages.some(item => item.row.tool_name === "read_page_status" && String(item.row.content).includes("\"account\":null"))).toBe(true);
+    expect(toolMessages.some(item => item.row.tool_name === "create_post" && String(item.row.content).includes("اول پیج را وصل کن"))).toBe(true);
+    expect(toolMessages.every(item => item.row.account_id === null)).toBe(true);
+    expect(fake.inserts.filter(item => item.table === "instagram_action_usage").reduce((sum, item) => sum + Number(item.row.total_tokens), 0)).toBe(35);
+    expect(fake.rpcCalls.find(call => call.name === "consume_instagram_tokens")?.args).toEqual({ p_owner: OWNER, p_tokens: 35 });
   });
 
   it("never calls a lower model when the first model's provider fails", async () => {
