@@ -1,4 +1,5 @@
 import { buildModelMessages, makeTitle, type ModelImage, type ModelMessage } from "./lib/chatContext";
+import { currentTimeBlock, normalizeTimeZone } from "./lib/chatTime";
 import { canStartChat, tokensToCredits, type UsageNumbers } from "./lib/billing";
 import type { Target } from "./lib/providers";
 import { modelFingerprint } from "./lib/fingerprint";
@@ -28,7 +29,7 @@ export interface ChatStore {
   createConversation(title: string, personaId?: string | null): Promise<string>;
   lastMessage(conversationId: string): Promise<{ id: string; actor: string } | null>;
   insertMemberMessage(conversationId: string, body: string): Promise<void>;
-  recentMessages(conversationId: string, limit: number): Promise<Array<{ id: string; actor: string; body: string }>>;
+  recentMessages(conversationId: string, limit: number): Promise<Array<{ id: string; actor: string; body: string; created_at?: string }>>;
   saveAssistantMessage(conversationId: string, body: string, metadata: Record<string, unknown>): Promise<string>;
   deleteMessage(id: string): Promise<void>;
   touchConversation(id: string): Promise<void>;
@@ -43,12 +44,12 @@ export function resolveModelRate(modelCredits: Record<string, number> | undefine
   return typeof own === "number" && Number.isFinite(own) && own > 0 ? own : fallback;
 }
 
-export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string; images?: ModelImage[] };
+export type ChatInput = { conversationId?: string; message?: string; regenerate?: boolean; personaId?: string; images?: ModelImage[]; timeZone?: string };
 export type ChatResult = {
   conversationId: string; messageId: string | null; text: string; tokens: number; partial: boolean;
   usage: UsageNumbers; credits: number; provider: string; model: string; keyId: string | null; attempts: number;
   /** Every model that was tried, in order. The admin panel shows it; a member never sees it. */
-  trail: RouteAttempt[]; latencyMs: number;
+  trail: RouteAttempt[]; latencyMs: number; createdAt: string;
 };
 
 export type Prepared = {
@@ -61,7 +62,7 @@ export type Prepared = {
 };
 
 /** Checks, conversation setup and history. Any error here happens BEFORE anything is streamed. */
-export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtime; router: Router; body: ChatInput; bypassBilling?: boolean }): Promise<Prepared> {
+export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtime; router: Router; body: ChatInput; bypassBilling?: boolean; now?: Date }): Promise<Prepared> {
   const { store, runtime, body } = input;
   if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
   if (!input.bypassBilling && !canStartChat(await store.balance(), runtime.minBalance)) throw new ChatError(402, "INSUFFICIENT_CREDITS");
@@ -90,8 +91,10 @@ export async function prepareChatTurn(input: { store: ChatStore; runtime: Runtim
     await store.insertMemberMessage(conversationId, body.message ?? "");
   }
   const recent = (await store.recentMessages(conversationId, 61)).filter(row => row.id !== replacedMessageId);
-  const systemPrompt = [runtime.systemPrompt, personaText].map(part => part?.trim()).filter(Boolean).join("\n\n");
-  const messages = buildModelMessages(recent, { systemPrompt });
+  const timeZone = normalizeTimeZone(body.timeZone);
+  const now = input.now ?? new Date();
+  const systemPrompt = [runtime.systemPrompt, personaText, currentTimeBlock(now, timeZone)].map(part => part?.trim()).filter(Boolean).join("\n\n");
+  const messages = buildModelMessages(recent, { systemPrompt, timeZone });
   if (!messages.some(m => m.role === "user")) throw new ChatError(400, "NOTHING_TO_ANSWER");
   // Real image attachments belong to the newest user message of this turn only.
   if (body.images?.length) {
@@ -124,6 +127,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   if (runtime.openness !== "free" && !routed.aborted && isBrokenAnswer(answer)) throw new ChatError(502, BROKEN_ANSWER_CODE);
 
   let messageId: string | null = null;
+  let createdAt = new Date().toISOString();
   if (answer.trim()) {
     // `panel` is the default model the panel would pick now. The answer itself may come from a
     // substitute model after a failure; only a real default change must warn the member.
@@ -134,6 +138,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
       trail: routed.trail ?? [],
       panel: panelModel ? modelFingerprint(panelModel) : null,
     });
+    createdAt = new Date().toISOString();
     if (prepared.replacedMessageId) await store.deleteMessage(prepared.replacedMessageId);
     await store.touchConversation(conversationId);
     await store.settleUsage({ messageId, providerId: routed.target.providerId, tokens: routed.usage.totalTokens, credits });
@@ -141,7 +146,7 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   return {
     conversationId, messageId, text: answer, tokens: routed.usage.totalTokens, partial: routed.aborted,
     usage: routed.usage, credits: messageId ? credits : 0, provider: routed.target.provider, model: routed.target.model, keyId: routed.keyId, attempts: routed.attempts,
-    trail: routed.trail ?? [], latencyMs,
+    trail: routed.trail ?? [], latencyMs, createdAt,
   };
 }
 
@@ -166,7 +171,7 @@ export async function streamChatTurn(prepared: Prepared, options: {
       onDelta: text => { if (!text) return; sent = true; options.send("delta", { text }); },
     });
     if (result.text.trim() && !sent) options.send("delta", { text: result.text });
-    options.send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens });
+    options.send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens, createdAt: result.createdAt });
     options.onSettled?.(result);
   } catch (error) {
     const code = error instanceof ChatError ? error.code : "AI_REQUEST_FAILED";

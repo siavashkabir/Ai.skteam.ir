@@ -36,6 +36,28 @@ describe("model history", () => {
     ]);
   });
 
+  it("puts UTC and the user's local time next to each history message", () => {
+    const built = buildModelMessages([
+      { actor: "assistant", body: "answer", created_at: "2026-12-25T11:05:00.000Z" },
+      { actor: "member", body: "question", created_at: "2026-12-24T21:30:00.000Z" },
+    ], { timeZone: "Asia/Tehran" });
+    expect(built).toEqual([
+      { role: "user", content: "[UTC 2026-12-24T21:30:00.000Z | 2026-12-25 01:00 Asia/Tehran] question" },
+      { role: "assistant", content: "[UTC 2026-12-25T11:05:00.000Z | 2026-12-25 14:35 Asia/Tehran] answer" },
+    ]);
+  });
+
+  it("uses UTC when the zone is unknown and skips a broken timestamp", () => {
+    const built = buildModelMessages([
+      { actor: "member", body: "bad time", created_at: "not-a-date" },
+    ], { timeZone: "Asia/Tehran" });
+    expect(built).toEqual([{ role: "user", content: "bad time" }]);
+    const utc = buildModelMessages([
+      { actor: "member", body: "hello", created_at: "2026-12-25T11:05:00.000Z" },
+    ], { timeZone: "Mars/Phobos" });
+    expect(utc[0].content).toBe("[UTC 2026-12-25T11:05:00.000Z | 2026-12-25 11:05 UTC] hello");
+  });
+
   it("skips empty rows instead of sending blank turns", () => {
     const built = buildModelMessages([
       { actor: "assistant", body: "real answer" },

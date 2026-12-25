@@ -48,6 +48,7 @@ describe("chat stream", () => {
     expect(out.events.map(e => e.event)).toEqual(["start", "delta", "done"]);
     expect(out.events[1].data).toEqual({ text: "یک" });
     expect(out.events[2].data).toMatchObject({ conversationId: "c1", messageId: "m1", tokens: 20 });
+    expect(typeof out.events[2].data.createdAt).toBe("string");
     expect(saved).toEqual(["یک"]);
   });
 

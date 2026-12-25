@@ -82,7 +82,7 @@ describe("chat turn", () => {
     const router: Router = async (m, s) => { seenRoles = m.map(x => x.role); return answer("new answer")(m, s); };
     const preparedOk = await prepareChatTurn({ store: ok.store, runtime: runtimeOf(), router, body: { conversationId: "c1", regenerate: true } });
     await executeChatTurn(preparedOk, { signal: neverAborted() });
-    expect(seenRoles).toEqual(["user"]);
+    expect(seenRoles).toEqual(["system", "user"]);
     expect(ok.state.deleted).toEqual(["a1"]);
     expect(ok.state.messages.map(m => m.body)).toEqual(["question", "new answer"]);
   });
@@ -113,7 +113,9 @@ describe("chat turn", () => {
     const router: Router = async (m, s) => { first = m[0]; return answer("arr")(m, s); };
     const prepared = await prepareChatTurn({ store, runtime: runtimeOf({ systemPrompt: "Be brief." }), router, body: { message: "hi", personaId: "p1" } });
     await executeChatTurn(prepared, { signal: neverAborted() });
-    expect(first).toEqual({ role: "system", content: "Be brief.\n\nYou are a pirate." });
+    expect(first?.role).toBe("system");
+    expect(first?.content.startsWith("Be brief.\n\nYou are a pirate.")).toBe(true);
+    expect(first?.content).toContain("زمان جاری:");
     expect(state.createdWith).toBe("p1");
   });
 
@@ -133,10 +135,38 @@ describe("chat turn", () => {
     const router: Router = async (m, s) => { first = m[0].content; return answer("ok")(m, s); };
     const prepared = await prepareChatTurn({ store: existing.store, runtime: runtimeOf(), router, body: { conversationId: "c1", message: "hi", personaId: "ignored" } });
     await executeChatTurn(prepared, { signal: neverAborted() });
-    expect(first).toBe("You are a poet.");
+    expect(first).toContain("You are a poet.");
+    expect(first).toContain("زمان جاری:");
     const unknown = fakeStore();
     await expect(prepareChatTurn({ store: unknown.store, runtime: runtimeOf(), router: answer("x"), body: { message: "hi", personaId: "nope" } })).rejects.toThrow("PERSONA_NOT_FOUND");
     expect(unknown.state.messages.length).toBe(0);
+  });
+
+  it("gives the model current UTC time, the browser zone and timestamps of old messages", async () => {
+    const { store } = fakeStore({
+      messages: [
+        { id: "h1", actor: "member", body: "سؤال قدیمی", created_at: "2026-12-20T20:00:00.000Z" },
+        { id: "h2", actor: "assistant", body: "جواب قدیمی", created_at: "2026-12-20T20:01:00.000Z" },
+      ] as any,
+    });
+    let seen: Array<{ role: string; content: string }> = [];
+    const router: Router = async (messages, signal) => { seen = messages; return answer("ok")(messages, signal); };
+    const prepared = await prepareChatTurn({
+      store, runtime: runtimeOf({ systemPrompt: "Base" }), router,
+      body: { conversationId: "c1", message: "الان ساعت چند است؟", timeZone: "Asia/Tehran" },
+      now: new Date("2026-12-25T11:05:00.000Z"),
+    });
+    const result = await executeChatTurn(prepared, { signal: neverAborted() });
+    expect(result.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const system = seen[0].content;
+    expect(system).toContain("Base");
+    expect(system).toContain("2026-12-25T11:05:00.000Z");
+    expect(system).toContain("2026-12-25 14:35");
+    expect(system).toContain("Asia/Tehran");
+    const oldQuestion = seen.find(m => m.content.includes("سؤال قدیمی"));
+    expect(oldQuestion?.content).toContain("[UTC 2026-12-20T20:00:00.000Z | 2026-12-20 23:30 Asia/Tehran]");
+    const latest = seen[seen.length - 1].content;
+    expect(latest).toContain("الان ساعت چند است؟");
   });
 
   it("attaches real images only to the newest user message of the turn", async () => {

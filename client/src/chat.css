@@ -107,6 +107,10 @@
 .skc-msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .skc-msg-files span { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-ink); background: var(--paper-2); padding: 3px 8px; border-radius: 99px; }
 .skc-read { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-ink); margin-top: 4px; }
+.skc-msg-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.skc-msg-meta .skc-read { margin-top: 0; }
+.skc-msg-meta .skc-model-tag { margin-top: 0; }
+.skc-msg-time { display: inline-block; font-size: 10.5px; line-height: 1.5; color: var(--muted-ink); unicode-bidi: plaintext; }
 .skc-typing { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; font-size: 11.5px; color: var(--muted-ink); }
 .skc-typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--coral); animation: skc-blink 1.2s infinite ease-in-out; }
 .skc-typing i:nth-child(2) { animation-delay: .15s; }

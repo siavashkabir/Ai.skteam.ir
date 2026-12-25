@@ -8,6 +8,8 @@ export type ChatRow = {
   read?: boolean;
   /** Show the "try again" button on this error row. */
   retry?: boolean;
+  /** ISO time of the message; shown in the user's local zone. */
+  createdAt?: string;
 };
 
 /** A user message counts as read when any answer (assistant or error) comes after it. */
@@ -35,11 +37,15 @@ export function repairEmptyAnswers(rows: ChatRow[]): ChatRow[] {
 export function finishStream(
   rows: ChatRow[],
   streamingId: string,
-  options: { messageId?: string | null; failed?: boolean; errorText?: string } = {},
+  options: { messageId?: string | null; failed?: boolean; errorText?: string; createdAt?: string | null } = {},
 ): ChatRow[] {
   let next = rows;
   if (!options.failed) {
-    if (options.messageId) next = rows.map(row => (row.id === streamingId ? { ...row, id: options.messageId! } : row));
+    if (options.messageId || options.createdAt) {
+      next = rows.map(row => row.id === streamingId
+        ? { ...row, ...(options.messageId ? { id: options.messageId } : {}), ...(options.createdAt ? { createdAt: options.createdAt } : {}) }
+        : row);
+    }
     return withReadState(next);
   }
   next = rows.filter(row => row.id !== streamingId);

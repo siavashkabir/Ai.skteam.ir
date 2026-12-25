@@ -22,6 +22,12 @@ describe("chat turn helpers", () => {
     expect(rows[0].read).toBe(true);
   });
 
+  it("uses the server message time when the answer finishes", () => {
+    const rows = finishStream([row("u1", "user", "hi"), row("a-1", "assistant", "answer", { createdAt: "2026-12-25T10:00:00.000Z" })], "a-1", { messageId: "m9", createdAt: "2026-12-25T10:00:05.000Z" });
+    expect(rows[1].id).toBe("m9");
+    expect(rows[1].createdAt).toBe("2026-12-25T10:00:05.000Z");
+  });
+
   it("drops a half answer and shows only a clear error with a retry when the stream breaks", () => {
     const rows = finishStream([row("u1", "user", "hi"), row("a-1", "assistant", "half")], "a-1", { failed: true, errorText: "cut" });
     expect(rows.map(r => r.role)).toEqual(["user", "error"]);

@@ -23,6 +23,7 @@ import { chatRoleOf, readChatDraft, saveChatDraft } from "@/lib/scrollMemory";
 import { onAppResume } from "@/lib/resume";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 import { readSideScroll, saveSideScroll } from "@/lib/sideScroll";
+import { browserTimeZone, formatMessageTime } from "@/lib/messageTime";
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
@@ -156,6 +157,7 @@ const CHAT_ERROR_FA: Record<string, string> = {
 
 export default function ChatWorkspace({ language, isAdmin = false, isOwner = false, isGuest = false, category = "chat" }: { language: Language; isAdmin?: boolean; isOwner?: boolean; isGuest?: boolean; category?: "chat" | "coding" }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
+  const timeZone = useMemo(() => browserTimeZone(), []);
   const [guestRemaining, setGuestRemaining] = useState<number | null>(null);
   const [guestExhausted, setGuestExhausted] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -293,7 +295,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     try {
       const response = await authenticatedFetch(`/api/v1/conversations/${id}/messages?limit=200`);
       if (!response.ok) { restoreScrollRef.current = null; return; }
-      const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; modelFingerprint?: string | null; modelTag?: string | null; metadata?: { partial?: boolean } | null }> };
+      const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; created_at?: string; modelFingerprint?: string | null; modelTag?: string | null; metadata?: { partial?: boolean } | null }> };
       if (activeIdRef.current !== id) return;
       const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
       setModelWarning(false);
@@ -303,6 +305,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         id: m.id,
         role: m.actor === "member" ? "user" as const : "assistant" as const,
         text: m.body,
+        createdAt: m.created_at,
         partial: m.metadata?.partial === true,
         // Only the server sends this, and only to an admin.
         modelTag: m.modelTag ?? null,
@@ -494,7 +497,11 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     const guestHistory = isGuest
       ? messagesRef.current
         .filter(message => (message.role === "user" || message.role === "assistant") && message.text)
-        .map(message => ({ role: (message.role === "user" ? "user" : "assistant") as "user" | "assistant", content: message.text }))
+        .map(message => ({
+          role: (message.role === "user" ? "user" : "assistant") as "user" | "assistant",
+          content: message.text,
+          ...(message.createdAt ? { createdAt: message.createdAt } : {}),
+        }))
         .slice(-12)
       : undefined;
     // Media and tool requests run on the server first: the chat stays the one place to work.
@@ -509,14 +516,15 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
           const payload = (await toolResponse.json()) as {
             handled?: boolean;
             conversationId?: string;
-            message?: { id: string; text: string; media?: ChatMedia | null };
+            message?: { id: string; text: string; media?: ChatMedia | null; createdAt?: string };
           };
           if (payload.handled && payload.message) {
             if (payload.conversationId) { setActiveId(payload.conversationId); activeIdRef.current = payload.conversationId; }
             const userText = body.message;
+            const nowIso = new Date().toISOString();
             setMessages(current => [...current,
-              { id: `u-${Date.now()}`, role: "user", text: userText },
-              { id: payload.message!.id, role: "assistant", text: payload.message!.text, media: payload.message!.media ?? undefined },
+              { id: `u-${Date.now()}`, role: "user", text: userText, createdAt: nowIso },
+              { id: payload.message!.id, role: "assistant", text: payload.message!.text, media: payload.message!.media ?? undefined, createdAt: payload.message!.createdAt ?? nowIso },
             ]);
             void loadConversations();
             setSending(false);
@@ -533,15 +541,17 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     let answered = false;
     let finished = false;
     let finalMessageId: string | null = null;
+    let finalCreatedAt: string | null = null;
     const streamingId = `a-${Date.now()}`;
     clearTyping();
     setSending(true);
-    setMessages(current => [...current, { id: streamingId, role: "assistant", text: "" }]);
+    setMessages(current => [...current, { id: streamingId, role: "assistant", text: "", createdAt: new Date().toISOString() }]);
     try {
       await streamChat({
         token: data.session?.access_token ?? null,
         guestId: isGuest ? getGuestId() : null,
         body: {
+          timeZone,
           ...(isGuest ? {} : { conversationId: activeIdRef.current }),
           ...(guestHistory && guestHistory.length > 0 ? { history: guestHistory } : {}),
           ...(isGuest ? { category } : {}),
@@ -555,6 +565,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
             answered = true;
             finished = true;
             finalMessageId = event.messageId ?? null;
+            finalCreatedAt = event.createdAt ?? null;
           } else if (event.type === "error") {
             clearTyping();
             if (event.error === "GUEST_CREDIT_EXHAUSTED" || event.error === "GUEST_IP_LIMIT") {
@@ -568,7 +579,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       // The stream ended, but the typing queue keeps running until the last character is shown.
       if (finished) {
         await waitTyping();
-        setMessages(current => finishStream(current, streamingId, { messageId: finalMessageId }));
+        setMessages(current => finishStream(current, streamingId, { messageId: finalMessageId, createdAt: finalCreatedAt }));
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -595,7 +606,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         if (answered && activeIdRef.current) void checkModelChange(activeIdRef.current);
       }
     }
-  }, [checkModelChange, clearTyping, errorText, flushTyping, loadBalance, loadConversations, pushTyping, t, waitTyping, isGuest, category]);
+  }, [checkModelChange, clearTyping, errorText, flushTyping, loadBalance, loadConversations, pushTyping, t, waitTyping, isGuest, category, timeZone]);
 
   const send = async () => {
     const text = draft.trim();
@@ -623,7 +634,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     setNotice(null);
     setRetryAction(null);
     setSending(false);
-    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: names }]);
+    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, files: names, createdAt: new Date().toISOString() }]);
     await run({ message: text || (names.length ? `فایل پیوست: ${names.join(", ")}` : ""), attachmentIds });
   };
 
@@ -698,7 +709,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     // The transcript is what the member sees and what the model reads.
     const text = transcript;
     setSending(false);
-    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text }]);
+    setMessages(current => [...current, { id: `u-${Date.now()}`, role: "user", text, createdAt: new Date().toISOString() }]);
     await run({ message: text });
   };
 
@@ -864,10 +875,15 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
                     {message.files && message.files.length > 0 && (
                       <div className="skc-msg-files">{message.files.map(name => <span key={name}><FileText size={12} />{name}</span>)}</div>
                     )}
-                    {index === lastUserIndex && (
-                      <div className="skc-read" aria-label={message.read ? t("read") : t("sent")}>
-                        {message.read ? <CheckCheck size={13} /> : <Check size={13} />}
-                        <span>{message.read ? t("read") : t("sent")}</span>
+                    {(message.createdAt || index === lastUserIndex) && (
+                      <div className="skc-msg-meta">
+                        {message.createdAt && <time className="skc-msg-time" dateTime={message.createdAt}>{formatMessageTime(message.createdAt, { timeZone, language })}</time>}
+                        {index === lastUserIndex && (
+                          <span className="skc-read" aria-label={message.read ? t("read") : t("sent")}>
+                            {message.read ? <CheckCheck size={13} /> : <Check size={13} />}
+                            <span>{message.read ? t("read") : t("sent")}</span>
+                          </span>
+                        )}
                       </div>
                     )}
                   </>
@@ -894,8 +910,13 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
                     {message.text ? (looksLikeAsciiArt(message.text) ? <pre className="skc-ascii" dir="ltr">{asciiBlock(message.text)}</pre> : <Streamdown>{message.text}</Streamdown>) : <span className="skc-muted">{t("thinking")}</span>}
                     {sending && index === messages.length - 1 && <span className="skc-caret" aria-hidden="true" />}
                     {message.partial && <small className="skc-muted">{t("partial")}</small>}
-                    {/* The model tag under an answer: admin and super_admin only. */}
-                    {isOwner && message.modelTag && <small className="skc-model-tag" dir="ltr">{message.modelTag}</small>}
+                    {(message.createdAt || (isOwner && message.modelTag)) && (
+                      <div className="skc-msg-meta">
+                        {message.createdAt && <time className="skc-msg-time" dateTime={message.createdAt}>{formatMessageTime(message.createdAt, { timeZone, language })}</time>}
+                        {/* The model tag under an answer: admin and super_admin only. */}
+                        {isOwner && message.modelTag && <small className="skc-model-tag" dir="ltr">{message.modelTag}</small>}
+                      </div>
+                    )}
                     {message.text && !(sending && index === messages.length - 1) && (
                       <div className="skc-actions">
                         <button onClick={() => void copyText(message.id, message.text)}>{copiedId === message.id ? <Check size={13} /> : <Copy size={13} />} {copiedId === message.id ? t("copied") : t("copy")}</button>

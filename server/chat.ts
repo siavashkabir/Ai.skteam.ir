@@ -7,6 +7,7 @@ import { env } from "./env";
 import { isAdminRole, shouldPromoteOwner } from "./lib/roles";
 import { makeTitle } from "./lib/chatContext";
 import type { ModelMessage } from "./lib/chatContext";
+import { currentTimeBlock, normalizeTimeZone, stampMessage } from "./lib/chatTime";
 import { modelTagText, tagForRole } from "./lib/modelTag";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, filterMemberChain, type ChainRow, type ProviderRow } from "./lib/providers";
@@ -243,8 +244,8 @@ function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = fa
       if (error) throw new ChatError(502, "MESSAGE_SAVE_FAILED");
     },
     async recentMessages(conversationId, limit) {
-      const { data } = await session.client.from("messages").select("id,actor,body").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(limit);
-      return (data ?? []) as Array<{ id: string; actor: string; body: string }>;
+      const { data } = await session.client.from("messages").select("id,actor,body,created_at").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(limit);
+      return (data ?? []) as Array<{ id: string; actor: string; body: string; created_at?: string }>;
     },
     async saveAssistantMessage(conversationId, body, metadata) {
       // Assistant rows can only be written with the server key, never by the member's own session.
@@ -361,19 +362,24 @@ async function handleGuestChat(c: Context<AppEnv>, force: boolean | null): Promi
   if (!credit.allowed) throw new ChatError(402, credit.error, { guestRemaining: 0 });
   const runtime = await loadRuntime(svc, category, "member");
   if (runtime.chain.length === 0) throw new ChatError(503, "AI_NOT_CONFIGURED");
+  const timeZone = normalizeTimeZone(body.timeZone);
+  const now = new Date();
   const history = Array.isArray(body.history)
     ? body.history
-      .filter((item: unknown): item is { role: string; content: string } => {
-        const row = item as { role?: unknown; content?: unknown } | null;
+      .filter((item: unknown): item is { role: string; content: string; createdAt?: string } => {
+        const row = item as { role?: unknown; content?: unknown; createdAt?: unknown } | null;
         return Boolean(row) && (row!.role === "user" || row!.role === "assistant") && typeof row!.content === "string";
       })
       .slice(-12)
-      .map((item: { role: string; content: string }) => ({ role: item.role as "user" | "assistant", content: item.content.slice(0, 4_000) }))
+      .map((item: { role: string; content: string; createdAt?: string }) => ({
+        role: item.role as "user" | "assistant",
+        content: stampMessage(item.content.slice(0, 4_000), item.createdAt, timeZone),
+      }))
     : [];
   const messages: ModelMessage[] = [
-    { role: "system", content: runtime.systemPrompt },
+    { role: "system", content: [runtime.systemPrompt, currentTimeBlock(now, timeZone)].filter(Boolean).join("\n\n") },
     ...history,
-    { role: "user", content: message },
+    { role: "user", content: stampMessage(message, now.toISOString(), timeZone) },
   ];
   const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain);
   if (!wantsStream) {
@@ -518,6 +524,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       message: messageWithFiles,
       images: attachments.images,
       regenerate,
+      timeZone: typeof body.timeZone === "string" ? body.timeZone : undefined,
       // Ignore a member-supplied persona: the member profile comes from the admin panel only.
       personaId: isAdmin ? body.personaId : undefined,
     },
@@ -529,7 +536,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
       logOutcome(c, session.user.id, category, startedAt, result);
       // The first real answer is what pays an invite reward to both sides (idempotent, best effort).
       if (!isAdmin) { try { c.executionCtx.waitUntil(grantInviteReward(svc, session.user.id)); } catch { void grantInviteReward(svc, session.user.id); } }
-      return c.json({ conversationId: result.conversationId, messageId: result.messageId, message: result.text, tokens: result.tokens });
+      return c.json({ conversationId: result.conversationId, messageId: result.messageId, message: result.text, tokens: result.tokens, createdAt: result.createdAt });
     } catch (error) {
       logOutcome(c, session.user.id, category, startedAt, null, error instanceof ChatError ? error.code : "AI_REQUEST_FAILED");
       if (error instanceof ChatError) await logRouteFailure(svc, session.user.id, error.code, error.extra);
@@ -711,7 +718,9 @@ export function registerChatRoutes(app: Hono<AppEnv>) {
     const kind = profileKindFor(role);
     const runtime = await loadRuntime(svc, "chat", kind).catch(() => null);
     if (!runtime) return c.json({ error: "PROFILE_READ_FAILED" }, 502);
-    return c.json({ kind, systemPrompt: runtime.systemPrompt });
+    const timeZone = c.req.query("timeZone");
+    const systemPrompt = timeZone ? [runtime.systemPrompt, currentTimeBlock(new Date(), timeZone)].filter(Boolean).join("\n\n") : runtime.systemPrompt;
+    return c.json({ kind, systemPrompt });
   });
 
   // Which model the chat would use now, as a one-way mark. The panel compares it with the mark of

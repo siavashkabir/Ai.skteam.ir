@@ -115,8 +115,8 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
         actor: "assistant",
         body: reply,
         metadata: { tool: "code", ok: result.ok },
-      }).select("id").maybeSingle() : { data: null };
-      return c.json({ handled: true, tool: "code", conversationId: codeConversation, ok: result.ok, detailFa: result.ok ? null : result.detailFa, message: saved ? { id: saved.id, text: reply } : { id: `code-${Date.now()}`, text: reply } });
+      }).select("id,created_at").maybeSingle() : { data: null };
+      return c.json({ handled: true, tool: "code", conversationId: codeConversation, ok: result.ok, detailFa: result.ok ? null : result.detailFa, message: saved ? { id: saved.id, text: reply, createdAt: saved.created_at } : { id: `code-${Date.now()}`, text: reply, createdAt: new Date().toISOString() } });
     }
 
     // The conversation belongs to the member; a new one is made for the first tool turn.
@@ -144,7 +144,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       }).select("id,created_at").single();
       if (saveError || !saved) return c.json({ error: "MESSAGE_SAVE_FAILED" }, 502);
       await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
-      return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: refusal, media: null }, ok: false });
+      return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: refusal, media: null, createdAt: saved.created_at }, ok: false });
     }
 
     // The image tool gets a clean English prompt, never the raw Persian sentence.
@@ -160,7 +160,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
         }).select("id,created_at").single();
         if (saveError || !saved) return c.json({ error: "MESSAGE_SAVE_FAILED" }, 502);
         await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
-        return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: IMAGE_UNAVAILABLE_FA, media: null }, ok: false });
+        return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: IMAGE_UNAVAILABLE_FA, media: null, createdAt: saved.created_at }, ok: false });
       }
       generationPrompt = english;
     }
@@ -232,7 +232,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       handled: true,
       tool: decision.tool,
       conversationId,
-      message: { id: saved.id, role: "assistant", text: body_text, media },
+      message: { id: saved.id, role: "assistant", text: body_text, media, createdAt: saved.created_at },
       ok: outcome.status === "succeeded",
     });
   });

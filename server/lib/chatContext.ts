@@ -1,6 +1,7 @@
 import { isBrokenAnswer } from "./answerQuality";
+import { messageTimePrefix, normalizeTimeZone } from "./chatTime";
 
-export type StoredMessage = { actor: string; body: string };
+export type StoredMessage = { actor: string; body: string; created_at?: string };
 export type ModelImage = { mimeType: string; base64: string; name?: string };
 export type ModelMessage = { role: "system" | "user" | "assistant"; content: string; images?: ModelImage[] };
 
@@ -22,10 +23,11 @@ export function stripMemberPrefix(body: string): string {
  */
 export function buildModelMessages(
   recent: StoredMessage[],
-  options: { systemPrompt?: string; maxInputTokens?: number; maxMessages?: number } = {}
+  options: { systemPrompt?: string; maxInputTokens?: number; maxMessages?: number; timeZone?: string } = {}
 ): ModelMessage[] {
   const maxInputTokens = options.maxInputTokens ?? 24_000;
   const maxMessages = options.maxMessages ?? 60;
+  const timeZone = normalizeTimeZone(options.timeZone);
   const system = options.systemPrompt?.trim();
   let remaining = maxInputTokens - (system ? estimateTokens(system) : 0);
   const kept: ModelMessage[] = [];
@@ -37,15 +39,19 @@ export function buildModelMessages(
     if (!body.trim()) continue;
     // An old broken answer must never be copied: the next model would repeat the same shape.
     if (role === "assistant" && isBrokenAnswer(body)) continue;
-    const cost = estimateTokens(body);
+    const prefix = messageTimePrefix(item.created_at, timeZone);
+    const withTime = prefix ? `${prefix} ${body}` : body;
+    const cost = estimateTokens(withTime);
     if (kept.length === 0) {
-      const maxChars = Math.max(1, Math.floor(Math.max(remaining, 1) * 3.5));
-      kept.push({ role, content: body.length > maxChars ? body.slice(0, maxChars) : body });
+      const stampCost = prefix ? estimateTokens(`${prefix} `) : 0;
+      const maxChars = Math.max(1, Math.floor(Math.max(remaining - stampCost, 1) * 3.5));
+      const content = body.length > maxChars ? `${prefix ? `${prefix} ` : ""}${body.slice(0, maxChars)}` : withTime;
+      kept.push({ role, content });
       remaining -= Math.min(cost, Math.max(remaining, 0));
       continue;
     }
     if (cost > remaining) break;
-    kept.push({ role, content: body });
+    kept.push({ role, content: withTime });
     remaining -= cost;
   }
   kept.reverse();

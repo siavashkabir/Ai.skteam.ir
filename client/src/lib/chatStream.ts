@@ -2,7 +2,7 @@
 export type ChatEvent =
   | { type: "start"; conversationId: string }
   | { type: "delta"; text: string }
-  | { type: "done"; conversationId: string; messageId: string | null; tokens: number }
+  | { type: "done"; conversationId: string; messageId: string | null; tokens: number; createdAt?: string }
   | { type: "error"; error: string };
 
 export class ChatApiError extends Error {
@@ -36,7 +36,7 @@ export function createSseParser() {
         try { payload = JSON.parse(data.join("\n")); } catch { continue; }
         if (name === "start" && typeof payload.conversationId === "string") events.push({ type: "start", conversationId: payload.conversationId });
         else if (name === "delta" && typeof payload.text === "string") events.push({ type: "delta", text: payload.text });
-        else if (name === "done") events.push({ type: "done", conversationId: String(payload.conversationId ?? ""), messageId: typeof payload.messageId === "string" ? payload.messageId : null, tokens: Number(payload.tokens) || 0 });
+        else if (name === "done") events.push({ type: "done", conversationId: String(payload.conversationId ?? ""), messageId: typeof payload.messageId === "string" ? payload.messageId : null, tokens: Number(payload.tokens) || 0, ...(typeof payload.createdAt === "string" ? { createdAt: payload.createdAt } : {}) });
         else if (name === "error") events.push({ type: "error", error: String(payload.error ?? "AI_REQUEST_FAILED") });
       }
       return events;
@@ -57,7 +57,8 @@ export async function streamChat(options: {
   guestId?: string | null;
   body: {
     conversationId?: string; message?: string; regenerate?: boolean; category?: "chat" | "coding";
-    history?: Array<{ role: "user" | "assistant"; content: string }>;
+    timeZone?: string;
+    history?: Array<{ role: "user" | "assistant"; content: string; createdAt?: string }>;
   };
   signal?: AbortSignal;
   onEvent: (event: ChatEvent) => void;

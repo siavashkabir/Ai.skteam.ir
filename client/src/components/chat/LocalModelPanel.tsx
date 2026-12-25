@@ -109,7 +109,9 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   const [persona, setPersona] = useState("");
   useEffect(() => {
     let alive = true;
-    void authenticatedFetch("/api/v1/chat/profile")
+    let zone = "UTC";
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { zone = "UTC"; }
+    void authenticatedFetch(`/api/v1/chat/profile?timeZone=${encodeURIComponent(zone)}`)
       .then(response => response.ok ? response.json() : null)
       .then((data: { systemPrompt?: unknown } | null) => {
         if (alive && data && typeof data.systemPrompt === "string") setPersona(data.systemPrompt);

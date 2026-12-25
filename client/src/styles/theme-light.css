@@ -76,7 +76,7 @@ html.theme-light .skc-tabs button.is-active { background: #1e6bff; color: #fff; 
 html.theme-light .skc-item:hover, html.theme-light .skc-item.is-active { background: #eef1f6; }
 html.theme-light .skc-bubble { background: linear-gradient(135deg, #1e6bff, #22d3ee); color: #fff; }
 html.theme-light .skc-answer, html.theme-light .skc-hero h2 { color: var(--sk-text); }
-html.theme-light .skc-hero p, html.theme-light .skc-muted, html.theme-light .skc-actions button, html.theme-light .skc-read { color: var(--sk-text-dim); }
+html.theme-light .skc-hero p, html.theme-light .skc-muted, html.theme-light .skc-actions button, html.theme-light .skc-read, html.theme-light .skc-msg-time { color: var(--sk-text-dim); }
 html.theme-light .skc-error { background: #fff4ef; color: #b3402c; border-color: #f6c7b8; }
 html.theme-light .skc-composer-wrap { background: #ffffff; }
 html.theme-light .skc-menu { background: #ffffff; border-color: var(--sk-border); }
