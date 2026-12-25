@@ -37,6 +37,19 @@ describe("Instagram management member UI", () => {
     expect(panel).toContain("فوری");
   });
 
+  it("offers upload with a Persian warning checkbox, volume quota and Tehran scheduling", () => {
+    expect(panel).toContain("/api/instagram/uploads");
+    expect(panel).toContain("/api/instagram/schedule");
+    expect(panel).toContain("آپلود فایل و زمان‌بندی انتشار");
+    expect(panel).toContain("این هشدار را خواندم و تأیید می‌کنم.");
+    expect(panel).toContain("سهمیهٔ حجمی تو");
+    expect(panel).toContain("به وقت تهران");
+    expect(panel).toContain("آپلود و زمان‌بندی انتشار");
+    expect(panel).toContain("صفر توکن");
+    expect(admin).toContain("mediaQuotaMb");
+    expect(admin).toContain("سقف حجم آپلود (مگابایت)");
+  });
+
   it("gives the admin a redacted session overview, never a secret field", () => {
     expect(admin).toContain("/api/instagram/admin/overview");
     expect(admin).toContain("بدون secret");

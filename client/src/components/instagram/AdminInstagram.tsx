@@ -9,7 +9,7 @@ type Account = {
 };
 type Session = { account_id: string; owner_id: string; platform: string; secret_kind: string; user_agent: string | null; created_at: string; updated_at: string };
 type Pending = { id: string; owner_id: string; username: string | null; status: string; expires_at: string; created_at: string };
-type Entitlement = { owner_id: string; plan_code: string; status: string; token_limit: number; tokens_used: number; expires_at: string | null; updated_at: string };
+type Entitlement = { owner_id: string; plan_code: string; status: string; token_limit: number; tokens_used: number; media_quota_mb?: number | null; expires_at: string | null; updated_at: string };
 type Action = {
   id: string; owner_id: string; account_id: string; action_type: string; status: string; title: string | null;
   error: string | null; scheduled_at: string | null; published_at: string | null; created_at: string;
@@ -30,6 +30,7 @@ export default function AdminInstagram({ language = "fa" }: { language?: string 
   const [planCode, setPlanCode] = useState("instagram_subscription");
   const [status, setStatus] = useState("active");
   const [tokenLimit, setTokenLimit] = useState("100000");
+  const [mediaQuotaMb, setMediaQuotaMb] = useState("100");
   const [expiresAt, setExpiresAt] = useState("");
 
   const load = useCallback(async () => {
@@ -46,7 +47,7 @@ export default function AdminInstagram({ language = "fa" }: { language?: string 
     setBusy(true); setError(null); setNotice("");
     const response = await authenticatedFetch("/api/instagram/admin/entitlements", {
       method: "POST",
-      body: JSON.stringify({ ownerId, planCode, status, tokenLimit: Number(tokenLimit), expiresAt: expiresAt || null }),
+      body: JSON.stringify({ ownerId, planCode, status, tokenLimit: Number(tokenLimit), mediaQuotaMb: Number(mediaQuotaMb), expiresAt: expiresAt || null }),
     });
     if (response.ok) { setNotice("پلن اشتراکی کاربر ذخیره شد."); await load(); }
     else {
@@ -85,11 +86,12 @@ export default function AdminInstagram({ language = "fa" }: { language?: string 
         <input placeholder={text("کد پلن", "Plan code")} value={planCode} onChange={e => setPlanCode(e.target.value)} />
         <select value={status} onChange={e => setStatus(e.target.value)}><option value="active">{text("فعال", "Active")}</option><option value="inactive">{text("غیرفعال", "Inactive")}</option><option value="expired">{text("منقضی", "Expired")}</option></select>
         <input type="number" min={0} placeholder={text("سقف توکن", "Token limit")} value={tokenLimit} onChange={e => setTokenLimit(e.target.value)} />
+        <input type="number" min={0} placeholder={text("سقف حجم آپلود (مگابایت)", "Media quota (MB)")} value={mediaQuotaMb} onChange={e => setMediaQuotaMb(e.target.value)} title={text("حجم آپلود هر کاربر به مگابایت؛ خرید حجم بیشتر یعنی همین عدد بزرگ‌تر", "Upload quota per user in MB; extra volume = a larger number")} />
         <input type="datetime-local" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} title={text("تاریخ انقضا (اختیاری)", "Expiry (optional)")} />
         <Button onClick={() => void saveEntitlement()} disabled={busy || !ownerId.trim()}>{text("ذخیرهٔ پلن کاربر", "Save member plan")}</Button>
       </div>
       {data && <div className="catalog-table">{data.entitlements.map(item => <div className="catalog-row" key={item.owner_id}>
-        <div className="catalog-row-main"><strong>{item.owner_id} · {item.plan_code}</strong><small>{item.status} · {item.tokens_used} / {item.token_limit} {text("توکن", "tokens")}{item.expires_at ? ` · ${new Date(item.expires_at).toLocaleString("fa-IR")}` : ""}</small></div>
+        <div className="catalog-row-main"><strong>{item.owner_id} · {item.plan_code}</strong><small>{item.status} · {item.tokens_used} / {item.token_limit} {text("توکن", "tokens")} · {item.media_quota_mb ?? 100} {text("مگابایت", "MB")}{item.expires_at ? ` · ${new Date(item.expires_at).toLocaleString("fa-IR")}` : ""}</small></div>
       </div>)}</div>}
     </div>
 

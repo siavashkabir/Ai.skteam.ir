@@ -829,7 +829,9 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         </div>}
         {isGuest
           ? <div className="skc-credits">اعتبار مهمان: <strong>{guestRemaining ?? "—"}</strong></div>
-          : balance !== null && <div className="skc-credits">{t("credits")}: <strong>{balance.toLocaleString(language === "fa" ? "fa-IR" : language === "tr" ? "tr-TR" : "en-US")}</strong></div>}
+          : isAdmin
+            ? <div className="skc-credits">حساب مدیر: بدون محدودیت اعتبار</div>
+            : balance !== null && <div className="skc-credits">{t("credits")}: <strong>{balance.toLocaleString(language === "fa" ? "fa-IR" : language === "tr" ? "tr-TR" : "en-US")}</strong></div>}
       </aside>
 
       <section className="skc-main">

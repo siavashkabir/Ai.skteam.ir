@@ -95,19 +95,26 @@ function resolveTarget(payload: Record<string, unknown>): SocialPublishResult {
   return { externalId: externalId === null || externalId === undefined ? null : String(externalId), url };
 }
 
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/webp": "webp", "image/jpeg": "jpg", "image/jpg": "jpg" };
+const VIDEO_EXT: Record<string, string> = { "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm" };
+
 async function uploadMedia(
   credentials: SocialCredentials,
   media: SocialMedia,
   uploadId: string,
   fetchImpl: typeof fetch,
 ): Promise<string> {
+  const isVideo = media.mimeType.startsWith("video/");
+  const extension = (isVideo ? VIDEO_EXT[media.mimeType] : IMAGE_EXT[media.mimeType]) ?? (isVideo ? "mp4" : "jpg");
   const headers: Record<string, string> = {
     ...baseHeaders(credentials),
     "Content-Type": "application/octet-stream",
     Offset: "0",
-    "x-entity-name": `${(media.idempotencyKey ?? uploadId).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 60)}.${media.mimeType === "image/png" ? "png" : "jpg"}`,
+    "x-entity-name": `${(media.idempotencyKey ?? uploadId).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 60)}.${extension}`,
     "x-entity-length": String(media.bytes.byteLength),
-    "x-instagram-rupload-params": JSON.stringify({ media_type: 1, upload_id: uploadId, upload_media_type: "image" }),
+    "x-instagram-rupload-params": JSON.stringify(isVideo
+      ? { media_type: 2, upload_id: uploadId, upload_media_type: "video" }
+      : { media_type: 1, upload_id: uploadId, upload_media_type: "image" }),
   };
   const payload = await apiRequest(`${UPLOAD_ORIGIN}/ig-api-upload/v1/media/upload`, {
     method: "POST", headers, body: media.bytes as unknown as BodyInit,
@@ -146,10 +153,11 @@ export const instagramGateway: SocialGateway = {
     const uploadId = String(Date.now());
     const checked = requireMedia(media);
     const uploaded = await uploadMedia(credentials, checked, uploadId, fetchImpl);
+    const isVideo = checked.mimeType.startsWith("video/");
     const payload = await apiRequest(`${WEB_ORIGIN}/api/v1/media/configure/`, {
       method: "POST",
       headers: { ...baseHeaders(credentials), "Content-Type": "application/x-www-form-urlencoded" },
-      body: formBody({ upload_id: uploaded, caption, source_type: "1", timezone_offset: "12600" }),
+      body: formBody({ upload_id: uploaded, caption, source_type: "1", media_type: isVideo ? "2" : "1", timezone_offset: "12600" }),
     }, fetchImpl);
     return resolveTarget(payload);
   },

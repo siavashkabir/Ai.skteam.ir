@@ -397,6 +397,22 @@ export async function loadActionForOwner(svc: SupabaseClient, ownerId: string, a
   return data as ActionRow;
 }
 
+/** Removes the stored file of one action and marks its upload row as deleted. */
+export async function releaseActionMedia(svc: SupabaseClient, action: Pick<ActionRow, "id" | "media_path">): Promise<boolean> {
+  const path = action.media_path;
+  if (!path) return false;
+  try {
+    const removed = await svc.storage.from(SOCIAL_BUCKET).remove([path]);
+    if (removed.error) return false;
+  } catch { return false; }
+  try {
+    await svc.from("instagram_media_uploads")
+      .update({ status: "deleted", updated_at: new Date().toISOString() })
+      .eq("storage_path", path);
+  } catch { /* the cleanup job retries the row */ }
+  return true;
+}
+
 /** Atomically moves a non-published action to `publishing`; false means someone else has it. */
 export async function claimActionForPublish(svc: SupabaseClient, action: ActionRow): Promise<ActionRow | null> {
   const allowed: SocialActionStatus[] = ["draft", "queued", "scheduled", "failed", "needs_review"];
@@ -491,6 +507,10 @@ export async function executeClaimedAction(svc: SupabaseClient, action: ActionRo
       throw new SocialGatewayError("NOT_SUPPORTED", "این عملیات پشتیبانی نمی‌شود.", 400);
     }
     await finishAction(svc, action, { status: "published", published_at: new Date().toISOString(), result, error: null });
+    // The uploaded file stays on the server only until publication; remove it right after publish.
+    if (action.action_type === "post" || action.action_type === "story") {
+      await releaseActionMedia(svc, action);
+    }
     return { status: "published", result };
   } catch (error) {
     if (error instanceof SocialGatewayError) {

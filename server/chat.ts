@@ -214,7 +214,7 @@ function routerDeps(svc: SupabaseClient, tuning?: Tuning): RouterDeps {
   };
 }
 
-function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = false): ChatStore {
+export function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = false, isAdmin = false): ChatStore {
   const owner = session.user.id;
   return {
     async balance() { const { data } = await svc.rpc("credit_balance", { p_owner: owner }); return Number(data ?? 0); },
@@ -256,10 +256,13 @@ function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = fa
     async deleteMessage(id) { await svc.from("messages").delete().eq("id", id); },
     async touchConversation(id) { await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", id); },
     async settleUsage({ messageId, providerId, tokens, credits }) {
+      // Token usage stays in the usage report for every role.
       await svc.rpc("add_provider_usage", {
         p_provider_id: providerId,
         p_tokens: tokens,
       });
+      // Admin and super_admin never lose credits or quota: no deduction and no ledger row.
+      if (isAdmin) return;
       const { data: quotaRows, error: quotaError } = await svc.rpc(
         "consume_user_quota",
         { p_owner: owner, p_tokens: tokens, p_credits: credits },
@@ -286,10 +289,10 @@ function supabaseStore(session: Session, svc: SupabaseClient, allowPersonas = fa
 
 const sseHeaders = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" };
 
-function logOutcome(c: Context<AppEnv>, userId: string, category: Category, startedAt: number, result: ChatResult | null, errorCode?: string) {  const work = logUsage({
+function logOutcome(c: Context<AppEnv>, userId: string, category: Category, startedAt: number, result: ChatResult | null, errorCode?: string, billable = true) {  const work = logUsage({
     userId, category, conversationId: result?.conversationId ?? null, messageId: result?.messageId ?? null,
     providerName: result?.provider ?? null, model: result?.model ?? null, keyId: result?.keyId ?? null,
-    promptTokens: result?.usage.promptTokens, completionTokens: result?.usage.completionTokens, totalTokens: result?.usage.totalTokens, credits: result?.credits,
+    promptTokens: result?.usage.promptTokens, completionTokens: result?.usage.completionTokens, totalTokens: result?.usage.totalTokens, credits: billable ? result?.credits : 0,
     latencyMs: Date.now() - startedAt, attempts: result?.attempts ?? null,
     status: errorCode ? "error" : result?.partial ? "partial" : "ok", errorCode: errorCode ?? null,
   });
@@ -515,7 +518,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   }
 
   const prepared = await prepareChatTurn({
-    store: supabaseStore(session, svc, isAdmin),
+    store: supabaseStore(session, svc, isAdmin, isAdmin),
     runtime: turnRuntime,
     router,
     bypassBilling: isAdmin,
@@ -533,12 +536,12 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   if (!wantsStream) {
     try {
       const result = await executeChatTurn(prepared, { signal: c.req.raw.signal });
-      logOutcome(c, session.user.id, category, startedAt, result);
+      logOutcome(c, session.user.id, category, startedAt, result, undefined, !isAdmin);
       // The first real answer is what pays an invite reward to both sides (idempotent, best effort).
       if (!isAdmin) { try { c.executionCtx.waitUntil(grantInviteReward(svc, session.user.id)); } catch { void grantInviteReward(svc, session.user.id); } }
       return c.json({ conversationId: result.conversationId, messageId: result.messageId, message: result.text, tokens: result.tokens, createdAt: result.createdAt });
     } catch (error) {
-      logOutcome(c, session.user.id, category, startedAt, null, error instanceof ChatError ? error.code : "AI_REQUEST_FAILED");
+      logOutcome(c, session.user.id, category, startedAt, null, error instanceof ChatError ? error.code : "AI_REQUEST_FAILED", !isAdmin);
       if (error instanceof ChatError) await logRouteFailure(svc, session.user.id, error.code, error.extra);
       throw error;
     }
@@ -566,11 +569,11 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
         signal: abort.signal,
         send,
         onSettled: result => {
-          logOutcome(c, session.user.id, category, startedAt, result);
+          logOutcome(c, session.user.id, category, startedAt, result, undefined, !isAdmin);
           if (!isAdmin) void grantInviteReward(svc, session.user.id);
         },
         onFailed: (code, extra) => {
-          logOutcome(c, session.user.id, category, startedAt, null, code);
+          logOutcome(c, session.user.id, category, startedAt, null, code, !isAdmin);
           void logRouteFailure(svc, session.user.id, code, extra);
         },
       });

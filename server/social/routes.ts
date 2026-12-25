@@ -9,9 +9,10 @@ import { instagramGateway } from "./instagramGateway";
 import {
   aggregateCosts, connectAccount, createActionRecord, disconnectAccount, generateActionImage,
   getActionCosts, getActiveAccount, loadActionForOwner, normalizeConnectInput, pendingLoginAad, publicAccount,
-  publishActionNow, readConsent, registerDefaultSocialGateways, saveConsent, SOCIAL_BUCKET,
+  publishActionNow, readConsent, registerDefaultSocialGateways, releaseActionMedia, saveConsent, SOCIAL_BUCKET,
   WARNING_TEXT_FA, WARNING_VERSION, type AccountRow, type ActionRow,
 } from "./service";
+import { loadMediaQuota, MAX_UPLOAD_BYTES, MEDIA_ERRORS, MEDIA_WARNING_FA, scheduleUploadedAction, storeUploadedMedia } from "./mediaUploads";
 import { loadAutoPublish, saveAutoPublish } from "./settings";
 import { buildAccountStatus } from "./status";
 import { parseTehranSchedule } from "./time";
@@ -63,11 +64,12 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
   // ---- Visible to every signed-in member so the free plan can show the lock message ----------------
   app.get("/api/instagram/status", async c => {
     const { ownerId, svc } = await memberContext(c);
-    const [entitlement, consent, account, autoPublish] = await Promise.all([
+    const [entitlement, consent, account, autoPublish, media] = await Promise.all([
       loadSocialEntitlement(svc, ownerId),
       readConsent(svc, ownerId),
       getActiveAccount(svc, ownerId),
       loadAutoPublish(svc, ownerId),
+      loadMediaQuota(svc, ownerId),
     ]);
     return c.json({
       platform: "instagram",
@@ -79,6 +81,7 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
       consent: { ...consent, warningVersion: WARNING_VERSION, warningText: WARNING_TEXT_FA },
       account: publicAccount(account),
       assistant: { autoPublish },
+      media: { ...media, warningText: MEDIA_WARNING_FA, maxBytes: MAX_UPLOAD_BYTES },
     });
   });
 
@@ -89,6 +92,49 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     const saved = await saveAutoPublish(svc, ownerId, body.autoPublish);
     if (!saved.ok) throw new ApiError(saved.code === "SETTINGS_MIGRATION_REQUIRED" ? 503 : 502, saved.code, {}, { message: saved.message });
     return c.json({ autoPublish: saved.autoPublish });
+  });
+
+  // ---- Upload a photo/video and schedule it on the server (zero model tokens) -----------------------
+  app.post("/api/instagram/uploads", async c => {
+    const { ownerId, svc } = await requireAccess(c);
+    const declared = Number(c.req.header("content-length") ?? 0);
+    if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+      throw new ApiError(413, "MEDIA_TOO_LARGE", {}, { message: MEDIA_ERRORS.TOO_LARGE });
+    }
+    const mimeType = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    let bytes: Uint8Array;
+    try { bytes = new Uint8Array(await c.req.arrayBuffer()); }
+    catch { throw new ApiError(400, "MEDIA_EMPTY", {}, { message: MEDIA_ERRORS.EMPTY }); }
+    const rawName = c.req.header("x-file-name") ?? "";
+    let fileName = rawName;
+    try { fileName = decodeURIComponent(rawName); } catch { fileName = rawName; }
+    const saved = await storeUploadedMedia(svc, { ownerId, bytes, mimeType, fileName });
+    if (!saved.ok) throw new ApiError(saved.status, saved.code, {}, { message: saved.message });
+    return c.json({
+      upload: {
+        id: saved.upload.id, mimeType: saved.upload.mime_type, sizeBytes: Number(saved.upload.size_bytes),
+        expiresAt: saved.upload.expires_at ?? null, quota: saved.quota,
+      },
+      terms: "آپلود و زمان‌بندی صفر توکن است؛ فایل بعد از انتشار خودکار پاک می‌شود.",
+    }, 201);
+  });
+
+  app.post("/api/instagram/schedule", async c => {
+    const { ownerId, svc } = await requireAccess(c);
+    const account = await getActiveAccount(svc, ownerId);
+    if (!account) throw new ApiError(409, "NO_ACCOUNT_CONNECTED", {}, { message: "اول پیج اینستاگرام را وصل کن." });
+    const body = await readBody(c);
+    const uploadId = typeof body?.uploadId === "string" && isUuid(body.uploadId) ? body.uploadId : "";
+    if (!uploadId) throw new ApiError(400, "UPLOAD_REQUIRED", {}, { message: MEDIA_ERRORS.NOT_FOUND });
+    const result = await scheduleUploadedAction(svc, {
+      ownerId, account, uploadId,
+      destination: typeof body?.destination === "string" ? body.destination : "feed",
+      title: typeof body?.title === "string" ? body.title : null,
+      caption: typeof body?.caption === "string" ? body.caption : null,
+      scheduledAt: typeof body?.scheduledAt === "string" ? body.scheduledAt : null,
+    });
+    if (!result.ok) throw new ApiError(result.status, result.code, {}, { message: result.message });
+    return c.json({ action: publicAction(result.action), tokensUsed: 0 }, 201);
   });
 
   app.post("/api/instagram/consent", async c => {
@@ -328,6 +374,8 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
       throw new ApiError(409, "ACTION_LOCKED", {}, { message: "کار منتشرشده یا در حال انتشار حذف نمی‌شود." });
     }
     await svc.from("instagram_actions").delete().eq("id", id).eq("owner_id", ownerId);
+    // A cancelled draft must not leave its file on the server.
+    await releaseActionMedia(svc, action);
     return c.body(null, 204);
   });
 
@@ -401,7 +449,7 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
       // Explicit safe columns: encrypted secret columns are never selected here.
       svc.from("instagram_sessions").select("account_id,owner_id,platform,secret_kind,user_agent,created_at,updated_at").limit(200),
       svc.from("instagram_pending_logins").select("id,owner_id,platform,username,status,expires_at,created_at").limit(100),
-      svc.from("instagram_entitlements").select("owner_id,plan_code,status,token_limit,tokens_used,starts_at,expires_at,updated_at").limit(500),
+      svc.from("instagram_entitlements").select("owner_id,plan_code,status,token_limit,tokens_used,media_quota_mb,starts_at,expires_at,updated_at").limit(500),
       svc.from("instagram_actions").select("id,owner_id,account_id,platform,action_type,status,title,error,scheduled_at,published_at,created_at").order("created_at", { ascending: false }).limit(200),
       svc.from("instagram_action_usage").select("action_id,owner_id,kind,prompt_tokens,completion_tokens,total_tokens,images").limit(2000),
     ]);
@@ -429,6 +477,12 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     const tokenLimit = Number(body?.tokenLimit);
     if (!Number.isSafeInteger(tokenLimit) || tokenLimit < 0) throw new ApiError(400, "INVALID_TOKEN_LIMIT");
     const planCode = typeof body?.planCode === "string" && body.planCode.trim() ? body.planCode.trim().slice(0, 80) : "instagram_subscription";
+    // Buying more volume is an entitlement change: an admin raises media_quota_mb for that member.
+    const mediaQuotaMb = body?.mediaQuotaMb === undefined || body?.mediaQuotaMb === null || body?.mediaQuotaMb === ""
+      ? null : Number(body.mediaQuotaMb);
+    if (mediaQuotaMb !== null && (!Number.isSafeInteger(mediaQuotaMb) || mediaQuotaMb < 0)) {
+      throw new ApiError(400, "INVALID_MEDIA_QUOTA", {}, { message: "سقف حجم باید عدد صحیح صفر یا بیشتر باشد." });
+    }
     let expiresAt: string | null = null;
     if (body?.expiresAt) {
       const parsed = new Date(String(body.expiresAt));
@@ -438,15 +492,16 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     const now = new Date().toISOString();
     const { data, error } = await svc.from("instagram_entitlements").upsert({
       owner_id: ownerId, plan_code: planCode, status, token_limit: tokenLimit,
+      ...(mediaQuotaMb !== null ? { media_quota_mb: mediaQuotaMb } : {}),
       expires_at: expiresAt, activated_by: auth.user.id, updated_at: now,
-    }, { onConflict: "owner_id" }).select("owner_id,plan_code,status,token_limit,tokens_used,expires_at,updated_at").single();
+    }, { onConflict: "owner_id" }).select("owner_id,plan_code,status,token_limit,tokens_used,media_quota_mb,expires_at,updated_at").single();
     if (error || !data) throw new ApiError(502, "ENTITLEMENT_SAVE_FAILED");
     await auth.client.from("audit_logs").insert({
       actor_id: auth.user.id, action: "admin.instagram.entitlement.update",
-      metadata: { owner_id: ownerId, plan_code: planCode, status, token_limit: tokenLimit, expires_at: expiresAt },
+      metadata: { owner_id: ownerId, plan_code: planCode, status, token_limit: tokenLimit, media_quota_mb: mediaQuotaMb, expires_at: expiresAt },
     }).then(() => undefined, () => undefined);
-    const row = data as { plan_code?: string; status?: string; token_limit?: number; tokens_used?: number; expires_at?: string | null };
-    return c.json({ entitlement: { ownerId, ...entitlementState({ plan_code: row.plan_code, status: row.status, token_limit: row.token_limit, tokens_used: row.tokens_used, expires_at: row.expires_at }) } });
+    const row = data as { plan_code?: string; status?: string; token_limit?: number; tokens_used?: number; media_quota_mb?: number; expires_at?: string | null };
+    return c.json({ entitlement: { ownerId, mediaQuotaMb: row.media_quota_mb ?? null, ...entitlementState({ plan_code: row.plan_code, status: row.status, token_limit: row.token_limit, tokens_used: row.tokens_used, expires_at: row.expires_at }) } });
   });
 
   // The admin can also inspect one page's status summary (still no secrets).

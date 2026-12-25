@@ -142,7 +142,8 @@ describe("chat sidebar owner-only tab", () => {
   it("does not show the unrestricted tab to an admin or a member", () => {
     const adminHtml = renderToStaticMarkup(<ChatWorkspace language="fa" isAdmin isOwner={false} />);
     expect(adminHtml).not.toContain("unrestricted-panel");
-    expect(adminHtml).not.toContain("بدون محدودیت");
+    expect(adminHtml).not.toContain("مدل‌های بدون محدودیت");
+    expect(adminHtml).toContain("حساب مدیر: بدون محدودیت اعتبار");
     const memberHtml = renderToStaticMarkup(<ChatWorkspace language="fa" isAdmin={false} isOwner={false} />);
     expect(memberHtml).not.toContain("unrestricted-panel");
     expect(memberHtml).not.toContain("بدون محدودیت");

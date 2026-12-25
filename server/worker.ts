@@ -51,6 +51,7 @@ import { registerShareRoutes } from "./shareRoutes";
 import { registerMemoryRoutes } from "./memoryRoutes";
 import { registerSocialRoutes } from "./social/routes";
 import { runSocialScheduler } from "./social/service";
+import { cleanupMediaUploads } from "./social/mediaUploads";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 import { cleanupOldJobs } from "./jobRunner";
 import { createServiceRoleClient } from "./supabase";
@@ -205,5 +206,7 @@ export default {
     ctx.waitUntil(runScheduledModelTestRun().catch(() => null));
     // Old finished jobs are removed after a week, so the table never grows without a limit.
     if (svc) ctx.waitUntil(cleanupOldJobs(svc).catch(() => 0));
+    // Expired, orphan and already-published Instagram upload files are removed here.
+    if (svc) ctx.waitUntil(cleanupMediaUploads(svc).catch(() => ({ expired: 0, orphans: 0, deleted: 0 })));
   },
 };

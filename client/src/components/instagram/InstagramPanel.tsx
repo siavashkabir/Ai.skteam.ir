@@ -9,7 +9,8 @@ type Entitlement = {
 };
 type Consent = { accepted: boolean; acceptedAt: string | null; warningVersion: string; warningText: string };
 type Account = { id: string; username: string | null; displayName: string | null; status: string; active: boolean; connectedAt: string | null; lastError: string | null };
-type StatusPayload = { entitlement: Entitlement; consent: Consent; account: Account | null; assistant: { autoPublish: boolean } };
+type MediaQuota = { quotaMb: number; usedBytes: number; remainingBytes: number; warningText?: string; maxBytes?: number };
+type StatusPayload = { entitlement: Entitlement; consent: Consent; account: Account | null; assistant: { autoPublish: boolean }; media?: MediaQuota };
 type ActionCost = { textTokens: number; promptTokens: number; completionTokens: number; imageCount: number; totalTokens: number; calls: number };
 type Action = {
   id: string; actionType: string; status: string; title: string | null; caption: string | null;
@@ -60,7 +61,16 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
   const [mediaName, setMediaName] = useState("");
   const [mediaBase64, setMediaBase64] = useState("");
   const [mediaType, setMediaType] = useState("image/jpeg");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadChecked, setUploadChecked] = useState(false);
+  const [uploadDestination, setUploadDestination] = useState<"feed" | "story">("feed");
+  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadCaption, setUploadCaption] = useState("");
+  const [uploadDate, setUploadDate] = useState("");
+  const [uploadTime, setUploadTime] = useState("");
+  const [uploadName, setUploadName] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<HTMLInputElement>(null);
 
   const readError = async (response: Response) => {
     const payload = await response.json().catch(() => ({})) as { error?: string; message?: string };
@@ -224,6 +234,52 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
     setBusy(false);
   };
 
+  const chooseUploadFile = (file?: File) => {
+    if (!file) { setUploadFile(null); setUploadName(""); return; }
+    const allowed = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"];
+    if (!allowed.includes(file.type || "")) { setError("فقط عکس JPG/PNG/WebP یا ویدیو MP4/MOV قبول می‌شود."); return; }
+    if (file.size > 25 * 1024 * 1024) { setError("حجم فایل بیشتر از ۲۵ مگابایت است."); return; }
+    setError(null);
+    setUploadFile(file);
+    setUploadName(file.name);
+  };
+
+  // Upload the file first, then schedule it on the server. No model tokens are used.
+  const uploadAndSchedule = async () => {
+    setError(null); setNotice("");
+    if (!uploadChecked) { setError("برای آپلود باید هشدار را تأیید کنی."); return; }
+    if (!uploadFile) { setError("اول عکس یا ویدیو را انتخاب کن."); return; }
+    if (!uploadDate || !uploadTime) { setError("تاریخ و ساعت انتشار به وقت تهران لازم است."); return; }
+    setBusy(true);
+    const uploadResponse = await authenticatedFetch("/api/instagram/uploads", {
+      method: "POST",
+      headers: { "Content-Type": uploadFile.type || "application/octet-stream", "X-File-Name": encodeURIComponent(uploadFile.name) },
+      body: uploadFile,
+    });
+    const uploadPayload = await uploadResponse.json().catch(() => ({})) as { upload?: { id?: string }; error?: string; message?: string };
+    if (!uploadResponse.ok || !uploadPayload.upload?.id) {
+      setError(uploadPayload.message || uploadPayload.error || `HTTP_${uploadResponse.status}`);
+      setBusy(false);
+      return;
+    }
+    const scheduleResponse = await authenticatedFetch("/api/instagram/schedule", {
+      method: "POST",
+      body: JSON.stringify({
+        uploadId: uploadPayload.upload.id, destination: uploadDestination,
+        title: uploadTitle || undefined, caption: uploadCaption || undefined,
+        scheduledAt: `${uploadDate}T${uploadTime}`,
+      }),
+    });
+    const schedulePayload = await scheduleResponse.json().catch(() => ({})) as { action?: Action; error?: string; message?: string };
+    if (scheduleResponse.ok) {
+      setNotice(`فایل آپلود شد و برای ${new Date(`${uploadDate}T${uploadTime}:00+03:30`).toLocaleString("fa-IR")} (به وقت تهران) زمان‌بندی شد. فایل بعد از انتشار خودکار پاک می‌شود. این کار صفر توکن مصرف کرد.`);
+      setUploadTitle(""); setUploadCaption(""); setUploadDate(""); setUploadTime(""); setUploadFile(null); setUploadName("");
+      if (uploadRef.current) uploadRef.current.value = "";
+      await loadSocial();
+    } else setError(schedulePayload.message || schedulePayload.error || `HTTP_${scheduleResponse.status}`);
+    setBusy(false);
+  };
+
   const sendChat = async () => {
     const message = chatInput.trim();
     if (!message || busy) return;
@@ -255,6 +311,8 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
   }
 
   const account = status.account;
+  const mediaQuota = status.media ?? { quotaMb: 100, usedBytes: 0, remainingBytes: 100 * 1024 * 1024 };
+  const mb = (bytes: number) => (bytes / (1024 * 1024)).toLocaleString("fa-IR", { maximumFractionDigits: 1 });
   const visibleMessages = messages.slice(-30);
   const pendingDrafts: Record<string, PreviewAction[]> = {};
   let draftQueue: PreviewAction[] = [];
@@ -329,6 +387,26 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
           </section>)}
         </Fragment>)}</div>
         <div className="auth-form"><textarea placeholder="مثلاً: وضعیت پیج را بخوان و بپرس می‌خواهی الان پست بگذاری؟" value={chatInput} onChange={e => setChatInput(e.target.value)} rows={3} /><Button onClick={() => void sendChat()} disabled={busy || !chatInput.trim()}>ارسال به دستیار</Button></div>
+      </div>
+
+      <div className="admin-panel">
+        <div className="card-title-row"><div><span className="eyebrow">آپلود فایل و زمان‌بندی انتشار</span><h2>عکس یا ویدیو را برای فید یا استوری زمان‌بندی کن</h2></div><Instagram size={18} /></div>
+        <p>سهمیهٔ حجمی تو: <strong>{mb(mediaQuota.usedBytes)}</strong> مصرف‌شده از <strong>{mediaQuota.quotaMb.toLocaleString("fa-IR")}</strong> مگابایت · باقی‌مانده: {mb(mediaQuota.remainingBytes)} مگابایت. برای حجم بیشتر، حجم اضافه را از پنل مدیر بگیر.</p>
+        <div className="warning-card">
+          <p><AlertTriangle size={15} /> {mediaQuota.warningText || "فایل آپلودشده فقط تا لحظهٔ انتشار روی سرور نگه داشته می‌شود و بعد از انتشار خودکار پاک می‌شود. آپلود و زمان‌بندی هیچ توکنی مصرف نمی‌کند. مسئولیت محتوا و حق نشر با خودت است."}</p>
+          <label className="switch-line"><input type="checkbox" checked={uploadChecked} onChange={e => setUploadChecked(e.target.checked)} />این هشدار را خواندم و تأیید می‌کنم.</label>
+        </div>
+        <div className="auth-form">
+          <label>فایل عکس یا ویدیو (حداکثر ۲۵ مگابایت):<input ref={uploadRef} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" onChange={e => chooseUploadFile(e.target.files?.[0])} disabled={!uploadChecked} /></label>
+          {uploadName && <small>فایل انتخابی: {uploadName}</small>}
+          <label>مقصد انتشار:<select value={uploadDestination} onChange={e => setUploadDestination(e.target.value === "story" ? "story" : "feed")}><option value="feed">فید (پست)</option><option value="story">استوری</option></select></label>
+          {uploadDestination === "feed" && <input placeholder="عنوان پست (اختیاری)" value={uploadTitle} onChange={e => setUploadTitle(e.target.value)} />}
+          <textarea placeholder="کپشن" value={uploadCaption} onChange={e => setUploadCaption(e.target.value)} rows={3} />
+          <label>تاریخ انتشار (به وقت تهران):<input type="date" value={uploadDate} onChange={e => setUploadDate(e.target.value)} /></label>
+          <label>ساعت انتشار (به وقت تهران):<input type="time" value={uploadTime} onChange={e => setUploadTime(e.target.value)} /></label>
+          <Button onClick={() => void uploadAndSchedule()} disabled={busy || !uploadChecked || !uploadFile}>آپلود و زمان‌بندی انتشار</Button>
+          <small>انتشار با کرون دقیقه‌ای سرور انجام می‌شود؛ صفحهٔ تو لازم نیست باز بماند. زمان‌بندی به وقت تهران است.</small>
+        </div>
       </div>
 
       <div className="admin-panel">
