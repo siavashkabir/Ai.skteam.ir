@@ -5,10 +5,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "../env";
 import { encryptSecret, providerKeyAad } from "../providerSecrets";
 import { modelSupportsTools, withToolSupport } from "../lib/toolSupport";
-import { ASSISTANT_TOOLS, AssistantError, INSTAGRAM_SYSTEM_PROMPT, runSocialAssistant } from "./assistant";
+import { ASSISTANT_TOOLS, AssistantError, INSTAGRAM_SYSTEM_PROMPT, buildAssistantSystemPrompt, runSocialAssistant } from "./assistant";
 import { consumeSocialTokens, entitlementState, loadSocialEntitlement, SUBSCRIPTION_REQUIRED_MESSAGE } from "./entitlement";
 import { instagramGateway } from "./instagramGateway";
-import { registerDefaultSocialGateways, runSocialScheduler, sessionAad, publicAccount, normalizeConnectInput, generateActionImage, getActionCosts, type ActionRow } from "./service";
+import { registerDefaultSocialGateways, runSocialScheduler, sessionAad, publicAccount, normalizeConnectInput, generateActionImage, getActionCosts, publishActionNow, type ActionRow } from "./service";
+import { AUTO_PUBLISH_CONFIRM_MESSAGE, loadAutoPublish, saveAutoPublish } from "./settings";
 import { summarizeStatus, statusForPrompt } from "./status";
 import { parseTehranSchedule } from "./time";
 import { SESSION_EXPIRED_MESSAGE, SocialGatewayError } from "./types";
@@ -133,6 +134,34 @@ describe("additive social migration", () => {
     expect(sql).not.toMatch(/grant[^;]*instagram_sessions[^;]*authenticated/i);
     expect(sql).not.toMatch(/grant[^;]*instagram_pending_logins[^;]*authenticated/i);
     expect(sql).not.toMatch(/policy[^;]*instagram_sessions/i);
+  });
+  it("adds the per-user auto-publish switch additively and idempotently", () => {
+    const autoSql = readFileSync(path.join(import.meta.dirname, "../../supabase/migrations/20261225_1200_instagram_assistant_auto_publish.sql"), "utf8");
+    expect(autoSql).toMatch(/alter table public\.instagram_entitlements\s+add column if not exists assistant_auto_publish boolean not null default false/i);
+    expect(autoSql).not.toMatch(/drop\s+(table|column|constraint|policy)/i);
+  });
+});
+
+describe("assistant auto-publish setting", () => {
+  it("defaults to off when the row, column or table is missing", async () => {
+    const empty = fakeSvc({});
+    expect(await loadAutoPublish(empty.svc, OWNER)).toBe(false);
+    const missingColumn = fakeSvc({ instagram_entitlements: [{ owner_id: OWNER }] });
+    expect(await loadAutoPublish(missingColumn.svc, OWNER)).toBe(false);
+    const on = fakeSvc({ instagram_entitlements: [{ owner_id: OWNER, assistant_auto_publish: true }] });
+    expect(await loadAutoPublish(on.svc, OWNER)).toBe(true);
+  });
+  it("saves the switch for one user and keeps other users unchanged", async () => {
+    const fake = fakeSvc({ instagram_entitlements: [
+      { owner_id: OWNER, assistant_auto_publish: false },
+      { owner_id: "99999999-9999-4999-8999-999999999999", assistant_auto_publish: false },
+    ] });
+    expect(await saveAutoPublish(fake.svc, OWNER, true)).toEqual({ ok: true, autoPublish: true });
+    expect(fake.tables.instagram_entitlements[0].assistant_auto_publish).toBe(true);
+    expect(fake.tables.instagram_entitlements[1].assistant_auto_publish).toBe(false);
+    expect(await loadAutoPublish(fake.svc, OWNER)).toBe(true);
+    expect(await saveAutoPublish(fake.svc, OWNER, false)).toEqual({ ok: true, autoPublish: false });
+    expect(fake.tables.instagram_entitlements[0].assistant_auto_publish).toBe(false);
   });
 });
 
@@ -376,6 +405,19 @@ describe("continuous memory and status tool", () => {
     expect(ASSISTANT_TOOLS.map(tool => tool.function.name)).toContain("publish_action");
     expect(ASSISTANT_TOOLS.map(tool => tool.function.name)).toContain("generate_post_image");
   });
+  it("changes the publishing rules with the auto-publish switch", () => {
+    const auto = buildAssistantSystemPrompt(true);
+    expect(auto).toContain("انتشار خودکار توسط کاربر روشن است");
+    expect(auto).toContain("publish_action");
+    expect(auto).toContain("generate_post_image");
+    expect(auto).toContain("دوباره تأیید نگیر");
+    expect(auto).toContain("چه چیزی منتشر شد");
+    const manual = buildAssistantSystemPrompt(false);
+    expect(manual).toContain("انتشار خودکار خاموش است");
+    expect(manual).toContain("فقط پیش‌نویس بساز");
+    expect(manual).toContain("کارت پیش‌نمایش");
+    expect(manual).toContain("تأیید و انتشار");
+  });
   it("accounts never include secret fields", () => {
     const account = publicAccount({ id: ACCOUNT, owner_id: OWNER, platform: "instagram", username: "demo", status: "connected", active: true });
     expect(Object.keys(account ?? {})).not.toContain("secret_cipher");
@@ -444,13 +486,16 @@ describe("real usage/cost aggregation and model tool support", () => {
 });
 
 describe("assistant turn: durable memory, cost logging and first-model-only tools", () => {
-  async function assistantSeed(options: { toolsOnFirst: boolean; chain?: Array<{ model: string; provider: string }> } = { toolsOnFirst: true }) {
+  async function assistantSeed(options: { toolsOnFirst: boolean; chain?: Array<{ model: string; provider: string }>; autoPublish?: boolean } = { toolsOnFirst: true }) {
     const chainRows = (options.chain ?? [{ model: "top/tool-model", provider: PROVIDER }, { model: "lower/no-tools", provider: "66666666-6666-4666-8666-666666666666" }]).map((item, index) => ({
       sort_order: index + 1, catalog_key: item.model, provider_id: item.provider, provider_name: `P${index + 1}`, endpoint: `https://provider${index + 1}.test`,
     }));
     const sealed = await encryptSecret(JSON.stringify({ sessionId: "assistant-secret" }), providerKeyAad(KEY_ID, PROVIDER));
+    const sessionCipher = await encryptSecret(JSON.stringify({ sessionId: "assistant-session", csrfToken: "csrf-1" }), sessionAad(ACCOUNT, OWNER));
     const fake = fakeSvc({
-      instagram_entitlements: [{ owner_id: OWNER, plan_code: "instagram_subscription", status: "active", token_limit: 1000, tokens_used: 5, expires_at: null }],
+      instagram_accounts: [{ id: ACCOUNT, owner_id: OWNER, platform: "instagram", username: "demo", status: "connected", active: true }],
+      instagram_sessions: [{ account_id: ACCOUNT, owner_id: OWNER, platform: "instagram", secret_cipher: sessionCipher }],
+      instagram_entitlements: [{ owner_id: OWNER, plan_code: "instagram_subscription", status: "active", token_limit: 1000, tokens_used: 5, expires_at: null, assistant_auto_publish: options.autoPublish === true }],
       instagram_actions: [
         { id: "old-post", owner_id: OWNER, account_id: ACCOUNT, platform: "instagram", action_type: "post", status: "published", title: "پست قبلی", caption: "منتشرشده قبلی", published_at: "2026-12-20T10:00:00Z", created_at: "2026-12-20T09:00:00Z" },
         { id: "old-draft", owner_id: OWNER, account_id: ACCOUNT, platform: "instagram", action_type: "post", status: "draft", title: "پیش‌نویس قبلی", caption: "کپشن قبلی", created_at: "2026-12-21T09:00:00Z" },
@@ -562,6 +607,103 @@ describe("assistant turn: durable memory, cost logging and first-model-only tool
     expect(toolMessages.every(item => item.row.account_id === null)).toBe(true);
     expect(fake.inserts.filter(item => item.table === "instagram_action_usage").reduce((sum, item) => sum + Number(item.row.total_tokens), 0)).toBe(35);
     expect(fake.rpcCalls.find(call => call.name === "consume_instagram_tokens")?.args).toEqual({ p_owner: OWNER, p_tokens: 35 });
+  });
+
+  it("rejects publish_action and schedule_action from the model when auto-publish is off, then publishes after the user confirms", async () => {
+    const fake = await assistantSeed({ toolsOnFirst: true, autoPublish: false });
+    let gatewayCalls = 0;
+    const mockGateway = (async (url: any) => {
+      gatewayCalls += 1;
+      if (String(url).includes("rupload")) return new Response(JSON.stringify({ upload_id: "u-manual" }), { status: 200 });
+      return new Response(JSON.stringify({ media: { pk: "901", code: "manual-post" } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const requests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    let turn = 0;
+    let createdActionId = "";
+    const fetchImpl = (async (_url: any, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      requests.push(body);
+      turn += 1;
+      if (turn === 1) return new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [
+        { id: "c1", type: "function", function: { name: "create_post", arguments: JSON.stringify({ title: "پست تست", caption: "کپشن تست", media_path: "test/media.jpg" }) } },
+      ] } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }), { status: 200 });
+      if (turn === 2) {
+        const toolMessages = body.messages.filter(message => message.role === "tool");
+        createdActionId = String(JSON.parse(toolMessages[toolMessages.length - 1].content).action_id ?? "");
+        return new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [
+          { id: "c2", type: "function", function: { name: "publish_action", arguments: JSON.stringify({ action_id: createdActionId }) } },
+          { id: "c3", type: "function", function: { name: "schedule_action", arguments: JSON.stringify({ action_id: createdActionId, scheduled_at: "2026-12-26T10:00" }) } },
+        ] } }], usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: "پیش‌نویس ساخته شد؛ برای انتشار تأیید کن." } }], usage: { prompt_tokens: 14, completion_tokens: 6, total_tokens: 20 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await runSocialAssistant({ svc: fake.svc, ownerId: OWNER, account, message: "یک پست بساز و منتشر کن", fetchImpl, gatewayFetch: mockGateway });
+    expect(result.autoPublish).toBe(false);
+    expect(result.reply).toContain("تأیید");
+    const systemPrompt = requests[0].messages.find(message => String(message.content).includes("انتشار خودکار"))?.content ?? "";
+    expect(systemPrompt).toContain("انتشار خودکار خاموش است");
+    expect(systemPrompt).toContain("کارت پیش‌نمایش");
+    expect(createdActionId).toBeTruthy();
+    expect(result.actionId).toBe(createdActionId);
+    expect(gatewayCalls).toBe(0);
+    const draft = fake.tables.instagram_actions.find(row => row.id === createdActionId);
+    expect(draft?.status).toBe("draft");
+    expect(draft?.scheduled_at ?? null).toBeNull();
+    const toolRows = fake.inserts.filter(item => item.table === "instagram_assistant_messages" && item.row.role === "tool");
+    for (const name of ["publish_action", "schedule_action"]) {
+      const row = toolRows.find(item => item.row.tool_name === name);
+      expect(String(row?.row.content)).toContain(AUTO_PUBLISH_CONFIRM_MESSAGE);
+      expect(row?.row.tool_payload).toMatchObject({ code: "USER_CONFIRMATION_REQUIRED" });
+    }
+    expect(result.toolCalls.some(call => call.name === "publish_action" && call.ok === false)).toBe(true);
+    // The user confirms the preview card: the server publishes the same draft.
+    const confirmed = await publishActionNow(fake.svc, OWNER, createdActionId, { gatewayFetch: mockGateway });
+    expect(confirmed.ok).toBe(true);
+    if (confirmed.ok) expect(confirmed.outcome.status).toBe("published");
+    expect(gatewayCalls).toBeGreaterThan(0);
+    expect(fake.tables.instagram_actions.find(row => row.id === createdActionId)?.status).toBe("published");
+  });
+
+  it("publishes directly when auto-publish is on", async () => {
+    const fake = await assistantSeed({ toolsOnFirst: true, autoPublish: true });
+    let gatewayCalls = 0;
+    const mockGateway = (async (url: any) => {
+      gatewayCalls += 1;
+      if (String(url).includes("rupload")) return new Response(JSON.stringify({ upload_id: "u-auto" }), { status: 200 });
+      return new Response(JSON.stringify({ media: { pk: "902", code: "auto-post" } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const requests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    let turn = 0;
+    let createdActionId = "";
+    const fetchImpl = (async (_url: any, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      requests.push(body);
+      turn += 1;
+      if (turn === 1) return new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [
+        { id: "c1", type: "function", function: { name: "create_post", arguments: JSON.stringify({ title: "پست خودکار", caption: "کپشن خودکار", media_path: "test/auto.jpg" }) } },
+      ] } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }), { status: 200 });
+      if (turn === 2) {
+        const toolMessages = body.messages.filter(message => message.role === "tool");
+        createdActionId = String(JSON.parse(toolMessages[toolMessages.length - 1].content).action_id ?? "");
+        return new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [
+          { id: "c2", type: "function", function: { name: "publish_action", arguments: JSON.stringify({ action_id: createdActionId }) } },
+        ] } }], usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: "پست «پست خودکار» منتشر شد." } }], usage: { prompt_tokens: 14, completion_tokens: 6, total_tokens: 20 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await runSocialAssistant({ svc: fake.svc, ownerId: OWNER, account, message: "یک پست بساز و منتشر کن", fetchImpl, gatewayFetch: mockGateway });
+    expect(result.autoPublish).toBe(true);
+    const systemPrompt = requests[0].messages.find(message => String(message.content).includes("انتشار خودکار"))?.content ?? "";
+    expect(systemPrompt).toContain("انتشار خودکار توسط کاربر روشن است");
+    expect(systemPrompt).toContain("دوباره تأیید نگیر");
+    expect(createdActionId).toBeTruthy();
+    const action = fake.tables.instagram_actions.find(row => row.id === createdActionId);
+    expect(action?.status).toBe("published");
+    expect(action?.published_at).toBeTruthy();
+    expect(gatewayCalls).toBeGreaterThan(0);
+    expect(result.toolCalls.some(call => call.name === "publish_action" && call.ok)).toBe(true);
+    const publishRow = fake.inserts.filter(item => item.table === "instagram_assistant_messages" && item.row.tool_name === "publish_action").at(-1);
+    expect(String(publishRow?.row.content)).toContain("\"ok\":true");
   });
 
   it("never calls a lower model when the first model's provider fails", async () => {

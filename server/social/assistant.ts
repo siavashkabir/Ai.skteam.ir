@@ -5,6 +5,7 @@ import {
   claimActionForPublish, createActionRecord, executeClaimedAction, generateActionImage, loadActionForOwner, publishActionNow,
   recordActionUsage, type AccountRow, type ActionImageGenerator,
 } from "./service";
+import { AUTO_PUBLISH_CONFIRM_MESSAGE, loadAutoPublish } from "./settings";
 import { buildAccountStatus, statusForPrompt, summarizeStatus, type StatusSummary } from "./status";
 import { parseTehranSchedule } from "./time";
 import { SESSION_EXPIRED_MESSAGE, SocialGatewayError } from "./types";
@@ -23,6 +24,20 @@ export const INSTAGRAM_SYSTEM_PROMPT = [
   "۹) اگر ابزار خطا داد، خطا را صادقانه بگو و کاری را که انجام نشده ادعا نکن.",
   "۱۰) اگر هنوز هیچ پیجی وصل نیست، اول وضعیت را بخوان و بعد صادقانه بگو برای ادامه باید اول پیج را وصل کند.",
 ].join("\n");
+
+export const AUTO_PUBLISH_PROMPT = [
+  "۱۱) انتشار خودکار توسط کاربر روشن است: وقتی کاربر ساخت و انتشار را خواست، خودت با create_post یا create_story و در صورت نیاز generate_post_image و publish_action یا schedule_action کار را تا انتشار انجام بده و دوباره تأیید نگیر.",
+  "۱۲) در پاسخ بگو چه چیزی منتشر شد: نوع کار (پست یا استوری)، عنوان یا کپشن کوتاه و زمان انتشار.",
+].join("\n");
+
+export const MANUAL_PUBLISH_PROMPT = [
+  "۱۱) انتشار خودکار خاموش است: فقط پیش‌نویس بساز و حق انتشار یا زمان‌بندی نداری. publish_action و schedule_action را صدا نزن.",
+  "۱۲) بعد از ساخت پیش‌نویس بگو کارت پیش‌نمایش برای تأیید آماده است؛ انتشار فقط با دکمهٔ «تأیید و انتشار» انجام می‌شود.",
+].join("\n");
+
+export function buildAssistantSystemPrompt(autoPublish: boolean): string {
+  return [INSTAGRAM_SYSTEM_PROMPT, autoPublish ? AUTO_PUBLISH_PROMPT : MANUAL_PUBLISH_PROMPT].join("\n");
+}
 
 export class AssistantError extends Error {
   constructor(public status: number, public code: string, message?: string) {
@@ -153,6 +168,7 @@ export type AssistantTurnResult = {
   toolCalls: Array<{ name: string; ok: boolean }>;
   status: StatusSummary;
   actionId: string | null;
+  autoPublish: boolean;
 };
 
 /** Builds one assistant turn with durable history, first-model-only tool calling and cost logging. */
@@ -174,6 +190,7 @@ export async function runSocialAssistant(input: {
 
   const model = await resolveAssistantModel(svc);
   if (!model.ok) throw new AssistantError(model.error.status, model.error.code, model.error.message);
+  const autoPublish = await loadAutoPublish(svc, ownerId);
 
   const accountId = input.account?.id ?? null;
   const platform = input.account?.platform ?? "instagram";
@@ -205,7 +222,7 @@ export async function runSocialAssistant(input: {
   });
 
   const wire: WireMessage[] = [
-    { role: "system", content: INSTAGRAM_SYSTEM_PROMPT },
+    { role: "system", content: buildAssistantSystemPrompt(autoPublish) },
     { role: "system", content: statusForPrompt(status) },
     ...history
       .filter(row => (row.role === "user" || row.role === "assistant") && typeof row.content === "string" && row.content.trim())
@@ -227,6 +244,9 @@ export async function runSocialAssistant(input: {
       return { output: status as unknown as Record<string, unknown> };
     }
     if (!input.account) return { output: { error: "اول پیج را وصل کن" } };
+    if ((name === "publish_action" || name === "schedule_action") && !autoPublish) {
+      return { output: { error: AUTO_PUBLISH_CONFIRM_MESSAGE, code: "USER_CONFIRMATION_REQUIRED" } };
+    }
     if (name === "create_post" || name === "create_story") {
       const caption = str(args.caption);
       const mediaPath = str(args.media_path) || null;
@@ -390,7 +410,7 @@ export async function runSocialAssistant(input: {
   return {
     reply, model: model.value.model,
     usage: { promptTokens: totalPrompt, completionTokens: totalCompletion, totalTokens, calls: usages.length },
-    toolCalls: toolCallsOut, status, actionId: primaryAction,
+    toolCalls: toolCallsOut, status, actionId: primaryAction, autoPublish,
   };
 }
 

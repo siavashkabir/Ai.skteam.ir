@@ -39,6 +39,7 @@ const REQUIRED: Array<[string, string]> = [
   ["GET", "/api/usage/summary"],
   ["GET", "/api/instagram/status"],
   ["POST", "/api/instagram/consent"],
+  ["POST", "/api/instagram/settings"],
   ["POST", "/api/instagram/connect"],
   ["POST", "/api/instagram/login/start"],
   ["POST", "/api/instagram/login/challenge"],

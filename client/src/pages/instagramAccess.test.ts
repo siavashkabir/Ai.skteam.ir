@@ -29,6 +29,14 @@ describe("Instagram management member UI", () => {
     expect(panel).toContain("sessionid");
   });
 
+  it("offers the auto-publish switch and draft preview card buttons", () => {
+    expect(panel).toContain("انتشار خودکار توسط دستیار");
+    expect(panel).toContain("/api/instagram/settings");
+    expect(panel).toContain("تأیید و انتشار");
+    expect(panel).toContain("لغو");
+    expect(panel).toContain("فوری");
+  });
+
   it("gives the admin a redacted session overview, never a secret field", () => {
     expect(admin).toContain("/api/instagram/admin/overview");
     expect(admin).toContain("بدون secret");

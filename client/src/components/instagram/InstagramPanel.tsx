@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Instagram, LockKeyhole, RefreshCw, Send, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/lib/api";
@@ -9,16 +9,20 @@ type Entitlement = {
 };
 type Consent = { accepted: boolean; acceptedAt: string | null; warningVersion: string; warningText: string };
 type Account = { id: string; username: string | null; displayName: string | null; status: string; active: boolean; connectedAt: string | null; lastError: string | null };
-type StatusPayload = { entitlement: Entitlement; consent: Consent; account: Account | null };
+type StatusPayload = { entitlement: Entitlement; consent: Consent; account: Account | null; assistant: { autoPublish: boolean } };
 type ActionCost = { textTokens: number; promptTokens: number; completionTokens: number; imageCount: number; totalTokens: number; calls: number };
 type Action = {
   id: string; actionType: string; status: string; title: string | null; caption: string | null;
   targetRef: string | null; scheduledAt: string | null; publishedAt: string | null; error: string | null;
   result: { url?: string | null } | null; cost: ActionCost | null;
 };
+type PreviewAction = {
+  id: string; actionType: string; status: string; title: string | null; caption: string | null;
+  scheduledAt: string | null; publishedAt: string | null; error: string | null; url: string | null;
+};
 type ChatMessage = {
   id: string; role: string; content: string; toolName: string | null; model: string | null;
-  totalTokens: number; createdAt: string;
+  totalTokens: number; createdAt: string; actionId: string | null; action: PreviewAction | null;
 };
 type CostTotals = { promptTokens: number; completionTokens: number; textTokens: number; imageCount: number; totalTokens: number; calls: number };
 
@@ -72,7 +76,7 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
     ]);
     if (statusResponse.ok) {
       const payload = await statusResponse.json() as StatusPayload;
-      setStatus(payload);
+      setStatus({ ...payload, assistant: { autoPublish: payload.assistant?.autoPublish === true } });
       setConsentChecked(payload.consent.accepted);
       if (actionsResponse.ok) setActions(((await actionsResponse.json()) as { actions: Action[] }).actions);
       if (costsResponse.ok) setTotals(((await costsResponse.json()) as { totals: CostTotals }).totals);
@@ -199,6 +203,27 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
     setBusy(false);
   };
 
+  const saveAutoPublish = async (next: boolean) => {
+    setBusy(true); setError(null); setNotice("");
+    const response = await authenticatedFetch("/api/instagram/settings", { method: "POST", body: JSON.stringify({ autoPublish: next }) });
+    const payload = await response.json().catch(() => ({})) as { autoPublish?: boolean; error?: string; message?: string };
+    if (response.ok) {
+      const saved = payload.autoPublish === true;
+      setStatus(prev => prev ? { ...prev, assistant: { autoPublish: saved } } : prev);
+      setNotice(saved ? "انتشار خودکار روشن شد." : "انتشار خودکار خاموش شد.");
+    } else setError(payload.message || payload.error || `HTTP_${response.status}`);
+    setBusy(false);
+  };
+
+  const cancelDraft = async (id: string) => {
+    setBusy(true); setError(null); setNotice("");
+    const response = await authenticatedFetch(`/api/instagram/actions/${id}`, { method: "DELETE" });
+    if (response.ok) setNotice("پیش‌نویس لغو شد.");
+    else setError(await readError(response));
+    await loadSocial();
+    setBusy(false);
+  };
+
   const sendChat = async () => {
     const message = chatInput.trim();
     if (!message || busy) return;
@@ -230,6 +255,20 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
   }
 
   const account = status.account;
+  const visibleMessages = messages.slice(-30);
+  const pendingDrafts: Record<string, PreviewAction[]> = {};
+  let draftQueue: PreviewAction[] = [];
+  for (const message of visibleMessages) {
+    if (message.role === "user") { draftQueue = []; continue; }
+    if (message.role === "tool" && (message.toolName === "create_post" || message.toolName === "create_story") && message.action) {
+      if (!draftQueue.some(item => item.id === message.action!.id)) draftQueue.push(message.action);
+      continue;
+    }
+    if (message.role === "assistant" && message.content.trim() && draftQueue.length > 0) {
+      pendingDrafts[message.id] = draftQueue;
+      draftQueue = [];
+    }
+  }
   return <div className="page-view">
     <div className="section-heading"><div><span className="eyebrow">اتصال غیررسمی · با مسئولیت خودت</span><h1>مدیریت اینستاگرام</h1><p>ساخت و انتشار پست و استوری، حافظهٔ پیوستهٔ دستیار، زمان‌بندی سمت سرور و گزارش واقعی مصرف.</p></div><Button variant="outline" onClick={() => void loadSocial()} disabled={busy}><RefreshCw size={15} />به‌روزرسانی</Button></div>
     {error && <div className="save-notice" role="alert">{error}</div>}
@@ -275,7 +314,20 @@ export default function InstagramPanel({ isGuest = false }: { isGuest?: boolean 
       <div className="admin-panel">
         <div className="card-title-row"><div><span className="eyebrow">دستیار با حافظهٔ پیوسته</span><h2>پیشنهاد بعدی را از وضعیت فعلی بده</h2></div><Send size={18} /></div>
         <p>دستیار اول وضعیت پیج را می‌خواند: پست‌های منتشرشده، پیش‌نویس‌ها، کارهای نیمه‌کاره، زمان‌بندی‌ها و آخرین پیشنهادها. فقط مدل اول مسیریابی با پشتیبانی ابزار استفاده می‌شود.</p>
-        <div className="rule-list">{messages.length === 0 ? <p>هنوز پیامی نیست. مثلاً بنویس: «وضعیت پیج را بگو و پیشنهاد بده».</p> : messages.slice(-30).map(message => <div key={message.id}><strong>{message.role === "user" ? "تو" : message.role === "assistant" ? "دستیار" : "ابزار"}:</strong> {message.role === "tool" ? `نتیجهٔ ${message.toolName ?? "ابزار"}` : message.content}</div>)}</div>
+        <label className="switch-line"><input type="checkbox" checked={status.assistant.autoPublish} onChange={e => void saveAutoPublish(e.target.checked)} disabled={busy} />انتشار خودکار توسط دستیار</label>
+        <p>{status.assistant.autoPublish ? "روشن: دستیار با درخواست تو خودش تا انتشار انجام می‌دهد." : "خاموش: دستیار فقط پیش‌نویس می‌سازد و انتشار با دکمهٔ «تأیید و انتشار» انجام می‌شود."}</p>
+        <div className="rule-list">{visibleMessages.length === 0 ? <p>هنوز پیامی نیست. مثلاً بنویس: «وضعیت پیج را بگو و پیشنهاد بده».</p> : visibleMessages.map(message => <Fragment key={message.id}>
+          <div><strong>{message.role === "user" ? "تو" : message.role === "assistant" ? "دستیار" : "ابزار"}:</strong> {message.role === "tool" ? `نتیجهٔ ${message.toolName ?? "ابزار"}` : message.content}</div>
+          {(pendingDrafts[message.id] ?? []).filter(draft => ["draft", "queued", "scheduled"].includes(draft.status)).map(draft => <section className="approval-card" key={draft.id}>
+            <h3>{ACTION_LABELS[draft.actionType] ?? draft.actionType}{draft.title ? ` · ${draft.title}` : ""}</h3>
+            {draft.caption && <p>{draft.caption}</p>}
+            <small>{draft.scheduledAt ? new Date(draft.scheduledAt).toLocaleString("fa-IR") : "فوری"}</small>
+            <p style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
+              <Button size="sm" onClick={() => void publish(draft.id)} disabled={busy}>تأیید و انتشار</Button>
+              <Button size="sm" variant="outline" onClick={() => void cancelDraft(draft.id)} disabled={busy}>لغو</Button>
+            </p>
+          </section>)}
+        </Fragment>)}</div>
         <div className="auth-form"><textarea placeholder="مثلاً: وضعیت پیج را بخوان و بپرس می‌خواهی الان پست بگذاری؟" value={chatInput} onChange={e => setChatInput(e.target.value)} rows={3} /><Button onClick={() => void sendChat()} disabled={busy || !chatInput.trim()}>ارسال به دستیار</Button></div>
       </div>
 

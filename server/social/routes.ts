@@ -12,6 +12,7 @@ import {
   publishActionNow, readConsent, registerDefaultSocialGateways, saveConsent, SOCIAL_BUCKET,
   WARNING_TEXT_FA, WARNING_VERSION, type AccountRow, type ActionRow,
 } from "./service";
+import { loadAutoPublish, saveAutoPublish } from "./settings";
 import { buildAccountStatus } from "./status";
 import { parseTehranSchedule } from "./time";
 import { SESSION_EXPIRED_MESSAGE, SOCIAL_ACTION_TYPES, SocialGatewayError, type SocialPlatform } from "./types";
@@ -62,10 +63,11 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
   // ---- Visible to every signed-in member so the free plan can show the lock message ----------------
   app.get("/api/instagram/status", async c => {
     const { ownerId, svc } = await memberContext(c);
-    const [entitlement, consent, account] = await Promise.all([
+    const [entitlement, consent, account, autoPublish] = await Promise.all([
       loadSocialEntitlement(svc, ownerId),
       readConsent(svc, ownerId),
       getActiveAccount(svc, ownerId),
+      loadAutoPublish(svc, ownerId),
     ]);
     return c.json({
       platform: "instagram",
@@ -76,7 +78,17 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
       },
       consent: { ...consent, warningVersion: WARNING_VERSION, warningText: WARNING_TEXT_FA },
       account: publicAccount(account),
+      assistant: { autoPublish },
     });
+  });
+
+  app.post("/api/instagram/settings", async c => {
+    const { ownerId, svc } = await requireAccess(c);
+    const body = await readBody(c);
+    if (typeof body?.autoPublish !== "boolean") throw new ApiError(400, "INVALID_SETTING", {}, { message: "مقدار تنظیم درست نیست." });
+    const saved = await saveAutoPublish(svc, ownerId, body.autoPublish);
+    if (!saved.ok) throw new ApiError(saved.code === "SETTINGS_MIGRATION_REQUIRED" ? 503 : 502, saved.code, {}, { message: saved.message });
+    return c.json({ autoPublish: saved.autoPublish });
   });
 
   app.post("/api/instagram/consent", async c => {
@@ -352,11 +364,30 @@ export function registerSocialRoutes(app: Hono<AppEnv>): void {
     messagesQuery = account ? messagesQuery.eq("account_id", account.id) : messagesQuery.is("account_id", null);
     const { data, error } = await messagesQuery.order("created_at", { ascending: true }).limit(100);
     if (error) throw new ApiError(502, "MESSAGES_READ_FAILED");
-    const messages = ((data ?? []) as Array<Record<string, unknown>>).map(row => ({
-      id: row.id, role: row.role, content: row.content, toolName: row.tool_name ?? null, actionId: row.action_id ?? null,
-      model: row.model ?? null, promptTokens: Number(row.prompt_tokens ?? 0), completionTokens: Number(row.completion_tokens ?? 0),
-      totalTokens: Number(row.total_tokens ?? 0), createdAt: row.created_at,
-    }));
+    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    const actionIds = [...new Set(rows.map(row => (typeof row.action_id === "string" ? row.action_id : "")).filter(Boolean))];
+    const actionById = new Map<string, Record<string, unknown>>();
+    if (actionIds.length > 0) {
+      const { data: actionRows } = await svc.from("instagram_actions")
+        .select("id,action_type,status,title,caption,scheduled_at,published_at,error,result")
+        .eq("owner_id", ownerId).in("id", actionIds);
+      for (const action of (actionRows ?? []) as Array<Record<string, unknown>>) actionById.set(String(action.id), action);
+    }
+    const messages = rows.map(row => {
+      const actionId = typeof row.action_id === "string" ? row.action_id : null;
+      const action = actionId ? actionById.get(actionId) : null;
+      return {
+        id: row.id, role: row.role, content: row.content, toolName: row.tool_name ?? null, actionId,
+        model: row.model ?? null, promptTokens: Number(row.prompt_tokens ?? 0), completionTokens: Number(row.completion_tokens ?? 0),
+        totalTokens: Number(row.total_tokens ?? 0), createdAt: row.created_at,
+        action: action ? {
+          id: String(action.id), actionType: String(action.action_type ?? ""), status: String(action.status ?? ""),
+          title: action.title ?? null, caption: action.caption ?? null,
+          scheduledAt: action.scheduled_at ?? null, publishedAt: action.published_at ?? null,
+          error: action.error ?? null, url: (action.result as { url?: unknown } | null)?.url ?? null,
+        } : null,
+      };
+    });
     return c.json({ messages });
   });
 
