@@ -6,6 +6,8 @@
 dist/
 build/
 *.dist
+!desktop/build/
+!desktop/build/*
 
 # Environment variables
 .env
@@ -125,3 +127,5 @@ android/app/google-services.json
 android/.gradle/
 android/build/
 android/app/build/
+# Desktop app (Electron) build output
+desktop/release/

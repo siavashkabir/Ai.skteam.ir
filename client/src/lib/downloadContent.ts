@@ -3,12 +3,20 @@ import type { AppLanguage } from "@/lib/appLanguage";
 /** The fixed APK that every Android build publishes. */
 export const APK_DOWNLOAD_URL = "https://github.com/siavashkabir/Ai.skteam.ir/releases/download/android-latest/sk-team-android.apk";
 
+/** The fixed desktop release that every Windows and macOS build publishes. */
+export const DESKTOP_RELEASE_URL = "https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest";
+export const WINDOWS_DOWNLOAD_URL = `${DESKTOP_RELEASE_URL}/sk-team-setup.exe`;
+export const MAC_DOWNLOAD_URL = `${DESKTOP_RELEASE_URL}/sk-team-mac.dmg`;
+
 export type DownloadText = {
   eyebrow: string;
   title: string;
   lead: string;
   apkButton: string;
   apkNote: string;
+  windowsButton: string;
+  macButton: string;
+  desktopNote: string;
   androidTitle: string;
   androidSteps: [string, string, string];
   pwaTitle: string;
@@ -26,9 +34,12 @@ export const DOWNLOAD_TEXT: Record<AppLanguage, DownloadText> = {
   fa: {
     eyebrow: "اپلیکیشن SK Team",
     title: "دانلود اپلیکیشن SK Team",
-    lead: "اپ SK Team را روی گوشی نصب کن و سریع‌تر وارد پنل شو. نسخهٔ اندروید (APK) و نسخهٔ وب (PWA) هر دو همین پنل ai.skteam.ir را باز می‌کنند.",
+    lead: "اپ SK Team را روی گوشی یا کامپیوتر نصب کن و سریع‌تر وارد پنل شو. نسخه‌های ویندوز، مک، اندروید (APK) و وب (PWA) همه همین پنل ai.skteam.ir را باز می‌کنند.",
     apkButton: "دانلود اپلیکیشن اندروید (APK)",
     apkNote: "فایل APK مستقیم از نسخهٔ رسمی SK Team دانلود می‌شود.",
+    windowsButton: "دانلود نسخهٔ ویندوز (Setup)",
+    macButton: "دانلود نسخهٔ مک (DMG)",
+    desktopNote: "نسخه‌های ویندوز و مک همان سایت زندهٔ ai.skteam.ir را باز می‌کنند و با هر دیپلوی خودشان نسخهٔ تازه را نشان می‌دهند. فایل مک بدون امضای اپل است؛ بار اول روی آیکون برنامه کلیک راست کن و Open را بزن.",
     androidTitle: "نصب نسخهٔ اندروید در سه مرحله",
     androidSteps: [
       "روی دکمهٔ «دانلود اپلیکیشن اندروید (APK)» بزن و فایل را در گوشی ذخیره کن.",
@@ -46,9 +57,12 @@ export const DOWNLOAD_TEXT: Record<AppLanguage, DownloadText> = {
   en: {
     eyebrow: "SK Team app",
     title: "Download the SK Team app",
-    lead: "Install the SK Team app on your phone and open the panel faster. The Android (APK) and web (PWA) versions both open this same panel at ai.skteam.ir.",
+    lead: "Install the SK Team app on your phone or computer and open the panel faster. The Windows, macOS, Android (APK) and web (PWA) versions all open this same panel at ai.skteam.ir.",
     apkButton: "Download the Android app (APK)",
     apkNote: "The APK downloads directly from the official SK Team release.",
+    windowsButton: "Download for Windows (Setup)",
+    macButton: "Download for macOS (DMG)",
+    desktopNote: "The Windows and macOS apps load the live site ai.skteam.ir and show the latest version after every deploy. The macOS file is not signed by Apple; on first open, right-click the app and choose Open.",
     androidTitle: "Install Android in three steps",
     androidSteps: [
       "Tap the “Download the Android app (APK)” button above and save the file on your phone.",
@@ -66,9 +80,12 @@ export const DOWNLOAD_TEXT: Record<AppLanguage, DownloadText> = {
   tr: {
     eyebrow: "SK Team uygulaması",
     title: "SK Team uygulamasını indir",
-    lead: "SK Team uygulamasını telefonuna yükle ve panele daha hızlı gir. Android (APK) ve web (PWA) sürümlerinin ikisi de aynı ai.skteam.ir panelini açar.",
+    lead: "SK Team uygulamasını telefonuna veya bilgisayarına yükle ve panele daha hızlı gir. Windows, macOS, Android (APK) ve web (PWA) sürümlerinin hepsi aynı ai.skteam.ir panelini açar.",
     apkButton: "Android uygulamasını indir (APK)",
     apkNote: "APK dosyası doğrudan resmi SK Team sürümünden indirilir.",
+    windowsButton: "Windows sürümünü indir (Setup)",
+    macButton: "macOS sürümünü indir (DMG)",
+    desktopNote: "Windows ve macOS uygulamaları canlı ai.skteam.ir sitesini açar ve her yayından sonra en son sürümü gösterir. macOS dosyası Apple tarafından imzalı değildir; ilk açılışta uygulamaya sağ tıklayıp Open'ı seç.",
     androidTitle: "Android kurulumu üç adımda",
     androidSteps: [
       "Yukarıdaki “Android uygulamasını indir (APK)” düğmesine bas ve dosyayı telefonuna kaydet.",

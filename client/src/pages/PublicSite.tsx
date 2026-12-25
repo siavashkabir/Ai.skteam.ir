@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Download, HelpCircle, Languages, Menu, Smartphone, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, HelpCircle, Languages, Menu, Smartphone, X } from "lucide-react";
 import { applySeo } from "@/lib/seo";
 import { APP_LANGUAGE_LABELS, directionOf, readStoredLanguage, saveStoredLanguage, type AppLanguage } from "@/lib/appLanguage";
-import { APK_DOWNLOAD_URL, DOWNLOAD_TEXT } from "@/lib/downloadContent";
-import { DownloadGuides } from "@/components/system/DownloadView";
+import { DOWNLOAD_TEXT } from "@/lib/downloadContent";
+import { DownloadButtons, DownloadGuides } from "@/components/system/DownloadView";
 import InstallAppBar from "@/components/system/InstallAppBar";
 import {
   NAV_LABELS,
@@ -42,7 +42,7 @@ const softwareJsonLd = {
   "@type": "SoftwareApplication",
   name: "دستیار هوشمند SK Team",
   applicationCategory: "BusinessApplication",
-  operatingSystem: "Web, Android",
+  operatingSystem: "Web, Android, Windows, macOS",
   inLanguage: "fa-IR",
   url: ORIGIN,
   description: "دستیار هوشمند فارسی برای گفت‌وگو، کدنویسی، ساخت عکس و ویدیو، موسیقی و صدا در یک پنل خصوصی.",
@@ -201,19 +201,20 @@ export default function PublicSite({ path }: { path: string }) {
           {key === "download" ? (
             <>
               <div className="public-actions">
-                <a className="download-apk-button" href={APK_DOWNLOAD_URL} download>
-                  <Download size={20} aria-hidden="true" /> {download.apkButton}
-                </a>
+                <DownloadButtons language={language} />
                 <a className="public-link" href="/chat">{startGuestLabel} <Arrow size={14} aria-hidden="true" /></a>
               </div>
-              <small className="download-apk-note">{download.apkNote}</small>
+              <small className="download-apk-note">{download.apkNote} {download.desktopNote}</small>
             </>
           ) : (
-            <div className="public-actions">
-              <a className="public-button" href="/login">{page.cta}</a>
-              <a className="public-link" href="/chat">{ui.trialLink} <Arrow size={14} aria-hidden="true" /></a>
-              {key === "home" && <a className="public-link" href="/download"><Smartphone size={15} aria-hidden="true" /> {ui.downloadApp}</a>}
-            </div>
+            <>
+              <div className="public-actions">
+                <a className="public-button" href="/login">{page.cta}</a>
+                <a className="public-link" href="/chat">{ui.trialLink} <Arrow size={14} aria-hidden="true" /></a>
+                <a className="public-link" href="/download"><Smartphone size={15} aria-hidden="true" /> {ui.downloadApp}</a>
+              </div>
+              {key === "home" && <DownloadButtons language={language} compact className="public-home-downloads" />}
+            </>
           )}
         </section>
 
@@ -437,10 +438,10 @@ const PAGES: Record<PublicPageKey, PublicPage> = {
   },
   download: {
     title: "دانلود اپلیکیشن SK Team",
-    description: "اپلیکیشن اندروید (APK) یا نسخهٔ وب (PWA) SK Team را نصب کن و دستیار هوشمندت را سریع‌تر باز کن.",
+    description: "اپ SK Team را برای ویندوز، مک، اندروید (APK) یا نسخهٔ وب (PWA) نصب کن و دستیار هوشمندت را سریع‌تر باز کن.",
     eyebrow: "اپلیکیشن SK Team",
-    h1: "اپ SK Team را روی گوشی نصب کن",
-    lead: "نسخهٔ اندروید (APK) یا نسخهٔ وب (PWA) را انتخاب کن. هر دو همین پنل ai.skteam.ir را باز می‌کنند.",
+    h1: "اپ SK Team را روی گوشی یا کامپیوتر نصب کن",
+    lead: "نسخهٔ ویندوز، مک، اندروید (APK) یا نسخهٔ وب (PWA) را انتخاب کن. همه همین پنل ai.skteam.ir را باز می‌کنند.",
     cta: "دانلود اپلیکیشن اندروید",
     sections: [],
   },

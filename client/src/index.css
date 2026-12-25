@@ -2088,9 +2088,17 @@ html:not(.theme-light) .public-download-guides { display: grid; gap: 14px; paddi
 .download-hero { padding: 24px; border-radius: 20px; border: 1px solid rgba(85,198,239,.22); background: linear-gradient(145deg, rgba(11,34,51,.92), rgba(6,20,33,.96)); }
 .download-hero h2 { margin: 8px 0 10px; font-size: 22px; color: #f1fbff; }
 .download-hero p { margin: 0; color: #a6c0ce; font-size: 13px; line-height: 1.9; max-width: 640px; }
+.download-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+.download-buttons .download-apk-button { margin-top: 0; }
 .download-apk-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; padding: 0 28px; margin-top: 16px; border-radius: 16px; border: 0; font-size: 15px; font-weight: 800; color: #031522; background: linear-gradient(135deg, #56efff, #2e7dff); box-shadow: 0 12px 34px rgba(42,146,255,.35), 0 0 26px rgba(52,222,255,.25); text-decoration: none; cursor: pointer; }
 .download-apk-button:hover { filter: brightness(1.06); }
-.download-apk-note { display: block; margin-top: 8px; color: #8fb0c2; font-size: 11px; }
+.download-platform-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; padding: 0 22px; border-radius: 16px; border: 1px solid rgba(78,234,255,.45); background: rgba(10,29,45,.85); color: #e6f7ff; font-size: 14px; font-weight: 800; text-decoration: none; cursor: pointer; }
+.download-platform-button:hover { border-color: #56efff; background: rgba(19,55,82,.9); }
+.download-platform-button svg { color: #56efff; flex: 0 0 auto; }
+.download-buttons.compact { margin-top: 18px; }
+.download-buttons.compact .download-apk-button, .download-buttons.compact .download-platform-button { min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 12.5px; box-shadow: none; }
+html:not(.theme-light) .public-actions .download-buttons { margin-top: 0; }
+.download-apk-note { display: block; margin-top: 8px; color: #8fb0c2; font-size: 11px; line-height: 1.8; }
 .download-guides { display: grid; gap: 14px; }
 .download-guide { padding: 20px 22px; border-radius: 18px; border: 1px solid rgba(85,198,239,.2); background: rgba(11,34,51,.65); }
 .download-guide h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 15px; color: #e8fbff; }
@@ -2102,7 +2110,7 @@ html:not(.theme-light) .public-download-guides .download-guide { background: rgb
 @media (max-width: 640px) {
   .download-hero { padding: 18px; }
   .download-hero h2 { font-size: 18px; }
-  .download-apk-button { width: 100%; padding: 0 16px; font-size: 13.5px; }
+  .download-apk-button, .download-platform-button { width: 100%; padding: 0 16px; font-size: 13.5px; }
   .download-guide { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .auth-brand-logo, .role-loading-logo { animation: none; } }

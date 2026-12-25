@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import DownloadView, { DownloadGuides } from "./DownloadView";
 import { InstallAppBarView } from "./InstallAppBar";
-import { APK_DOWNLOAD_URL, DOWNLOAD_TEXT } from "@/lib/downloadContent";
+import { APK_DOWNLOAD_URL, DOWNLOAD_TEXT, MAC_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL } from "@/lib/downloadContent";
 
 const source = (relative: string) => readFileSync(path.resolve(import.meta.dirname, relative), "utf8");
 
@@ -15,6 +15,22 @@ describe("application download section", () => {
     expect(html).toContain(APK_DOWNLOAD_URL);
     expect(html).toContain("download-apk-button");
     expect(html).toContain("دانلود اپلیکیشن اندروید (APK)");
+  });
+
+  it("adds Windows and macOS download buttons beside Android in the panel section", () => {
+    expect(WINDOWS_DOWNLOAD_URL).toBe("https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest/sk-team-setup.exe");
+    expect(MAC_DOWNLOAD_URL).toBe("https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest/sk-team-mac.dmg");
+    const html = renderToStaticMarkup(<DownloadView language="fa" />);
+    expect(html).toContain(WINDOWS_DOWNLOAD_URL);
+    expect(html).toContain(MAC_DOWNLOAD_URL);
+    expect(html).toContain("دانلود نسخهٔ ویندوز (Setup)");
+    expect(html).toContain("دانلود نسخهٔ مک (DMG)");
+    expect(html).toContain("download-windows-button");
+    expect(html).toContain("download-mac-button");
+    expect(html).toContain("ai.skteam.ir");
+    expect(html).toContain("بدون امضای اپل");
+    expect(html).toMatch(new RegExp(`<a[^>]+download-windows-button[^>]+href="${WINDOWS_DOWNLOAD_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    expect(html).toMatch(new RegExp(`<a[^>]+download-mac-button[^>]+href="${MAC_DOWNLOAD_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
   });
 
   it("shows the Android install guide in exactly three lines and mentions the unknown-source permission", () => {

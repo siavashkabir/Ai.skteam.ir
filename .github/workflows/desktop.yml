@@ -1,0 +1,122 @@
+name: desktop
+
+# Builds the SK Team Panel desktop app for Windows (NSIS x64) and macOS (universal dmg: x64 + arm64)
+# on a tag like desktop-v1.0.0 or by hand. Files are uploaded to the fixed release tag "desktop-latest":
+#   https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest/sk-team-setup.exe
+#   https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest/sk-team-mac.dmg
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build Windows installer (NSIS x64)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist:win
+
+      - name: Collect Windows installer
+        shell: bash
+        run: |
+          mkdir -p dist-desktop
+          cp desktop/release/sk-team-setup.exe dist-desktop/sk-team-setup.exe
+          ls -lh dist-desktop/sk-team-setup.exe
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: dist-desktop/sk-team-setup.exe
+          if-no-files-found: error
+          retention-days: 90
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build macOS dmg (x64 + arm64 universal, unsigned)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist:mac
+
+      - name: Collect macOS dmg
+        run: |
+          mkdir -p dist-desktop
+          cp desktop/release/sk-team-mac.dmg dist-desktop/sk-team-mac.dmg
+          ls -lh dist-desktop/sk-team-mac.dmg
+
+      - name: Upload macOS dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-mac
+          path: dist-desktop/sk-team-mac.dmg
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-desktop
+          merge-multiple: true
+
+      - name: Show desktop files
+        run: ls -lh dist-desktop
+
+      - name: Publish desktop files to fixed GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view desktop-latest >/dev/null 2>&1; then
+            gh release upload desktop-latest dist-desktop/sk-team-setup.exe dist-desktop/sk-team-mac.dmg --clobber
+            gh release edit desktop-latest --title "SK Team Panel Desktop (آخرین نسخه)" --latest
+          else
+            gh release create desktop-latest dist-desktop/sk-team-setup.exe dist-desktop/sk-team-mac.dmg \
+              --title "SK Team Panel Desktop (آخرین نسخه)" \
+              --notes "برنامهٔ دسکتاپ SK Team Panel برای ویندوز و مک. این برنامه سایت زندهٔ ai.skteam.ir را باز می‌کند و با هر دیپلوی خودش نسخهٔ تازه را نشان می‌دهد.
+
+          - ویندوز: فایل sk-team-setup.exe را اجرا کن (x64).
+          - مک: فایل sk-team-mac.dmg را باز کن (روی مک اینتل و اپل سیلیکون کار می‌کند). این نسخه بدون امضای اپل است؛ بار اول روی آیکون برنامه کلیک راست کن و Open را بزن." \
+              --latest
+          fi

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import PublicSite, { PUBLIC_PATHS } from "./PublicSite";
 import { NAV_LABELS, PAGES_EN, PAGES_TR, PUBLIC_UI, publicPageFor, type PublicPage, type PublicPageKey } from "./publicI18n";
-import { APK_DOWNLOAD_URL } from "@/lib/downloadContent";
+import { APK_DOWNLOAD_URL, MAC_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL } from "@/lib/downloadContent";
 
 const src = (relative: string) => readFileSync(path.resolve(import.meta.dirname, relative), "utf8");
 const css = src("../index.css");
@@ -80,14 +80,26 @@ describe("public first page layout", () => {
     expect(renderToStaticMarkup(<PublicSite path="/faq" />)).not.toContain("install-app-bar");
   });
 
-  it("serves the public download page with the APK button and both install guides", () => {
+  it("shows Windows and macOS download buttons beside Android on the first page", () => {
+    const html = renderToStaticMarkup(<PublicSite path="/" />);
+    for (const url of [WINDOWS_DOWNLOAD_URL, MAC_DOWNLOAD_URL, APK_DOWNLOAD_URL]) expect(html).toContain(url);
+    expect(html).toContain("public-home-downloads");
+    expect(html).toContain("دانلود نسخهٔ ویندوز (Setup)");
+    expect(html).toContain("دانلود نسخهٔ مک (DMG)");
+    expect(html).not.toContain("releases/download/desktop-latest/latest");
+  });
+
+  it("serves the public download page with the APK, Windows and macOS buttons and both install guides", () => {
     expect(PUBLIC_PATHS).toContain("/download");
     const html = renderToStaticMarkup(<PublicSite path="/download" />);
-    expect(html).toContain(APK_DOWNLOAD_URL);
+    for (const url of [APK_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL, MAC_DOWNLOAD_URL]) expect(html).toContain(url);
+    expect(html).toContain("download-windows-button");
+    expect(html).toContain("download-mac-button");
     expect(html).toContain("public-download-guides");
     expect(html).toContain("منبع ناشناس");
     expect(html).toContain("نصب نسخهٔ وب (PWA)");
     expect(css).toContain(".download-apk-button");
+    expect(css).toContain(".download-platform-button");
     expect(css).toContain(".download-steps");
   });
 });
