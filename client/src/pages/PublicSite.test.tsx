@@ -123,11 +123,13 @@ describe("refresh logo and centering", () => {
     expect(css).toContain("sk-logo-glow");
   });
 
-  it("centers the logo in the panel side menu and removes the extra texts next to it", () => {
+  it("centers the logo on desktop and puts the logo, name and close button in one phone-drawer row", () => {
     const home = src("./Home.tsx");
-    expect(home).toContain('<div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><button className="sidebar-close"');
+    expect(home).toContain('<div className="brand"><div className="brand-mark"><img src="/skteam-ring.png" alt="SK Team" /></div><span className="brand-name" dir="ltr">SK Team</span><button className="sidebar-close"');
     expect(home).not.toContain('<strong>Ai.Skteam</strong><small>');
     expect(css).toContain(".sidebar .brand { justify-content: center;");
+    expect(css).toContain(".sidebar .brand-name { display: none; }");
+    expect(css).toContain(".sidebar .sidebar-close, .neon-dashboard .sidebar .sidebar-close { display: grid;");
     // Language direction follows the selected language instead of being fixed to RTL.
     expect(css).toContain("body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Tahoma, Arial, sans-serif; color: var(--ink); background: var(--paper); direction: inherit; }");
   });

@@ -2114,3 +2114,30 @@ html:not(.theme-light) .public-download-guides .download-guide { background: rgb
   .download-guide { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .auth-brand-logo, .role-loading-logo { animation: none; } }
+
+/* Mobile drawer cleanup: one tidy header row, a compact workspace card and even menu rows at 390px. */
+.sidebar .brand-name { display: none; }
+@media (max-width: 850px) {
+  .sidebar { padding: 14px 12px 12px; overflow-x: hidden; box-sizing: border-box; max-width: 100vw; }
+  .sidebar .brand { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 0 2px 12px; margin: 0; position: relative; }
+  .sidebar .brand-mark, .neon-dashboard .sidebar .brand-mark { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 50%; transform: none; overflow: hidden; background: transparent; box-shadow: 0 0 0 1px rgba(78, 234, 255, .22); }
+  .sidebar .brand-mark img, .neon-dashboard .sidebar .brand-mark img { width: 100%; height: 100%; filter: drop-shadow(0 0 4px rgba(58, 212, 255, .25)); }
+  .sidebar .brand-name { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e8fbff; font-size: 15px; font-weight: 800; letter-spacing: .01em; line-height: 1.2; }
+  html.theme-light .sidebar .brand-name { color: var(--sk-text); }
+  .sidebar .sidebar-close, .neon-dashboard .sidebar .sidebar-close { display: grid; place-items: center; position: static; transform: none; margin: 0; flex: 0 0 36px; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: #a9c5d2; }
+  .sidebar .sidebar-close:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+  .sidebar .workspace-switcher { margin: 0 0 12px; padding: 8px 10px; gap: 8px; border-radius: 12px; box-sizing: border-box; }
+  .sidebar .workspace-switcher-icon { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; }
+  .sidebar .workspace-switcher-icon svg { width: 15px; height: 15px; }
+  .sidebar .workspace-switcher small { margin-bottom: 2px; font-size: 10px; line-height: 1.4; }
+  .sidebar .workspace-switcher strong { font-size: 12px; line-height: 1.5; }
+  .sidebar .workspace-switcher > svg { flex: 0 0 auto; }
+  .sidebar .main-nav { gap: 6px; width: 100%; min-width: 0; }
+  .sidebar .nav-label { margin: 0; padding: 0 10px 2px; font-size: 11px; line-height: 1.6; text-align: start; }
+  .sidebar .nav-admin-label { margin-top: 12px; }
+  .sidebar .main-nav button, .sidebar .sidebar-link { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-width: 0; height: 44px; min-height: 44px; margin: 0; padding: 0 10px; box-sizing: border-box; border-radius: 11px; font-size: 13px; line-height: 1.4; text-align: start; white-space: nowrap; }
+  .sidebar .main-nav button > svg, .sidebar .sidebar-link > svg { flex: 0 0 auto; width: 17px; height: 17px; }
+  .sidebar .main-nav button span:not(.admin-badge) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar .sidebar-bottom { display: flex; flex-direction: column; gap: 6px; }
+  .sidebar .sidebar-bottom .sidebar-link { width: 100%; }
+}
