@@ -44,5 +44,6 @@ describe("mobile drawer at 390px", () => {
     expect(drawerCss).toContain(".sidebar .main-nav button, .sidebar .sidebar-link { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-width: 0; height: 44px; min-height: 44px; margin: 0; padding: 0 10px; box-sizing: border-box;");
     expect(drawerCss).toContain(".sidebar .main-nav button > svg, .sidebar .sidebar-link > svg { flex: 0 0 auto; width: 17px; height: 17px; }");
     expect(drawerCss).toContain(".sidebar .sidebar-bottom { display: flex; flex-direction: column; gap: 6px; }");
+    expect(drawerCss).toContain(".sidebar .sidebar-bottom .quota-mini { margin: 8px 0 4px; width: 100%; box-sizing: border-box; }");
   });
 });

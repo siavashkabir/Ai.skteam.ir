@@ -2140,4 +2140,5 @@ html:not(.theme-light) .public-download-guides .download-guide { background: rgb
   .sidebar .main-nav button span:not(.admin-badge) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sidebar .sidebar-bottom { display: flex; flex-direction: column; gap: 6px; }
   .sidebar .sidebar-bottom .sidebar-link { width: 100%; }
+  .sidebar .sidebar-bottom .quota-mini { margin: 8px 0 4px; width: 100%; box-sizing: border-box; }
 }
