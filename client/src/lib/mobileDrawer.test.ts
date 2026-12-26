@@ -25,7 +25,8 @@ describe("mobile drawer at 390px", () => {
     expect(drawerCss).toContain(".sidebar .brand { display: flex; align-items: center; justify-content: flex-start; gap: 10px;");
     expect(drawerCss).toContain(".sidebar .brand-mark, .neon-dashboard .sidebar .brand-mark { width: 36px; height: 36px; flex: 0 0 36px;");
     expect(drawerCss).toContain("background: transparent; box-shadow: 0 0 0 1px rgba(78, 234, 255, .22);");
-    expect(drawerCss).toContain(".sidebar .sidebar-close, .neon-dashboard .sidebar .sidebar-close { display: grid; place-items: center; position: static; transform: none; margin: 0; flex: 0 0 36px; width: 36px; height: 36px;");
+    expect(drawerCss).toContain(".sidebar .brand-name { display: block; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 100px);");
+    expect(drawerCss).toContain(".sidebar .sidebar-close, .neon-dashboard .sidebar .sidebar-close { display: grid; place-items: center; position: static; transform: none; margin: 0; margin-inline-start: auto; flex: 0 0 36px; width: 36px; height: 36px;");
     expect(drawerCss).toContain("border: 0;");
     expect(drawerCss).toContain("background: transparent; box-shadow: none; backdrop-filter: none;");
   });
