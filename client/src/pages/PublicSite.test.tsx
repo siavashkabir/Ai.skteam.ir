@@ -89,7 +89,7 @@ describe("public first page layout", () => {
     expect(html).not.toContain("releases/download/desktop-latest/latest");
   });
 
-  it("serves the public download page with the APK, Windows and macOS buttons and both install guides", () => {
+  it("serves the public download page with all platform download buttons and install guides", () => {
     expect(PUBLIC_PATHS).toContain("/download");
     const html = renderToStaticMarkup(<PublicSite path="/download" />);
     for (const url of [APK_DOWNLOAD_URL, WINDOWS_DOWNLOAD_URL, MAC_DOWNLOAD_URL]) expect(html).toContain(url);
@@ -97,7 +97,9 @@ describe("public first page layout", () => {
     expect(html).toContain("download-mac-button");
     expect(html).toContain("public-download-guides");
     expect(html).toContain("منبع ناشناس");
-    expect(html).toContain("نصب نسخهٔ وب (PWA)");
+    expect(html).toContain("وب (PWA)");
+    expect(html).toContain("آیفون");
+    expect(html.match(/<details /g)).toHaveLength(5);
     expect(css).toContain(".download-apk-button");
     expect(css).toContain(".download-platform-button");
     expect(css).toContain(".download-steps");

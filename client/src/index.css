@@ -2099,14 +2099,29 @@ html:not(.theme-light) .public-download-guides { display: grid; gap: 14px; paddi
 .download-buttons.compact .download-apk-button, .download-buttons.compact .download-platform-button { min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 12.5px; box-shadow: none; }
 html:not(.theme-light) .public-actions .download-buttons { margin-top: 0; }
 .download-apk-note { display: block; margin-top: 8px; color: #8fb0c2; font-size: 11px; line-height: 1.8; }
-.download-guides { display: grid; gap: 14px; }
-.download-guide { padding: 20px 22px; border-radius: 18px; border: 1px solid rgba(85,198,239,.2); background: rgba(11,34,51,.65); }
+.download-guides { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items: start; }
+.download-guide { padding: 20px 22px; border-radius: 18px; border: 1px solid rgba(85,198,239,.2); background: rgba(11,34,51,.65); min-width: 0; box-sizing: border-box; }
 .download-guide h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 15px; color: #e8fbff; }
 .download-guide h2 svg { color: #4eeaff; flex: 0 0 auto; }
 .download-guide p { margin: 0 0 8px; color: #a6c0ce; font-size: 12px; line-height: 1.9; }
 .download-steps { margin: 10px 0 0; padding-inline-start: 20px; display: grid; gap: 8px; color: #d6e9f4; font-size: 13px; line-height: 1.9; }
+.download-steps li { overflow-wrap: anywhere; }
 .download-steps li::marker { color: #4eeaff; font-weight: 800; }
 html:not(.theme-light) .public-download-guides .download-guide { background: rgba(13,27,40,.78); border-color: rgba(148,163,184,.16); }
+.download-card { display: flex; flex-direction: column; }
+.download-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
+.download-card-icon { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 11px; background: rgba(48,179,255,.12); color: #4eeaff; }
+.download-card-info { min-width: 0; flex: 1; }
+.download-card h2 { margin: 0; line-height: 1.5; }
+.download-card-size { display: block; margin-top: 3px; color: #8fb0c2; font-size: 11px; line-height: 1.6; }
+.download-card .download-apk-button, .download-card .download-platform-button { width: 100%; min-height: 48px; margin-top: 0; padding: 0 14px; border-radius: 13px; font-size: 13px; line-height: 1.5; white-space: normal; box-sizing: border-box; }
+.download-card-note { margin: 8px 0 0; color: #9ab4c2; font-size: 11.5px; line-height: 1.8; }
+.download-guide-details { margin-top: 10px; padding-top: 6px; border-top: 1px solid rgba(85,198,239,.16); min-width: 0; }
+.download-guide-details summary { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 0; cursor: pointer; list-style: none; color: #67e8f9; font-size: 12px; font-weight: 700; }
+.download-guide-details summary::-webkit-details-marker { display: none; }
+.download-guide-details summary svg { flex: 0 0 auto; transition: transform .18s ease; }
+.download-guide-details[open] summary svg { transform: rotate(180deg); }
+.download-card .download-steps { margin-top: 4px; gap: 6px; font-size: 12.5px; line-height: 1.8; }
 @media (max-width: 640px) {
   .download-hero { padding: 18px; }
   .download-hero h2 { font-size: 18px; }

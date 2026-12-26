@@ -201,7 +201,6 @@ export default function PublicSite({ path }: { path: string }) {
           {key === "download" ? (
             <>
               <div className="public-actions">
-                <DownloadButtons language={language} />
                 <a className="public-link" href="/chat">{startGuestLabel} <Arrow size={14} aria-hidden="true" /></a>
               </div>
               <small className="download-apk-note">{download.apkNote} {download.desktopNote}</small>
