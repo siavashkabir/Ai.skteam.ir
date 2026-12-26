@@ -3,43 +3,11 @@ import { menuVisible, panelViewAllowed, safeAdminTab, type PanelRole } from "@/l
 import { onAppResume } from "@/lib/resume";
 import { useScrollMemory, useSessionState } from "@/lib/persistentState";
 import { pageScrollKey, readScrollTop, saveScrollTop } from "@/lib/scrollMemory";
-import AdminOrders from "@/components/admin/AdminOrders";
-import AdminCredit from "@/components/admin/AdminCredit";
 import { Button } from "@/components/ui/button";
-import UnifiedStudio from "@/components/studio/UnifiedStudio";
-import ProviderWizard from "@/components/admin/ProviderWizard";
-import ModelCatalogPanel from "@/components/admin/ModelCatalogPanel";
-import AdminHealth from "@/components/admin/AdminHealth";
-import ProviderList from "@/components/admin/ProviderList";
-import MemberQuotaPanel from "@/components/admin/MemberQuotaPanel";
-import ModelTestPanel from "@/components/admin/ModelTestPanel";
-import AuditEventsCard from "@/components/admin/AuditEventsCard";
-import EventsView from "@/components/admin/EventsView";
-import NotificationSettings from "@/components/account/NotificationSettings";
 import { closeQuota, openQuota } from "@/components/admin/quotaPanel";
-import PaymentShell from "@/components/billing/PaymentShell";
-import AdminBilling from "@/components/admin/AdminBilling";
 import ProfileAvatar, { Avatar, useAccountProfile } from "@/components/account/ProfileAvatar";
-import HelpCenter, { FirstVisitTour } from "@/components/help/HelpCenter";
 import { formatCount, localeOf } from "@/lib/money";
 import { countUnread } from "@/lib/inbox";
-import AuditLog from "@/components/billing/AuditLog";
-import TeamPanel from "@/components/teams/TeamPanel";
-import GithubConnection from "@/components/github/GithubConnection";
-import CodingPage from "@/components/coding/CodingPage";
-import TursoCard from "@/components/settings/TursoCard";
-import ShortcutBar, { ShortcutSettings } from "@/components/shortcuts/ShortcutBar";
-import GlobalSearch from "@/components/search/GlobalSearch";
-import SessionsPanel from "@/components/account/SessionsPanel";
-import DailyCapCard from "@/components/account/DailyCapCard";
-import BackupButton from "@/components/admin/BackupButton";
-import MemberImageStudio from "@/components/media/MemberImageStudio";
-import InstagramPanel from "@/components/instagram/InstagramPanel";
-import AdminInstagram from "@/components/instagram/AdminInstagram";
-import LocalModelsManager from "@/components/chat/LocalModelsManager";
-import MemoryPanel from "@/components/account/MemoryPanel";
-import DownloadView from "@/components/system/DownloadView";
-import InstallAppBar from "@/components/system/InstallAppBar";
 import { startSessionHeartbeat } from "@/lib/session";
 import {
   Activity,
@@ -105,17 +73,53 @@ import {
   Moon,
   Sun,
 } from "lucide-react";
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useBackButton } from "../hooks/useBackButton";
 import { isNativeApp } from "../lib/platform";
 import { initPushRegistration } from "../lib/native/push";
 import { authenticatedFetch } from "@/lib/api";
-import ChatWorkspace from "@/components/chat/ChatWorkspace";
-import FileVault from "@/components/files/FileVault";
-import AssistantProfiles from "@/components/admin/AssistantProfiles";
-import AdminInbox from "@/components/admin/AdminInbox";
-import InviteView from "@/components/account/InviteView";
+// Each panel section is its own chunk: chat, coding, media, studio, Instagram, admin and settings
+// load only after the member opens that section.
+const ChatWorkspace = lazy(() => import("@/components/chat/ChatWorkspace"));
+const UnifiedStudio = lazy(() => import("@/components/studio/UnifiedStudio"));
+const CodingPage = lazy(() => import("@/components/coding/CodingPage"));
+const MemberImageStudio = lazy(() => import("@/components/media/MemberImageStudio"));
+const InstagramPanel = lazy(() => import("@/components/instagram/InstagramPanel"));
+const AdminInstagram = lazy(() => import("@/components/instagram/AdminInstagram"));
+const LocalModelsManager = lazy(() => import("@/components/chat/LocalModelsManager"));
+const FileVault = lazy(() => import("@/components/files/FileVault"));
+const InviteView = lazy(() => import("@/components/account/InviteView"));
+const DownloadView = lazy(() => import("@/components/system/DownloadView"));
+const InstallAppBar = lazy(() => import("@/components/system/InstallAppBar"));
+const AdminOrders = lazy(() => import("@/components/admin/AdminOrders"));
+const AdminCredit = lazy(() => import("@/components/admin/AdminCredit"));
+const ProviderWizard = lazy(() => import("@/components/admin/ProviderWizard"));
+const ModelCatalogPanel = lazy(() => import("@/components/admin/ModelCatalogPanel"));
+const AdminHealth = lazy(() => import("@/components/admin/AdminHealth"));
+const ProviderList = lazy(() => import("@/components/admin/ProviderList"));
+const MemberQuotaPanel = lazy(() => import("@/components/admin/MemberQuotaPanel"));
+const ModelTestPanel = lazy(() => import("@/components/admin/ModelTestPanel"));
+const AuditEventsCard = lazy(() => import("@/components/admin/AuditEventsCard"));
+const EventsView = lazy(() => import("@/components/admin/EventsView"));
+const AdminBilling = lazy(() => import("@/components/admin/AdminBilling"));
+const BackupButton = lazy(() => import("@/components/admin/BackupButton"));
+const AssistantProfiles = lazy(() => import("@/components/admin/AssistantProfiles"));
+const AdminInbox = lazy(() => import("@/components/admin/AdminInbox"));
+const NotificationSettings = lazy(() => import("@/components/account/NotificationSettings"));
+const PaymentShell = lazy(() => import("@/components/billing/PaymentShell"));
+const AuditLog = lazy(() => import("@/components/billing/AuditLog"));
+const TeamPanel = lazy(() => import("@/components/teams/TeamPanel"));
+const GithubConnection = lazy(() => import("@/components/github/GithubConnection"));
+const TursoCard = lazy(() => import("@/components/settings/TursoCard"));
+const SessionsPanel = lazy(() => import("@/components/account/SessionsPanel"));
+const DailyCapCard = lazy(() => import("@/components/account/DailyCapCard"));
+const MemoryPanel = lazy(() => import("@/components/account/MemoryPanel"));
+const HelpCenter = lazy(() => import("@/components/help/HelpCenter"));
+const FirstVisitTour = lazy(() => import("@/components/help/HelpCenter").then(module => ({ default: module.FirstVisitTour })));
+const ShortcutBar = lazy(() => import("@/components/shortcuts/ShortcutBar"));
+const ShortcutSettings = lazy(() => import("@/components/shortcuts/ShortcutBar").then(module => ({ default: module.ShortcutSettings })));
+const GlobalSearch = lazy(() => import("@/components/search/GlobalSearch"));
 
 type ViewKey = "studio" | "chat" | "coding" | "media" | "instagram" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings" | "events" | "localModels" | "download";
 type Language = "fa" | "en" | "tr";
@@ -1008,8 +1012,10 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
         </div>
       )}
       <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>SK</span><span>/</span><strong>{pageTitle}</strong></div></div><div className="topbar-actions"><button className="theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "روشن" : "تیره"} title={theme === "dark" ? "تم روز" : "تم شب"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="secure-status"><span className="secure-dot" /> {tr("privateEnvironment", language)}</div><div className="language-select"><Languages size={15} /><select value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={tr("language", language)}><option value="fa">{languageLabels.fa}</option><option value="en">{languageLabels.en}</option><option value="tr">{languageLabels.tr}</option></select><ChevronDown size={13} /></div><button className="notification-button" onClick={() => navigate("inbox")} aria-label={unreadInbox > 0 ? `${formatCount(unreadInbox, localeOf(language))} پیام نخوانده` : tr("inbox", language)} title={tr("inbox", language)}><Inbox size={18} />{unreadInbox > 0 && <span className="notification-count">{formatCount(unreadInbox, localeOf(language))}</span>}</button><button className="top-avatar" aria-label={tr("settings", language)} onClick={() => navigate("settings")}><Avatar fileId={shownAvatar ?? null} name={account.profile?.displayName ?? null} size={30} /></button></div>      </header>
-      <InstallAppBar language={language} onAction={() => { if (isGuest) window.location.assign("/download"); else navigate("download"); }} />
-      <FirstVisitTour language={language} />
+      <Suspense fallback={null}>
+        <InstallAppBar language={language} onAction={() => { if (isGuest) window.location.assign("/download"); else navigate("download"); }} />
+        <FirstVisitTour language={language} />
+      </Suspense>
       {isGuest && (
         <div className="guest-topbar" role="status">
           <span>حالت مهمان · {guestRemaining !== null && guestRemaining <= 0 ? "اعتبار رایگان تمام شد" : `${guestRemaining ?? "چند"} پاسخ رایگان باقی مانده`}</span>
@@ -1023,9 +1029,9 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
           <button onClick={() => navigate("usage")}>شارژ اعتبار</button>
         </div>
       )}
-      <GlobalSearch />
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "instagram" && <InstagramPanel isGuest={isGuest} />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</div>
-      <ShortcutBar />
+      <Suspense fallback={null}><GlobalSearch /></Suspense>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}><Suspense fallback={<div className="view-loading" role="status">در حال بارگذاری…</div>}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "instagram" && <InstagramPanel isGuest={isGuest} />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</Suspense></div>
+      <Suspense fallback={null}><ShortcutBar /></Suspense>
     </main>
   </div></LanguageContext.Provider>;
 }

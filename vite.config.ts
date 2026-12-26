@@ -20,6 +20,17 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Separate stable vendor chunks. Heavy section libraries stay with their lazy section so a
+        // public visit never downloads chat, markdown highlighting, charts or the Supabase client.
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (/node_modules\/(react|react-dom|scheduler|wouter)\//.test(id)) return "vendor-react";
+          if (/node_modules\/@supabase\//.test(id)) return "vendor-supabase";
+        },
+      },
+    },
   },
   server: {
     host: true,

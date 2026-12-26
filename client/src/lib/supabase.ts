@@ -1,11 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { nativePreferencesStorage } from './native/preferencesStorage';
+import { isSupabaseConfigured, supabaseKey, supabaseUrl } from './supabaseConfig';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '';
-
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
+export { isSupabaseConfigured };
 
 const isNative = (() => {
   try {

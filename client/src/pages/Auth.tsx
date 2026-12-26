@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { applySeo } from "@/lib/seo";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 
-type Props = { initialMode: "signin" | "signup" };
+// Supabase JS is large; load it only when the member submits the form or opens a recovery link.
+const loadSupabase = () => import("@/lib/supabase").then(module => module.supabase);
+
+type Props = { initialMode: "signin" | "signup"; onSignedIn?: () => void };
 
 /** A clear Persian message for a failed recovery email request. */
 export function recoveryErrorMessage(raw: string): string {
@@ -20,7 +23,7 @@ export function resetErrorMessage(raw: string): string {
   return raw ? `تغییر گذرواژه انجام نشد. ${raw}` : "تغییر گذرواژه انجام نشد. دوباره تلاش کن.";
 }
 
-export default function AuthPage({ initialMode }: Props) {
+export default function AuthPage({ initialMode, onSignedIn }: Props) {
   const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -36,21 +39,28 @@ export default function AuthPage({ initialMode }: Props) {
       return;
     }
     setBusy(true);
-    const result = mode === "signin"
-      ? await supabase.auth.signInWithPassword({ email: email.trim(), password })
-      : await supabase.auth.signUp({ email: email.trim(), password, options: { data: { name: name.trim() }, emailRedirectTo: window.location.origin } });
-    // A saved invite code is claimed right after sign-up; a failure never blocks the account.
-    const inviteCode = localStorage.getItem("sk-invite-code");
-    if (!result.error && inviteCode) {
-      const { data: session } = await supabase.auth.getSession();
-      if (session.session) {
-        const { authenticatedFetch } = await import("@/lib/api");
-        const claimed = await authenticatedFetch("/api/invite/claim", { method: "POST", body: JSON.stringify({ code: inviteCode }) }).catch(() => null);
-        if (claimed?.ok) localStorage.removeItem("sk-invite-code");
+    try {
+      const supabase = await loadSupabase();
+      const result = mode === "signin"
+        ? await supabase.auth.signInWithPassword({ email: email.trim(), password })
+        : await supabase.auth.signUp({ email: email.trim(), password, options: { data: { name: name.trim() }, emailRedirectTo: window.location.origin } });
+      // A saved invite code is claimed right after sign-up; a failure never blocks the account.
+      const inviteCode = localStorage.getItem("sk-invite-code");
+      if (!result.error && inviteCode) {
+        const { data: session } = await supabase.auth.getSession();
+        if (session.session) {
+          const { authenticatedFetch } = await import("@/lib/api");
+          const claimed = await authenticatedFetch("/api/invite/claim", { method: "POST", body: JSON.stringify({ code: inviteCode }) }).catch(() => null);
+          if (claimed?.ok) localStorage.removeItem("sk-invite-code");
+        }
       }
+      setNotice(result.error ? result.error.message : mode === "signup" ? "حساب ساخته شد. اگر تأیید ایمیل فعال است، ایمیل خود را بررسی کنید." : "ورود انجام شد.");
+      setBusy(false);
+      if (!result.error && (mode === "signin" || result.data.session)) onSignedIn?.();
+    } catch {
+      setNotice("ارتباط با سرور برقرار نشد. اتصال را بررسی کن و دوباره تلاش کن.");
+      setBusy(false);
     }
-    setNotice(result.error ? result.error.message : mode === "signup" ? "حساب ساخته شد. اگر تأیید ایمیل فعال است، ایمیل خود را بررسی کنید." : "ورود انجام شد.");
-    setBusy(false);
   };
 
   return (
@@ -106,6 +116,7 @@ export function ForgotPasswordPage() {
     setBusy(true);
     try {
       const redirectTo = `${window.location.origin}/reset-password`;
+      const supabase = await loadSupabase();
       const { error } = await supabase.auth.resetPasswordForEmail(value, { redirectTo });
       if (error) setNotice(recoveryErrorMessage(error.message));
       else { setSent(true); setNotice("لینک بازیابی به ایمیلت فرستاده شد. صندوق ورودی و پوشهٔ اسپم را بررسی کن."); }
@@ -162,17 +173,22 @@ export function ResetPasswordPage() {
       return;
     }
     let mounted = true;
-    void supabase.auth.getSession().then(({ data }) => {
+    let unsubscribe: (() => void) | undefined;
+    void loadSupabase().then(supabase => {
       if (!mounted) return;
-      setHasSession(Boolean(data.session));
-      setChecking(false);
+      const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+        if (!mounted) return;
+        setHasSession(Boolean(nextSession));
+        setChecking(false);
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
+      return supabase.auth.getSession().then(({ data: sessionData }) => {
+        if (!mounted) return;
+        setHasSession(Boolean(sessionData.session));
+        setChecking(false);
+      }).catch(() => { if (mounted) { setHasSession(false); setChecking(false); } });
     }).catch(() => { if (mounted) { setHasSession(false); setChecking(false); } });
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!mounted) return;
-      setHasSession(Boolean(nextSession));
-      setChecking(false);
-    });
-    return () => { mounted = false; data.subscription.unsubscribe(); };
+    return () => { mounted = false; unsubscribe?.(); };
   }, []);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -183,6 +199,7 @@ export function ResetPasswordPage() {
     if (!isSupabaseConfigured) { setNotice("تنظیمات Supabase برای این نسخهٔ سایت کامل نیست."); return; }
     setBusy(true);
     try {
+      const supabase = await loadSupabase();
       const { error } = await supabase.auth.updateUser({ password });
       if (error) setNotice(resetErrorMessage(error.message));
       else {

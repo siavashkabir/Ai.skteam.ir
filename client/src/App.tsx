@@ -1,29 +1,28 @@
 import { Toaster } from "sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import type { Session } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { Route, Switch } from "wouter";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import Home from "./pages/Home";
-import AuthPage, { ForgotPasswordPage, ResetPasswordPage } from "./pages/Auth";
-import Landing from "./pages/Landing";
-import PublicSite, { PUBLIC_PATHS } from "./pages/PublicSite";
 import { applySeo, seoForPanel } from "./lib/seo";
 import { APP_PATHS } from "./lib/appRoutes";
-import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { PUBLIC_PATHS } from "./lib/publicPaths";
+import { hasStoredSupabaseSession, isSupabaseConfigured } from "./lib/supabaseConfig";
 import OfflineGate from "./components/system/OfflineGate";
 import InstallPrompt from "./components/system/InstallPrompt";
-import SharedConversation from "./pages/SharedConversation";
 
-// NOTE: About pages
-// - When the app has many pages, lazy-load them instead of importing each one above:
-//   `const Foo = lazy(() => import("./pages/Foo"))`, and wrap `<Switch>` in `<Suspense>`
-// - A page imported above is fetched on every load, and Preview requests each source file
-//   separately, so the number of requests grows with the number of pages
+// Every page is split so the public home and /login do not download the panel, chat or admin code.
+const Home = lazy(() => import("./pages/Home"));
+const AuthPage = lazy(() => import("./pages/Auth"));
+const ForgotPasswordPage = lazy(() => import("./pages/Auth").then(module => ({ default: module.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import("./pages/Auth").then(module => ({ default: module.ResetPasswordPage })));
+const PublicSite = lazy(() => import("./pages/PublicSite"));
+const SharedConversation = lazy(() => import("./pages/SharedConversation"));
 
-
+function RouteLoading() {
+  return <div className="auth-shell" dir="rtl"><div className="auth-card sk-wait-card"><img className="auth-brand-logo" src="/skteam-ring.png" alt="SK Team" width={112} height={112} /><h1>در حال بارگذاری…</h1></div></div>;
+}
 
 function Router({ isAdmin, onSignOut, isGuest = false }: { isAdmin: boolean; onSignOut: () => void; isGuest?: boolean }) {
   const home = () => <Home isAdmin={isAdmin} onSignOut={onSignOut} isGuest={isGuest} />;
@@ -38,39 +37,42 @@ function Router({ isAdmin, onSignOut, isGuest = false }: { isAdmin: boolean; onS
   );
 }
 
-// NOTE: About Theme
-// - First choose a default theme according to your design style (dark or light bg), than change color palette in index.css
-//   to keep consistent foreground/background color across components
-// - If you want to make theme switchable, pass `switchable` ThemeProvider and use `useTheme` hook
-
 function App() {
+  useEffect(() => {
+    const w = window as Window & { __skAppStarted?: boolean; __skBootTimer?: number };
+    w.__skAppStarted = true;
+    if (w.__skBootTimer) window.clearTimeout(w.__skBootTimer);
+  }, []);
   return (
     <ErrorBoundary>
-      <ThemeProvider
-        defaultTheme="dark"
-        // switchable
-      >
-        <TooltipProvider>
-          <Toaster />
-          <OfflineGate>
+      <ThemeProvider defaultTheme="dark">
+        <Toaster />
+        <OfflineGate>
+          <Suspense fallback={<RouteLoading />}>
             <AuthGate />
-          </OfflineGate>
-          <InstallPrompt />
-        </TooltipProvider>
+          </Suspense>
+        </OfflineGate>
+        <InstallPrompt />
       </ThemeProvider>
     </ErrorBoundary>
   );
 }
 
 function AuthGate() {
-  const [loading, setLoading] = useState(isSupabaseConfigured);
-  const [session, setSession] = useState<Session | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  // The route lives outside wouter: public pages never depend on the session.
   const pathname = typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
-  const isPublicPage = PUBLIC_PATHS.includes(pathname);
   // A shared conversation is public and read-only: no sign-in, no panel.
   const shareToken = pathname.startsWith("/share/") ? pathname.slice("/share/".length) : "";
+  const isPublicPage = PUBLIC_PATHS.includes(pathname);
+  const panelPublicPath = pathname === "/" || pathname === "/invite" || pathname === "/coding" || pathname === "/media";
+  const guestOnlyPublic = isPublicPage && !panelPublicPath;
+  const noSessionPaths = pathname === "/forgot-password" || pathname === "/reset-password" || shareToken !== "";
+  const nativeShell = typeof window !== "undefined" && (window.location.protocol === "capacitor:" || window.location.hostname === "localhost");
+  // Guests on /, /login and /signup do not need Supabase JS just to see the page.
+  const needsSessionCheck = !noSessionPaths && !guestOnlyPublic && (nativeShell || hasStoredSupabaseSession());
+  const shouldCheckSession = isSupabaseConfigured && needsSessionCheck;
+  const [loading, setLoading] = useState(shouldCheckSession);
+  const [session, setSession] = useState<Session | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   // A ?ref= code is kept until sign-up finishes, so the invite is not lost.
   useEffect(() => {
@@ -79,32 +81,40 @@ function AuthGate() {
   }, []);
 
   useEffect(() => {
-    const client = supabase;
-    if (!client) return;
+    if (!shouldCheckSession) return;
     let mounted = true;
-    const loadRole = async (currentSession: Session | null) => {
+    let unsubscribe: (() => void) | undefined;
+    const loadRole = async (client: SupabaseClient, currentSession: Session | null) => {
       if (!currentSession) {
         setIsAdmin(false);
         return;
       }
-      const { data: profile } = await client.from("profiles").select("role").eq("id", currentSession.user.id).maybeSingle();
-      if (mounted) setIsAdmin(profile?.role === "admin" || profile?.role === "super_admin");
+      try {
+        const { data: profile } = await client.from("profiles").select("role").eq("id", currentSession.user.id).maybeSingle();
+        if (mounted) setIsAdmin(profile?.role === "admin" || profile?.role === "super_admin");
+      } catch {
+        if (mounted) setIsAdmin(false);
+      }
     };
-    void client.auth.getSession().then(({ data }) => {
+    void import("./lib/supabase").then(({ supabase: client }) => {
       if (!mounted) return;
-      setSession(data.session);
-      // Never hold the panel on the loading card for a profile query; Home reads the role too.
-      setLoading(false);
-      void loadRole(data.session);
+      const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
+        if (!mounted) return;
+        setSession(nextSession);
+        setLoading(false);
+        window.setTimeout(() => { void loadRole(client, nextSession); }, 0);
+      });
+      unsubscribe = () => listener.subscription.unsubscribe();
+      return client.auth.getSession().then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session);
+        // Never hold the panel on the loading card for a profile query; Home reads the role too.
+        setLoading(false);
+        void loadRole(client, data.session);
+      }).catch(() => { if (mounted) setLoading(false); });
     }).catch(() => { if (mounted) setLoading(false); });
-    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
-      if (!mounted) return;
-      setSession(nextSession);
-      setLoading(false);
-      window.setTimeout(() => { void loadRole(nextSession); }, 0);
-    });
-    return () => { mounted = false; listener.subscription.unsubscribe(); };
-  }, []);
+    return () => { mounted = false; unsubscribe?.(); };
+  }, [shouldCheckSession]);
 
   if (shareToken) return <SharedConversation token={shareToken} />;
   if (loading) return <div className="auth-shell"><div className="auth-card sk-wait-card"><img className="auth-brand-logo" src="/skteam-ring.png" alt="SK Team" width={112} height={112} /><h1>در حال بررسی نشست…</h1></div></div>;
@@ -124,17 +134,11 @@ function AuthGate() {
       path: pathname,
       robots: "index, follow",
     });
-    return <AuthPage initialMode={pathname === "/signup" ? "signup" : "signin"} />;
+    return <AuthPage initialMode={pathname === "/signup" ? "signup" : "signin"} onSignedIn={() => window.location.assign("/")} />;
   }
   seoForPanel();
   // Every panel section opens for a guest too; chat, coding and image use a small free guest credit.
-  return <Router isAdmin={session ? isAdmin : false} onSignOut={() => { void supabase?.auth.signOut(); }} isGuest={!session} />;
-}
-
-function PublicEntry() {
-  const [authMode, setAuthMode] = useState<"signin" | "signup" | null>(null);
-  if (authMode) return <AuthPage initialMode={authMode} />;
-  return <Landing onAuth={setAuthMode} />;
+  return <Router isAdmin={session ? isAdmin : false} onSignOut={() => { void import("./lib/supabase").then(({ supabase }) => supabase.auth.signOut()); }} isGuest={!session} />;
 }
 
 export default App;

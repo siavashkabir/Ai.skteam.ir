@@ -3,9 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="preload" href="/fonts/Vazirmatn-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/Vazirmatn-latin.woff2" as="font" type="font/woff2" crossorigin />
     <meta name="theme-color" content="#0a0c10" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -75,7 +74,15 @@
       html, body { background: #0a0c10; }
       #root { min-height: 100vh; }
       .boot-splash { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: radial-gradient(circle at 50% 42%, rgba(37,99,235,.24), transparent 56%), #0a0c10; }
+      .boot-splash-content { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 24px; text-align: center; }
       .boot-splash img { width: clamp(108px, 30vw, 150px); height: auto; border-radius: 50%; box-shadow: 0 0 0 2px rgba(78,234,255,.35), 0 0 34px rgba(34,211,238,.55), 0 0 88px rgba(37,99,235,.45); animation: boot-glow 1.9s ease-in-out infinite; }
+      .boot-splash img.boot-splash-waiting { animation: none; opacity: .72; }
+      .boot-splash-slow[hidden] { display: none; }
+      .boot-splash-slow { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 320px; }
+      .boot-splash-slow p { margin: 0; color: #e7f7ff; font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; font-size: 15px; line-height: 1.9; }
+      .boot-splash-retry { min-height: 44px; padding: 0 22px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #2563eb, #22d3ee); color: #fff; font: 700 14px/1 Vazirmatn, ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+      .boot-splash-retry:focus-visible { outline: 3px solid rgba(34,211,238,.5); outline-offset: 3px; }
+      .boot-noscript { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: #0a0c10; color: #e7f7ff; font-family: Vazirmatn, Tahoma, "Segoe UI", sans-serif; font-size: 15px; line-height: 2; text-align: center; }
       @keyframes boot-glow {
         0%, 100% { box-shadow: 0 0 0 2px rgba(78,234,255,.3), 0 0 26px rgba(34,211,238,.42), 0 0 72px rgba(37,99,235,.34); }
         50% { box-shadow: 0 0 0 2px rgba(78,234,255,.5), 0 0 46px rgba(34,211,238,.68), 0 0 120px rgba(37,99,235,.55); }
@@ -84,8 +91,33 @@
     </style>
   </head>
   <body>
-    <div id="root"><div class="boot-splash" role="status" aria-label="SK Team"><img src="/skteam-ring.png" alt="SK Team" width="150" height="150" /></div></div>
-    <noscript>برای استفاده از پنل، جاوااسکریپت را در مرورگر فعال کنید.</noscript>
+    <div id="root"><div class="boot-splash" role="status" aria-label="SK Team"><div class="boot-splash-content"><img id="boot-splash-ring" src="/skteam-ring.png" alt="SK Team" width="150" height="150" /><div id="boot-splash-slow" class="boot-splash-slow" hidden><p>اتصال کند است، دوباره تلاش کن</p><button id="boot-splash-retry" class="boot-splash-retry" type="button">تلاش دوباره</button></div></div></div></div>
+    <noscript><div class="boot-noscript" role="alert">برای استفاده از پنل، جاوااسکریپت را در مرورگر فعال کنید.<br />اگر اتصال کند است، صفحه را دوباره بارگذاری کنید.</div></noscript>
+    <script>
+      (function () {
+        function slow() {
+          if (window.__skAppStarted) return;
+          var box = document.getElementById("boot-splash-slow");
+          if (box) box.hidden = false;
+          var ring = document.getElementById("boot-splash-ring");
+          if (ring) ring.classList.add("boot-splash-waiting");
+        }
+        window.__skBootTimer = window.setTimeout(slow, 6000);
+        window.__skBootFail = function () {
+          window.clearTimeout(window.__skBootTimer);
+          slow();
+        };
+        var retry = document.getElementById("boot-splash-retry");
+        if (retry) retry.addEventListener("click", function () { window.location.reload(); });
+        window.addEventListener("error", function (event) {
+          var target = event && event.target;
+          if (target && target.tagName === "SCRIPT") window.__skBootFail();
+        }, true);
+        window.addEventListener("unhandledrejection", function () {
+          if (!window.__skAppStarted) window.__skBootFail();
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

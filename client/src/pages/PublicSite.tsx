@@ -446,7 +446,7 @@ const PAGES: Record<PublicPageKey, PublicPage> = {
   },
 };
 
-export const PUBLIC_PATHS = ["/", "/features", "/pricing", "/faq", "/about", "/coding", "/media", "/invite", "/terms", "/download"];
+export { PUBLIC_PATHS } from "@/lib/publicPaths";
 
 /** The sign-in and sign-up pages are public and indexable too. */
 export const INDEXABLE_AUTH_PATHS = ["/login", "/signup"] as const;

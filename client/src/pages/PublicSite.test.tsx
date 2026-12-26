@@ -114,6 +114,49 @@ describe("refresh logo and centering", () => {
     expect(htmlShell).toContain("rgba(34,211,238,.55)");
   });
 
+  it("self-hosts Vazirmatn and never leaves the boot splash without a retry", () => {
+    expect(htmlShell).not.toContain("fonts.googleapis.com");
+    expect(htmlShell).not.toContain("fonts.gstatic.com");
+    expect(htmlShell).toContain('rel="preload" href="/fonts/Vazirmatn-arabic.woff2" as="font" type="font/woff2" crossorigin');
+    expect(htmlShell).toContain('rel="preload" href="/fonts/Vazirmatn-latin.woff2" as="font" type="font/woff2" crossorigin');
+    expect(css).toContain("@font-face");
+    expect(css).toContain("font-display: swap");
+    expect(css).toContain("/fonts/Vazirmatn-arabic.woff2");
+    expect(css).toContain("/fonts/Vazirmatn-latin-ext.woff2");
+    expect(htmlShell).toContain("اتصال کند است، دوباره تلاش کن");
+    expect(htmlShell).toContain("تلاش دوباره");
+    expect(htmlShell).toContain("boot-splash-retry");
+    expect(htmlShell).toContain("__skBootTimer");
+    expect(htmlShell).toContain("setTimeout(slow, 6000)");
+    expect(htmlShell).toContain("<noscript>");
+    expect(htmlShell).toContain("جاوااسکریپت را در مرورگر فعال کنید");
+    const app = src("../App.tsx");
+    expect(app).toContain("__skAppStarted");
+    expect(app).toContain('lazy(() => import("./pages/Home"))');
+    expect(app).toContain('lazy(() => import("./pages/Auth"))');
+    expect(app).toContain('lazy(() => import("./pages/PublicSite"))');
+    expect(app).not.toContain('import Home from');
+    expect(app).not.toContain('import { isSupabaseConfigured, supabase }');
+  });
+
+  it("lazy-loads every heavy panel section and splits vendor chunks", () => {
+    const home = src("./Home.tsx");
+    for (const module of ["chat/ChatWorkspace", "coding/CodingPage", "media/MemberImageStudio", "studio/UnifiedStudio", "instagram/InstagramPanel", "admin/AdminOrders", "admin/AdminHealth", "settings/TursoCard", "account/SessionsPanel"]) {
+      expect(home).toContain(`import("@/components/${module}")`);
+    }
+    expect(home).toContain("lazy(() => import(\"@/components/chat/ChatWorkspace\"))");
+    expect(home).toContain("<Suspense fallback={");
+    expect(home).not.toContain('import ChatWorkspace from');
+    expect(home).not.toContain('import UnifiedStudio from');
+    const vite = readFileSync(path.resolve(import.meta.dirname, "../../../vite.config.ts"), "utf8");
+    expect(vite).toContain("manualChunks");
+    expect(vite).toContain("vendor-react");
+    expect(vite).toContain("vendor-supabase");
+    const auth = src("./Auth.tsx");
+    expect(auth).toContain('import("@/lib/supabase")');
+    expect(auth).not.toContain('import { isSupabaseConfigured, supabase }');
+  });
+
   it("uses the same centered glowing logo while the session and role load", () => {
     const app = src("../App.tsx");
     expect(app).toContain("skteam-ring.png");
@@ -133,6 +176,6 @@ describe("refresh logo and centering", () => {
     expect(css).toContain(".sidebar .brand-name { display: none; }");
     expect(css).toContain(".sidebar .sidebar-close, .neon-dashboard .sidebar .sidebar-close { display: grid;");
     // Language direction follows the selected language instead of being fixed to RTL.
-    expect(css).toContain("body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Tahoma, Arial, sans-serif; color: var(--ink); background: var(--paper); direction: inherit; }");
+    expect(css).toContain("body { font-family: \"Vazirmatn\", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Tahoma, Arial, sans-serif; color: var(--ink); background: var(--paper); direction: inherit; }");
   });
 });

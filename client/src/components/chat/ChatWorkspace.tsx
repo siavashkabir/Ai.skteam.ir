@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ArchiveRestore, Check, CheckCheck, Copy, FileText, Image as ImageIcon, Menu, MessageSquare, Mic,
   Paperclip, Pencil, Plus, RefreshCw, Search, Send, Share2, Smartphone, Square, Trash2, X,
 } from "lucide-react";
-import { Streamdown } from "streamdown";
 import { supabase } from "@/lib/supabase";
 import { authenticatedFetch } from "@/lib/api";
 import { getGuestId, GUEST_EXHAUSTED_MESSAGE, GUEST_IP_LIMIT_MESSAGE } from "@/lib/guest";
@@ -24,6 +23,9 @@ import { onAppResume } from "@/lib/resume";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 import { readSideScroll, saveSideScroll } from "@/lib/sideScroll";
 import { browserTimeZone, formatMessageTime } from "@/lib/messageTime";
+
+// Markdown, code highlighting and math are large; load them only when a message needs rendering.
+const Streamdown = lazy(() => import("streamdown").then(module => ({ default: module.Streamdown })));
 
 type Language = "fa" | "en" | "tr";
 type Conversation = { id: string; title: string; updated_at: string; archived_at?: string | null; snippet?: string | null; lastModel?: string | null; lastProvider?: string | null };
@@ -909,7 +911,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
                         </div>
                       </div>
                     )}
-                    {message.text ? (looksLikeAsciiArt(message.text) ? <pre className="skc-ascii" dir="ltr">{asciiBlock(message.text)}</pre> : <Streamdown>{message.text}</Streamdown>) : <span className="skc-muted">{t("thinking")}</span>}
+                    {message.text ? (looksLikeAsciiArt(message.text) ? <pre className="skc-ascii" dir="ltr">{asciiBlock(message.text)}</pre> : <Suspense fallback={<span className="skc-muted">{message.text}</span>}><Streamdown>{message.text}</Streamdown></Suspense>) : <span className="skc-muted">{t("thinking")}</span>}
                     {sending && index === messages.length - 1 && <span className="skc-caret" aria-hidden="true" />}
                     {message.partial && <small className="skc-muted">{t("partial")}</small>}
                     {(message.createdAt || (isOwner && message.modelTag)) && (
