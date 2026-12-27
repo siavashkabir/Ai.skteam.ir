@@ -29,7 +29,7 @@ export const DEFAULT_LIMITS: RouterLimits = { maxAttempts: 18, maxKeysPerTarget:
 /** How long one whole answer may take, across every model in the chain. */
 export const DEFAULT_DEADLINE_MS = 20_000;
 /** Owner unrestricted models may be slow reasoning models; the owner path gets a longer budget. */
-export const OWNER_CHAT_DEADLINE_MS = 120_000;
+export const OWNER_CHAT_DEADLINE_MS = 300_000;
 /** The first sentence is checked before anything is shown; this is the hard cap for "one sentence". */
 const FIRST_CHECK_CHARS = 160;
 /** A sentence ends at one of these, so the language of the first line can be judged early. */

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { browserTimeZone, formatMessageTime, zoneName } from "./messageTime";
+import { afterEach, vi } from "vitest";
+import { browserTimeZone, formatMessageTime, storedTimeZone, userTimeZone, zoneName } from "./messageTime";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("chat message time", () => {
   it("shows the time and zone name for a message from today", () => {
@@ -34,5 +37,22 @@ describe("chat message time", () => {
     const fallback = formatMessageTime("2026-12-25T11:05:00.000Z", { now: new Date("2026-12-25T12:00:00.000Z"), timeZone: "Mars/Phobos", language: "en" });
     expect(fallback).toContain("·");
     expect(typeof browserTimeZone()).toBe("string");
+  });
+
+  it("uses the zone the user picked and falls back to the browser or Tehran for the owner", () => {
+    const memory = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => { memory.set(key, value); },
+      removeItem: (key: string) => { memory.delete(key); },
+    });
+    expect(storedTimeZone()).toBeNull();
+    expect(userTimeZone(false)).toBe(browserTimeZone());
+    expect(userTimeZone(true)).toBe("Asia/Tehran");
+    memory.set("sk-timezone", "America/New_York");
+    expect(userTimeZone(true)).toBe("America/New_York");
+    memory.set("sk-timezone", "Mars/Phobos");
+    expect(storedTimeZone()).toBeNull();
+    expect(userTimeZone(true)).toBe("Asia/Tehran");
   });
 });

@@ -12,8 +12,11 @@ export type HealthCheck = {
  * Routes that are public by design. They answer 200 without a token, so the inspector must expect
  * that. One list, used by the inspector and by the tests, so a public route is never a false alarm.
  */
-/** Public by design: the mobile meta, the model catalog and the price list. */
-export const PUBLIC_API_ROUTES: ReadonlyArray<string> = ["/api/health", "/api/health/live", "/api/v1/meta", "/api/models", "/api/billing/packages"];
+/** Public by design: health, mobile meta, catalog, price list, guest status, media quote, push key and shared chats. */
+export const PUBLIC_API_ROUTES: ReadonlyArray<string> = [
+  "/api/health", "/api/health/live", "/api/v1/meta", "/api/models", "/api/billing/packages",
+  "/api/guest/status", "/api/media/order-quote", "/api/push/vapid", "/api/public/share/:token",
+];
 
 /**
  * Readiness answers 200 (ready) or 503 (an honest "not ready"), so 503 is not a broken route.
@@ -28,7 +31,14 @@ export function isPublicApiRoute(path: string): boolean {
   return PUBLIC_API_ROUTES.includes(path);
 }
 
-export type RouteInfo = { path?: string; method?: string };
+export type RouteInfo = { path?: string; method?: string; /** The handler answered 404 itself (for example SHARE_NOT_FOUND), so the route exists. */ handledNotFound?: boolean };
+
+/** Fills route parameters with a harmless sample, so a probe tests the handler not a literal `:id`. */
+export function probePath(path: string): string {
+  return path
+    .replace(/:token\b/g, "healthcheck0000")
+    .replace(/:[A-Za-z0-9_]+/g, "00000000-0000-0000-0000-000000000000");
+}
 
 /**
  * A route without a token must answer 401 (or 403). A public route must answer 2xx. A write route
@@ -46,6 +56,7 @@ export function routeStatus(code: number, route: RouteInfo = {}): { status: Chec
   }
   if (isPublic) {
     if (code >= 200 && code < 300) return { status: "ok", detail: "مسیر عمومی است و بدون توکن پاسخ کوتاه می‌دهد." };
+    if (code === 404 && route.handledNotFound) return { status: "ok", detail: "مسیر عمومی هست و نمونهٔ آزمایشی را ۴۰۴ پاسخ می‌دهد." };
     if (code === 404) return { status: "fail", detail: "مسیر عمومی روی این نسخه ثبت نشده است (۴۰۴)." };
     if (code >= 500) return { status: "fail", detail: `مسیر عمومی خطای سرور داد (${code}).` };
     return { status: "warn", detail: `مسیر عمومی پاسخ غیرمنتظره ${code} داد.` };

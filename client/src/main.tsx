@@ -3,6 +3,8 @@ import App from "./App";
 import "./index.css";
 import "./chat.css";
 
+const bootWindow = window as Window & { __skBootStage?: (text: string) => void };
+bootWindow.__skBootStage?.("در حال راه‌اندازی پنل…");
 createRoot(document.getElementById("root")!).render(<App />);
 
 // Register the single app-shell worker for offline support, push and local-model cache.

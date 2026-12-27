@@ -1,12 +1,10 @@
 import type { AppLanguage } from "@/lib/appLanguage";
 
-/** The fixed APK that every Android build publishes. */
-export const APK_DOWNLOAD_URL = "https://github.com/siavashkabir/Ai.skteam.ir/releases/download/android-latest/sk-team-android.apk";
-
-/** The fixed desktop release that every Windows and macOS build publishes. */
-export const DESKTOP_RELEASE_URL = "https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest";
-export const WINDOWS_DOWNLOAD_URL = `${DESKTOP_RELEASE_URL}/sk-team-setup.exe`;
-export const MAC_DOWNLOAD_URL = `${DESKTOP_RELEASE_URL}/sk-team-mac.dmg`;
+/** Files are served from our own domain; GitHub Releases is blocked or slow in Iran. */
+export const DOWNLOAD_BASE_URL = "/downloads";
+export const APK_DOWNLOAD_URL = `${DOWNLOAD_BASE_URL}/sk-team-android.apk`;
+export const WINDOWS_DOWNLOAD_URL = `${DOWNLOAD_BASE_URL}/sk-team-setup.exe`;
+export const MAC_DOWNLOAD_URL = `${DOWNLOAD_BASE_URL}/sk-team-mac.dmg`;
 
 export type DownloadPlatformKey = "android" | "windows" | "mac" | "web" | "iphone";
 

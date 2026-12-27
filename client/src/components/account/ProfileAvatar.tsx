@@ -105,7 +105,7 @@ export function Avatar({ fileId, name, size = 36, className = "" }: { fileId: st
 }
 
 /** Loads the signed-in account: its name, picture and role. */
-export function useAccountProfile() {
+export function useAccountProfile(enabled = true) {
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -123,7 +123,11 @@ export function useAccountProfile() {
     } : null);
   }, []);
 
-  useEffect(() => { void reload(); }, [reload]);
+  // Guests have no account: skip /api/profile until a real session exists.
+  useEffect(() => {
+    if (!enabled) { setProfile(null); setError(null); return; }
+    void reload();
+  }, [reload, enabled]);
   return { profile, error, reload, setProfile };
 }
 

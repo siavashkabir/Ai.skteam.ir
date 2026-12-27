@@ -6,6 +6,7 @@ import { createServiceRoleClient } from "./supabase";
 import { grantFreeCredits } from "./lib/freeGrant";
 import { usageBreakdownForUser } from "./turso";
 import { summarizeUsage } from "./lib/usageSummary";
+import { usageBreakdownFromSupabase } from "./lib/usageFallback";
 import { panelRole } from "./lib/panelRole";
 import { shouldPromoteOwner } from "./lib/roles";
 import { env } from "./env";
@@ -155,13 +156,21 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
   app.get("/api/usage/summary", async c => {
     const session = await requireMember(c);
     // Only this member's rows: the panel must never show another member's usage.
-    const rows = await usageBreakdownForUser(session.user.id, 7);
     const svc = createServiceRoleClient();
+    let rows = await usageBreakdownForUser(session.user.id, 7);
+    let source: "turso" | "supabase" | null = rows !== null ? "turso" : null;
+    // Turso is not connected on this deployment: read real numbers from Supabase instead.
+    if (rows === null && svc) {
+      rows = await usageBreakdownFromSupabase(svc, session.user.id, 7);
+      if (rows !== null) source = "supabase";
+    }
     const { data: total } = svc ? await svc.rpc("credit_balance", { p_owner: session.user.id }) : { data: null };
     const today = new Date().toISOString().slice(0, 10);
     const view = summarizeUsage(rows ?? [], today);
     return c.json({
       configured: rows !== null,
+      source,
+      ...(rows === null ? { note: "Turso وصل نیست و خواندن دادهٔ جایگزین از Supabase هم ناموفق بود؛ این اعداد واقعی نیستند." } : {}),
       balance: total !== null && total !== undefined ? Number(total) : null,
       ...view,
     });

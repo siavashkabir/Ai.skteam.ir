@@ -2011,6 +2011,33 @@ html, body { max-width: 100%; overflow-x: clip; }
 .model-test-result small { overflow-wrap: anywhere; }
 .catalog-row-main strong { overflow-wrap: anywhere; word-break: normal; }
 
+/* Large admin catalogs scroll inside their own box and render one page at a time. */
+.admin-panel .catalog-table { max-height: min(68vh, 640px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-inline-end: 4px; }
+.catalog-pager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; font-size: 12px; color: var(--sk-text-dim); }
+.catalog-pager button { min-height: 38px; }
+.smoke-row.is-note { opacity: .9; }
+.smoke-row.is-note .smoke-mark { color: #9ab4c2; }
+
+/* 390px phones: quota form, provider table and file rows stay inside the screen. */
+@media (max-width: 620px) {
+  [class~="member-quota-panel"] { overflow-x: hidden; }
+  [class~="member-quota-panel"] * { min-width: 0 !important; max-width: 100%; box-sizing: border-box; }
+  [class~="member-quota-panel"] input, [class~="member-quota-panel"] select, [class~="member-quota-panel"] button { max-width: 100%; }
+  [class~="member-quota-panel"] div[style*="grid"] { grid-template-columns: minmax(0, 1fr) !important; }
+  .admin-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; box-sizing: border-box; }
+  .admin-panel .admin-table-wrap .provider-table { min-width: 0; width: 100%; font-size: 11.5px; }
+  .provider-name-cell { min-width: 0 !important; max-width: none; }
+  .provider-table th, .provider-table td { padding: 6px 5px; }
+  .provider-head-lastTestedAt, .provider-tested-cell { display: none; }
+  .file-table { width: 100%; max-width: 100%; overflow-x: hidden; box-sizing: border-box; }
+  .file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; min-width: 0; width: 100%; height: auto; padding: 10px 12px; box-sizing: border-box; }
+  .file-row.file-header { display: none; }
+  .file-row > span { min-width: 0; overflow-wrap: anywhere; }
+  .file-row .file-name { grid-column: 1 / -1; min-width: 0; }
+  .file-row .row-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .usage-source-note { overflow-wrap: anywhere; }
+}
+
 /* Owner unrestricted model selection */
 .unrestricted-current { margin: 0; font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
 .unrestricted-select-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: space-between; }

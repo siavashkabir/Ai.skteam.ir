@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { closeQuota, openQuota } from "@/components/admin/quotaPanel";
 import ProfileAvatar, { Avatar, useAccountProfile } from "@/components/account/ProfileAvatar";
 import { formatCount, localeOf } from "@/lib/money";
+import { TIMEZONE_CHOICES, USER_TIMEZONE_KEY, storedTimeZone, userTimeZone } from "@/lib/messageTime";
 import { countUnread } from "@/lib/inbox";
 import { startSessionHeartbeat } from "@/lib/session";
 import {
@@ -394,6 +395,8 @@ function UsageView() {
     week: { requests: number; tokens: number; credits: number };
     categories: Array<{ category: string; requests: number; tokens: number; credits: number }>;
     days: Array<{ day: string; requests: number; tokens: number; credits: number }>;
+    source?: "turso" | "supabase" | null;
+    note?: string | null;
   };
   const [summary, setSummary] = useState<Summary | null>(null);
 
@@ -431,14 +434,22 @@ function UsageView() {
   };
 
   const noUsage = !summary || summary.week.tokens === 0;
+  const dash = "—";
+  const num = (value: number | undefined) => (summary && summary.configured ? formatCount(value ?? 0, locale) : dash);
+  const sourceNote = summary && !summary.configured
+    ? (summary.note ?? "لاگ مصرف در دسترس نیست؛ عددی نشان داده نمی‌شود.")
+    : summary?.source === "supabase"
+      ? "مصرف از Supabase خوانده شد (Turso وصل نیست)."
+      : "";
 
   return <div className="page-view">
     <PaymentShell language={language} />
     <SectionHeading eyebrow="دفترکل شفاف" title="اعتبار و مصرف" description="اعتبار واقعی حساب و مصرف توکن از دفترکل و لاگ مصرف خوانده می‌شود؛ هیچ عددی حدس زده نمی‌شود." />
+    {sourceNote && <div className="empty-note usage-source-note"><span>{sourceNote}</span></div>}
     <div className="usage-figures">
-      <div className="usage-figure"><span>اعتبار قابل استفاده</span><strong>{balance === null ? "—" : formatCount(balance, locale)}</strong><small>از دفترکل حساب</small></div>
-      <div className="usage-figure"><span>توکن امروز</span><strong>{formatCount(summary?.today.tokens ?? 0, locale)}</strong><small>{formatCount(summary?.today.requests ?? 0, locale)} درخواست · {formatCount(summary?.today.credits ?? 0, locale)} اعتبار</small></div>
-      <div className="usage-figure"><span>توکن هفت روز اخیر</span><strong>{formatCount(summary?.week.tokens ?? 0, locale)}</strong><small>{formatCount(summary?.week.requests ?? 0, locale)} درخواست · {formatCount(summary?.week.credits ?? 0, locale)} اعتبار</small></div>
+      <div className="usage-figure"><span>اعتبار قابل استفاده</span><strong>{balance === null ? dash : formatCount(balance, locale)}</strong><small>از دفترکل حساب</small></div>
+      <div className="usage-figure"><span>توکن امروز</span><strong>{num(summary?.today.tokens)}</strong><small>{summary && summary.configured ? `${formatCount(summary.today.requests ?? 0, locale)} درخواست · ${formatCount(summary.today.credits ?? 0, locale)} اعتبار` : "نیازمند لاگ مصرف"}</small></div>
+      <div className="usage-figure"><span>توکن هفت روز اخیر</span><strong>{num(summary?.week.tokens)}</strong><small>{summary && summary.configured ? `${formatCount(summary.week.requests ?? 0, locale)} درخواست · ${formatCount(summary.week.credits ?? 0, locale)} اعتبار` : "نیازمند لاگ مصرف"}</small></div>
       <div className="usage-figure"><span>رکوردهای دفترکل</span><strong>{formatCount(entries.length, locale)}</strong><small>ثبت‌شده در دفترکل</small></div>
     </div>
     {noUsage && <div className="empty-note"><span>هنوز مصرفی ثبت نشده است. اولین پیام یا فایل را بفرست تا در اینجا دیده شود.</span></div>}
@@ -506,7 +517,7 @@ function AdminModelRouting() {
   const save = async () => { setBusy(true); const r = await authenticatedFetch("/api/admin/models/routing", { method: "PUT", body: JSON.stringify({ policies, refresh }) }); if (r.ok) { const saved = await r.json() as { policies?: Policy[] }; if (saved.policies) setPolicies(saved.policies); await load(); } setNotice(r.ok ? text("سیاست انتخاب و زمان‌بندی ذخیره شد.", "Routing and refresh settings saved.", "Yönlendirme ve yenileme ayarları kaydedildi.") : text("ذخیره انجام نشد.", "Save failed.", "Kaydetme başarısız.")); setBusy(false); };
   const setToolSupport = async (id: string, supported: boolean) => { setBusy(true); const r = await authenticatedFetch(`/api/admin/catalog/models/${id}`, { method: "PATCH", body: JSON.stringify({ supportsTools: supported }) }); setNotice(r.ok ? text("پشتیبانی صدا زدن ابزار ذخیره شد.", "Tool calling support saved.", "Araç çağırma desteği kaydedildi.") : text("ذخیره انجام نشد.", "Save failed.", "Kaydetme başarısız.")); if (r.ok) await load(); setBusy(false); };
   const refreshNow = async () => { setBusy(true); const r = await authenticatedFetch("/api/admin/models/refresh-now", { method: "POST" }); setNotice(r.ok ? text("درخواست بروزرسانی همه providerها اجرا شد.", "Refresh requested for all providers.", "Tüm sağlayıcılar için yenileme istendi.") : text("بروزرسانی انجام نشد.", "Refresh failed.", "Yenileme başarısız.")); await load(); setBusy(false); };
-  return <div className="admin-grid single-wide"><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مسیریابی بر اساس قابلیت</span><h2>{text("انتخاب مدل بر اساس رستهٔ کاری", "Model مسیریابی بر اساس قابلیت", "Yeteneğe göre model yönlendirme")}</h2></div><Button variant="outline" size="sm" onClick={() => void refreshNow()} disabled={busy}><RefreshCw size={15} />{text("بروزرسانی همه", "Refresh all", "Tümünü yenile")}</Button></div><p className="panel-lead">{text("در هر بخش، گزینهٔ اول «خودکار؛ بهترین مدل» است. در صورت نیاز می‌توانید مدل دستی و fallback را تعیین کنید.", "Each category defaults to Auto; best available model. Manual and fallback choices are available below it.", "Her kategori varsayılan olarak Otomatik; en iyi model seçeneğini kullanır. Manuel ve yedek seçimleri aşağıdadır.")}</p><div className="routing-grid">{categories.map(category => { const policy = policyFor(category.key); const inCategory = models.filter(model => model.categories?.some(item => item.category === category.key) ?? model.category === category.key); const available = inCategory.filter(model => model.enabled && model.availability_status === "available"); const choices = inCategory; return <div className="routing-card" key={category.key}><div className="routing-card-head"><strong>{category.label}</strong><span>{ready[category.key] ?? available.length} {text("مدل آماده", "ready", "hazır")}</span></div><label className="auto-choice"><input type="radio" checked={policy.selection_mode === "auto"} onChange={() => update(category.key, { selection_mode: "auto" })} />{text("خودکار؛ بهترین مدل برای کار", "Auto; best model for this task", "Otomatik; bu iş için en iyi model")}</label><label className="manual-choice"><input type="radio" checked={policy.selection_mode === "manual"} onChange={() => update(category.key, { selection_mode: "manual" })} />{text("انتخاب دستی", "Manual selection", "Manuel seçim")}</label>{policy.selection_mode === "manual" && <select value={policy.selected_model_id ?? ""} onChange={e => update(category.key, { selected_model_id: e.target.value || null, selected_ready: undefined })}><option value="">{text("انتخاب مدل…", "Choose a model…", "Model seç…")}</option>{choices.map(model => <option key={model.id} value={model.id}>{model.catalog_key}{model.enabled && model.availability_status === "available" ? "" : text(" (غیرفعال)", " (disabled)", " (devre dışı)")}</option>)}{policy.selected_model_id && !choices.some(model => model.id === policy.selected_model_id) && <option value={policy.selected_model_id}>{policy.selected_model_key || policy.selected_model_id} {text("(حذف‌شده)", "(deleted)", "(silinmiş)")}</option>}</select>}{policy.selection_mode === "manual" && category.key === "chat" && (() => { const chosen = models.find(model => model.id === policy.selected_model_id); if (!chosen) return null; const supported = chosen.supportsTools === true; return <div className="tool-support-line"><label className="switch-line"><input type="checkbox" checked={supported} onChange={e => void setToolSupport(chosen.id, e.target.checked)} disabled={busy} />{text("این مدل صدا زدن ابزار را پشتیبانی می‌کند", "This model supports tool calling", "Bu model araç çağırmayı destekler")}</label>{!supported && <p className="routing-warning" role="alert">{text("مدل انتخابی ابزار صدا زدن ندارد؛ دستیار اینستاگرام با آن کار نمی‌کند. مدل دارای ابزار را انتخاب یا همین گزینه را فعال کن.", "The chosen model has no tool calling; the Instagram assistant cannot use it. Pick a tool-capable model or enable this flag.", "Seçilen model araç çağırmayı desteklemiyor; Instagram asistanı çalışmaz.")}</p>}</div>; })()}{policy.selection_mode === "manual" && policy.selected_ready === false && <p className="routing-warning" role="alert">{text("مدل انتخابی حذف، غیرفعال یا بدون کلید سالم شده است. تا انتخاب دوباره، مدل سالم بعدی جواب می‌دهد.", "The chosen model is deleted, disabled or has no healthy key. The next healthy model answers until you choose again.", "Seçilen model silinmiş, devre dışı veya sağlıklı anahtarsız. Yeniden seçene kadar sıradaki sağlıklı model yanıtlar.")}</p>}<select value={policy.fallback_model_id ?? ""} onChange={e => update(category.key, { fallback_model_id: e.target.value || null })}><option value="">{text("Fallback خودکار", "Auto fallback", "Otomatik yedek")}</option>{available.map(model => <option key={model.id} value={model.id}>{text("Fallback: ", "Fallback: ", "Yedek: ")}{model.catalog_key}</option>)}</select></div>; })}</div><div className="refresh-settings"><div><strong>{text("بروزرسانی خودکار catalog", "Automatic catalog refresh", "Otomatik katalog yenileme")}</strong><small>{text("همه ارائه‌دهنده‌های فعال بررسی و مدل‌ها در رستهٔ مناسب قرار می‌گیرند.", "All enabled providers are checked and models are categorized.", "Tüm etkin sağlayıcılar kontrol edilir ve modeller kategorilere ayrılır.")}</small></div><label className="switch-line"><input type="checkbox" checked={refresh.enabled} onChange={e => setRefresh({ ...refresh, enabled: e.target.checked })} />{text("فعال", "Enabled", "Etkin")}</label><select value={refresh.runsPerDay} onChange={e => setRefresh({ ...refresh, runsPerDay: Number(e.target.value) === 2 ? 2 : 3 })}><option value={3}>{text("۳ بار در روز", "3 times daily", "Günde 3 kez")}</option><option value={2}>{text("۲ بار در روز", "2 times daily", "Günde 2 kez")}</option></select><span className="last-refresh">{refresh.lastCompletedAt ? `${text("آخرین اجرا: ", "Last run: ", "Son çalışma: ")}${new Date(refresh.lastCompletedAt).toLocaleString()}` : text("هنوز اجرا نشده", "Not run yet", "Henüz çalışmadı")}</span></div><div className="form-actions"><Button onClick={() => void save()} disabled={busy}><Save size={15} />{text("ذخیره routing و زمان‌بندی", "Save routing and schedule", "Yönlendirme ve zamanlamayı kaydet")}</Button>{notice && <span className="save-notice">{notice}</span>}</div></div></div>;
+  return <div className="admin-grid single-wide"><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مسیریابی بر اساس قابلیت</span><h2>{text("انتخاب مدل بر اساس رستهٔ کاری", "Model مسیریابی بر اساس قابلیت", "Yeteneğe göre model yönlendirme")}</h2></div><Button variant="outline" size="sm" onClick={() => void refreshNow()} disabled={busy}><RefreshCw size={15} />{text("بروزرسانی همه", "Refresh all", "Tümünü yenile")}</Button></div><p className="panel-lead">{text("در هر بخش، گزینهٔ اول «خودکار؛ بهترین مدل» است. در صورت نیاز می‌توانید مدل دستی و fallback را تعیین کنید.", "Each category defaults to Auto; best available model. Manual and fallback choices are available below it.", "Her kategori varsayılan olarak Otomatik; en iyi model seçeneğini kullanır. Manuel ve yedek seçimleri aşağıdadır.")}</p><div className="routing-grid">{categories.map(category => { const policy = policyFor(category.key); const inCategory = models.filter(model => model.categories?.some(item => item.category === category.key) ?? model.category === category.key); const available = inCategory.filter(model => model.enabled && model.availability_status === "available"); const rank = (model: Model) => `${model.enabled && model.availability_status === "available" ? "0" : "1"}:${model.catalog_key}`; const choices = [...inCategory].sort((a, b) => rank(a).localeCompare(rank(b))).slice(0, 60); return <div className="routing-card" key={category.key}><div className="routing-card-head"><strong>{category.label}</strong><span>{ready[category.key] ?? available.length} {text("مدل آماده", "ready", "hazır")}</span></div><label className="auto-choice"><input type="radio" checked={policy.selection_mode === "auto"} onChange={() => update(category.key, { selection_mode: "auto" })} />{text("خودکار؛ بهترین مدل برای کار", "Auto; best model for this task", "Otomatik; bu iş için en iyi model")}</label><label className="manual-choice"><input type="radio" checked={policy.selection_mode === "manual"} onChange={() => update(category.key, { selection_mode: "manual" })} />{text("انتخاب دستی", "Manual selection", "Manuel seçim")}</label>{policy.selection_mode === "manual" && <select value={policy.selected_model_id ?? ""} onChange={e => update(category.key, { selected_model_id: e.target.value || null, selected_ready: undefined })}><option value="">{text("انتخاب مدل…", "Choose a model…", "Model seç…")}</option>{choices.map(model => <option key={model.id} value={model.id}>{model.catalog_key}{model.enabled && model.availability_status === "available" ? "" : text(" (غیرفعال)", " (disabled)", " (devre dışı)")}</option>)}{policy.selected_model_id && !choices.some(model => model.id === policy.selected_model_id) && <option value={policy.selected_model_id}>{policy.selected_model_key || policy.selected_model_id} {text("(حذف‌شده)", "(deleted)", "(silinmiş)")}</option>}</select>}{policy.selection_mode === "manual" && category.key === "chat" && (() => { const chosen = models.find(model => model.id === policy.selected_model_id); if (!chosen) return null; const supported = chosen.supportsTools === true; return <div className="tool-support-line"><label className="switch-line"><input type="checkbox" checked={supported} onChange={e => void setToolSupport(chosen.id, e.target.checked)} disabled={busy} />{text("این مدل صدا زدن ابزار را پشتیبانی می‌کند", "This model supports tool calling", "Bu model araç çağırmayı destekler")}</label>{!supported && <p className="routing-warning" role="alert">{text("مدل انتخابی ابزار صدا زدن ندارد؛ دستیار اینستاگرام با آن کار نمی‌کند. مدل دارای ابزار را انتخاب یا همین گزینه را فعال کن.", "The chosen model has no tool calling; the Instagram assistant cannot use it. Pick a tool-capable model or enable this flag.", "Seçilen model araç çağırmayı desteklemiyor; Instagram asistanı çalışmaz.")}</p>}</div>; })()}{policy.selection_mode === "manual" && policy.selected_ready === false && <p className="routing-warning" role="alert">{text("مدل انتخابی حذف، غیرفعال یا بدون کلید سالم شده است. تا انتخاب دوباره، مدل سالم بعدی جواب می‌دهد.", "The chosen model is deleted, disabled or has no healthy key. The next healthy model answers until you choose again.", "Seçilen model silinmiş, devre dışı veya sağlıklı anahtarsız. Yeniden seçene kadar sıradaki sağlıklı model yanıtlar.")}</p>}<select value={policy.fallback_model_id ?? ""} onChange={e => update(category.key, { fallback_model_id: e.target.value || null })}><option value="">{text("Fallback خودکار", "Auto fallback", "Otomatik yedek")}</option>{available.slice(0, 40).map(model => <option key={model.id} value={model.id}>{text("Fallback: ", "Fallback: ", "Yedek: ")}{model.catalog_key}</option>)}</select></div>; })}</div><div className="refresh-settings"><div><strong>{text("بروزرسانی خودکار catalog", "Automatic catalog refresh", "Otomatik katalog yenileme")}</strong><small>{text("همه ارائه‌دهنده‌های فعال بررسی و مدل‌ها در رستهٔ مناسب قرار می‌گیرند.", "All enabled providers are checked and models are categorized.", "Tüm etkin sağlayıcılar kontrol edilir ve modeller kategorilere ayrılır.")}</small></div><label className="switch-line"><input type="checkbox" checked={refresh.enabled} onChange={e => setRefresh({ ...refresh, enabled: e.target.checked })} />{text("فعال", "Enabled", "Etkin")}</label><select value={refresh.runsPerDay} onChange={e => setRefresh({ ...refresh, runsPerDay: Number(e.target.value) === 2 ? 2 : 3 })}><option value={3}>{text("۳ بار در روز", "3 times daily", "Günde 3 kez")}</option><option value={2}>{text("۲ بار در روز", "2 times daily", "Günde 2 kez")}</option></select><span className="last-refresh">{refresh.lastCompletedAt ? `${text("آخرین اجرا: ", "Last run: ", "Son çalışma: ")}${new Date(refresh.lastCompletedAt).toLocaleString()}` : text("هنوز اجرا نشده", "Not run yet", "Henüz çalışmadı")}</span></div><div className="form-actions"><Button onClick={() => void save()} disabled={busy}><Save size={15} />{text("ذخیره routing و زمان‌بندی", "Save routing and schedule", "Yönlendirme ve zamanlamayı kaydet")}</Button>{notice && <span className="save-notice">{notice}</span>}</div></div></div>;
 }
 
 function AdminAiWorkbench() {
@@ -568,7 +579,7 @@ function AdminOverview() {
   type Overview = {
     members: number; activeMembers: number; openTickets: number; pendingOrders: number;
     quotas: { members: number; configured: number }; ledgerEntries: number;
-    usage: { configured: boolean; requests: number; tokens: number };
+    usage: { configured: boolean; requests: number; tokens: number; source?: string | null; note?: string | null };
   };
   const [data, setData] = useState<Overview | null>(null);
   const [failed, setFailed] = useState(false);
@@ -592,10 +603,10 @@ function AdminOverview() {
     : data === null
       ? "در حال خواندن لاگ مصرف…"
       : !data.usage.configured
-        ? "لاگ مصرف به Turso وصل نیست؛ عددی جعل نمی‌شود."
+        ? (data.usage.note ?? "لاگ مصرف در دسترس نیست؛ عددی جعل نمی‌شود.")
         : data.usage.requests === 0
           ? "هنوز مصرفی ثبت نشده است."
-          : `${count(data.usage.tokens)} توکن امروز`;
+          : `${count(data.usage.tokens)} توکن امروز${data.usage.source === "supabase" ? " · از Supabase" : ""}`;
   return <><div className="metrics-grid admin-metrics">
     <MetricCard icon={Users} label="اعضای فعال" value={count(data?.activeMembers)} detail={membersDetail} tone="coral" />
     <MetricCard icon={MessageSquare} label="درخواست‌های امروز" value={count(data?.usage.requests)} detail={usageDetail} tone="mint" />
@@ -706,10 +717,25 @@ function AdminSecurity() {
   return <div className="admin-grid single-wide"><div className="admin-panel"><AuditLog language={language} /></div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">وضعیت امنیت</span><h2>{tr("securityPosture", language)}</h2></div><ShieldCheck size={18} /></div>{[{ icon: LockKeyhole, title: "حساب مدیر", text: "۲FA و ورود بدون رمز پیش‌فرض هنوز نیازمند فعال‌سازی در Supabase Auth است." }, { icon: KeyRound, title: "Vault کلیدها", text: "کلید provider فقط از runtime سرور خوانده می‌شود و در bundle، چت یا audit وارد نمی‌شود." }, { icon: TerminalSquare, title: "اجرای sandbox", text: "اجرای کد و ZIP در backend اصلی انجام نمی‌شود؛ محیط ایزوله هنوز انتخاب نشده." }].map((item) => <div className="security-row" key={item.title}><span className="security-icon"><item.icon size={17} /></span><div><strong>{item.title}</strong><small>{item.text}</small></div><StatusPill status="disabled" /></div>)}</div><div className="admin-panel"><div className="card-title-row"><div><span className="eyebrow">مرز گزارش رویداد</span><h2>{tr("auditBoundary", language)}</h2></div><FileText size={18} /></div>{events.length === 0 ? <div className="empty-audit"><ShieldCheck size={25} /><strong>{tr("sensitiveEvents", language)}</strong><span>بعد از عملیات مدیریتی، رویداد بدون secret در اینجا ثبت می‌شود.</span></div> : <div className="rule-list">{events.map((event) => <div key={event.id}><Check size={14} />{event.action} · {new Date(event.created_at).toLocaleString("fa-IR")}</div>)}</div>}</div></div>;
 }
 
+function TimeZoneCard() {
+  const [zone, setZone] = useState(() => storedTimeZone() ?? userTimeZone(false));
+  const browser = userTimeZone(false);
+  const options = TIMEZONE_CHOICES.some(item => item.value === zone) ? TIMEZONE_CHOICES : [{ value: zone, label: zone }, ...TIMEZONE_CHOICES];
+  const choose = (value: string) => {
+    setZone(value);
+    try {
+      if (value) localStorage.setItem(USER_TIMEZONE_KEY, value);
+      else localStorage.removeItem(USER_TIMEZONE_KEY);
+    } catch { /* private mode */ }
+    window.dispatchEvent(new Event("sk-timezone-changed"));
+  };
+  return <div className="settings-panel"><div className="panel-icon blue"><Clock3 size={18} /></div><div><h2>منطقهٔ زمانی ساعت چت</h2><p>ساعت پیام‌ها با وقت محلی خودت نشان داده می‌شود. پیش‌فرض از مرورگر خوانده می‌شود؛ اگر منطقه‌ای انتخاب کنی همان ذخیره می‌شود.</p></div><div className="language-options"><select value={zone} onChange={event => choose(event.target.value)} aria-label="منطقهٔ زمانی">{options.map(item => <option key={item.value} value={item.value}>{item.label} ({item.value})</option>)}</select><button onClick={() => choose("")}>استفاده از منطقهٔ مرورگر ({browser})</button></div></div>;
+}
+
 function SettingsView({ language, onLanguageChange }: { language: Language; onLanguageChange: (language: Language) => void }) {
   const chooseLanguage = (value: Language) => { onLanguageChange(value); void authenticatedFetch("/api/profile", { method: "PATCH", body: JSON.stringify({ preferredLanguage: value }) }); };
   const account = useAccountProfile();
-  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><DailyCapCard /><SessionsPanel /><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon violet"><Bot size={18} /></div><div><h2>نوار «مدل پیش‌فرض عوض شد»</h2><p>وقتی مدل پیش‌فرض پنل وسط یک گفت‌وگو عوض شود، یک نوار کوتاه پیشنهاد گفت‌گوی تازه می‌دهد. اگر آزارت می‌دهد، همین‌جا خاموشش کن.</p></div><label className="switch-line"><input type="checkbox" defaultChecked={localStorage.getItem("sk-hide-model-banner") !== "1"} onChange={event => { localStorage.setItem("sk-hide-model-banner", event.target.checked ? "0" : "1"); window.dispatchEvent(new Event("sk-model-banner-change")); }} /> نمایش داده شود</label></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><GithubConnection /><TursoCard /><NotificationSettings />
+  return <div className="page-view"><SectionHeading eyebrow="ترجیحات و اتصال‌ها" title="تنظیمات" description="زبان، عکس پروفایل، حریم نمایش مدل و اتصال‌های شخصی از اینجا کنترل می‌شوند." /><div className="settings-grid"><TimeZoneCard /><DailyCapCard /><SessionsPanel /><div className="settings-panel"><div className="panel-icon coral"><UserRound size={18} /></div><div><h2>عکس پروفایل</h2><p>عکس از گالری یا دوربین گوشی انتخاب می‌شود و در فضای خصوصی حساب می‌ماند. اگر عکسی نباشد، حرف اول نام نمایش داده می‌شود.</p></div><ProfileAvatar language={language} name={account.profile?.displayName ?? null} fileId={account.profile?.avatarFileId ?? null} onSaved={() => void account.reload()} /></div><div className="settings-panel"><div className="panel-icon coral"><Languages size={18} /></div><div><h2>{tr("interfaceLanguage", language)}</h2><p>انتخاب زبان در حساب عضو ذخیره می‌شود و در ورود بعدی قابل بازیابی است.</p></div><div className="language-options">{([['fa', 'فارسی'], ['en', 'English'], ['tr', 'Türkçe']] as const).map(([value, label]) => <button key={value} className={language === value ? "selected" : ""} onClick={() => chooseLanguage(value)}>{label}{language === value && <Check size={15} />}</button>)}</div></div><div className="settings-panel"><div className="panel-icon mint"><Bot size={18} /></div><div><h2>{tr("modelNamePrivacy", language)}</h2><p>در نمای عضو فقط عبارت «دستیار هوشمند SK» و وضعیت کلی کار نمایش داده می‌شود.</p></div><StatusPill status="ready" label="فعال" /></div><div className="settings-panel"><div className="panel-icon violet"><Bot size={18} /></div><div><h2>نوار «مدل پیش‌فرض عوض شد»</h2><p>وقتی مدل پیش‌فرض پنل وسط یک گفت‌وگو عوض شود، یک نوار کوتاه پیشنهاد گفت‌گوی تازه می‌دهد. اگر آزارت می‌دهد، همین‌جا خاموشش کن.</p></div><label className="switch-line"><input type="checkbox" defaultChecked={localStorage.getItem("sk-hide-model-banner") !== "1"} onChange={event => { localStorage.setItem("sk-hide-model-banner", event.target.checked ? "0" : "1"); window.dispatchEvent(new Event("sk-model-banner-change")); }} /> نمایش داده شود</label></div><div className="settings-panel"><div className="panel-icon gold"><GitBranch size={18} /></div><div><h2>{tr("externalConnections", language)}</h2><p>GitHub، Cloudflare، Turso و Supabase فقط با OAuth یا credential رمزگذاری‌شده و مجوز محدود متصل می‌شوند.</p></div><Button variant="outline" size="sm" disabled>{tr("addConnection", language)}</Button></div><GithubConnection /><TursoCard /><NotificationSettings />
 <MemoryPanel /><ShortcutSettings /><TeamPanel language={language} /></div></div>;
 }
 
@@ -755,7 +781,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
   const viewer = useViewerRole(activeView, !isGuest);
   const isAdmin = viewer.isAdmin;
   const isOwner = viewer.isOwner;
-  const account = useAccountProfile();
+  const account = useAccountProfile(!isGuest);
   const [quota, setQuota] = useState<{ balance: number | null; todayTokens: number } | null>(null);
   // The inbox badge counts real unread messages, so it never shows 1 on an empty inbox.
   const [unreadInbox, setUnreadInbox] = useState(0);
@@ -805,15 +831,17 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
 
   // The bell and the side bar count real unread messages from the server.
   const refreshUnread = useCallback(async () => {
+    if (isGuest) return;
     try {
       const response = await authenticatedFetch("/api/inbox/unread");
       if (!response.ok) return;
       const payload = (await response.json()) as { unread?: number };
       if (typeof payload.unread === "number") setUnreadInbox(payload.unread);
     } catch { /* offline */ }
-  }, []);
+  }, [isGuest]);
 
   useEffect(() => {
+    if (isGuest) return;
     void refreshUnread();
     const timer = window.setInterval(() => { if (!document.hidden) void refreshUnread(); }, 15000);
     const onChanged = () => { void refreshUnread(); };
@@ -824,9 +852,9 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
       offResume();
       window.removeEventListener("sk-inbox-changed", onChanged);
     };
-  }, [refreshUnread]);
+  }, [refreshUnread, isGuest]);
 
-  useEffect(() => { void refreshUnread(); }, [activeView, refreshUnread]);
+  useEffect(() => { if (!isGuest) void refreshUnread(); }, [activeView, refreshUnread, isGuest]);
 
   // Save the scroll of each page (and admin tab) and put it back when the member returns.
   const rememberScroll = useCallback((key: string) => {
@@ -899,12 +927,13 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
   }, [viewer.role]);
 
   useEffect(() => {
+    if (isGuest) { setQuota(null); return; }
     void authenticatedFetch("/api/usage/summary").then(async response => {
       if (!response.ok) return;
       const payload = (await response.json()) as { balance: number | null; today: { tokens: number } };
       setQuota({ balance: payload.balance, todayTokens: payload.today?.tokens ?? 0 });
     });
-  }, [activeView]);
+  }, [activeView, isGuest]);
 
   useEffect(() => {
     localStorage.setItem("sk-theme", theme);
@@ -945,7 +974,8 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
 
   // The events card and the shortcut bar speak to the shell with small window events.
   useEffect(() => {
-    const openEvents = () => setActiveView("events");
+    // Members have no access to the admin audit log, so the events page never opens for them.
+    const openEvents = () => { if (isAdmin) setActiveView("events"); };
     const toggleSidebar = () => setSidebarOpen(value => !value);
     // A global search result opens its page (and its conversation or admin tab).
     const openView = (event: Event) => {
@@ -1030,7 +1060,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
         </div>
       )}
       <Suspense fallback={null}><GlobalSearch /></Suspense>
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}><Suspense fallback={<div className="view-loading" role="status">در حال بارگذاری…</div>}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "instagram" && <InstagramPanel isGuest={isGuest} />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && <EventsView />}{activeView === "settings" && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</Suspense></div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}><Suspense fallback={<div className="view-loading" role="status">در حال بارگذاری…</div>}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "instagram" && <InstagramPanel isGuest={isGuest} />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && isAdmin && <EventsView />}{activeView === "settings" && !isGuest && <SettingsView language={language} onLanguageChange={setLanguage} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</Suspense></div>
       <Suspense fallback={null}><ShortcutBar /></Suspense>
     </main>
   </div></LanguageContext.Provider>;

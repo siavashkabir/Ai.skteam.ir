@@ -89,6 +89,7 @@ export async function loadViewerRole(request: RoleRequest, options: {
 /** Pages that only a role may open: the admin panel and the local model manager. */
 export function panelViewAllowed(role: PanelRole, view: string): boolean {
   if (view === "admin") return role !== "member";
+  if (view === "events") return role !== "member";
   if (view === "localModels") return role === "owner";
   return true;
 }
@@ -100,6 +101,7 @@ export function isOwnerMenuItem(key: string): boolean {
 
 /** The owner control room is closed to an admin; the member menu is closed to everyone but a member. */
 export function menuVisible(role: PanelRole, key: string): boolean {
+  if (key === "events") return role !== "member";
   if (isOwnerMenuItem(key)) return role === "owner";
   return true;
 }

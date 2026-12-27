@@ -64,8 +64,15 @@ export function registerGithubRoutes(app: Hono<AppEnv>): void {
   app.get("/api/v1/integrations/github/status", async c => {
     const session = await requireMember(c);
     const workspaceId = c.req.query("workspaceId") ?? "";
-    if (!isUuid(workspaceId)) return c.json({ error: "INVALID_WORKSPACE" }, 400);
-    if (!(await ownedWorkspace(session.client, session.user.id, workspaceId))) return c.json({ error: "WORKSPACE_NOT_FOUND" }, 404);
+    const oauthAvailable = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+    // A missing, unknown or foreign workspace is simply "not connected": the settings page must
+    // never log a 404 console error just because no workspace exists yet.
+    const notConnected = {
+      connected: false, stored: false, login: null, tokenEnd: null, method: null, repo: null,
+      status: "inactive", lastTestedAt: null, lastError: null, oauthAvailable,
+    };
+    if (!isUuid(workspaceId)) return c.json(notConnected);
+    if (!(await ownedWorkspace(session.client, session.user.id, workspaceId))) return c.json(notConnected);
     const row = await findRow(session.client, session.user.id, workspaceId);
     const config = (row?.config ?? {}) as GithubConfig;
     return c.json({
@@ -78,7 +85,7 @@ export function registerGithubRoutes(app: Hono<AppEnv>): void {
       status: row?.status ?? "inactive",
       lastTestedAt: row?.last_tested_at ?? null,
       lastError: row?.last_error ?? null,
-      oauthAvailable: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+      oauthAvailable,
     });
   });
 

@@ -126,6 +126,20 @@ export async function listInstalledModels(modelIds: string[]): Promise<ModelStat
   return Promise.all(modelIds.map(id => modelStatus(id)));
 }
 
+/** True when some chunks are stored but the model is not complete yet: a resume can continue it. */
+export function isResumableStatus(status: ModelStatus | null | undefined): boolean {
+  return Boolean(status && status.bytes > 0 && !status.complete && status.files > 0);
+}
+
+/** Finds the first partially downloaded model, so a returning tab can resume without asking. */
+export async function firstResumableModel(modelIds: string[]): Promise<string | null> {
+  for (const id of modelIds) {
+    const status = await modelStatus(id).catch(() => null);
+    if (isResumableStatus(status)) return id;
+  }
+  return null;
+}
+
 type Progress = (info: { downloaded: number; total: number; percent: number; file: string; resumed: boolean }) => void;
 
 /** Reads the model's file list from its MLC catalog, then downloads every missing chunk. */

@@ -18,6 +18,7 @@ import { answerProblem, isRefusal } from "./lib/answerQuality";
 import { modelFingerprint } from "./lib/fingerprint";
 import { ChatError, executeChatTurn, prepareChatTurn, streamChatTurn, type ChatResult, type ChatStore, type Runtime, type Tuning } from "./chatCore";
 import { createRouter, OWNER_CHAT_DEADLINE_MS, type KeyClaim, type RouterDeps } from "./router";
+import { OWNER_FIRST_BYTE_TIMEOUT_MS, OWNER_TOTAL_TIMEOUT_MS } from "./provider";
 import { callOnce } from "./provider";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, logUsage } from "./turso";
@@ -472,7 +473,19 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
   };
   // The owner path has no language, content or tone guard: the model's answer goes through as it is.
   const isOwnerPath = roleKind === "owner";
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, isOwnerPath ? { deadlineMs: OWNER_CHAT_DEADLINE_MS } : {
+  // Owner reasoning models (for example @cf/qwen/qwen3.8-27b) need time to think on a long prompt;
+  // cutting them at 45 s/120 s used to lose the answer before it was saved.
+  const routerTuning: Tuning | undefined = isOwnerPath
+    ? {
+        temperature: runtime.tuning?.temperature ?? 0.7,
+        topP: runtime.tuning?.topP ?? 1,
+        maxTokens: runtime.tuning?.maxTokens ?? 2048,
+        ...runtime.tuning,
+        firstByteTimeoutMs: OWNER_FIRST_BYTE_TIMEOUT_MS,
+        totalTimeoutMs: OWNER_TOTAL_TIMEOUT_MS,
+      }
+    : runtime.tuning;
+  const router = createRouter(routerDeps(svc, routerTuning), runtime.chain, undefined, isOwnerPath ? { deadlineMs: OWNER_CHAT_DEADLINE_MS } : {
     acceptText: (text, messages, partial) => {
       if (wrongLanguage(text, messages)) return false;
       // The broken-text rule needs the whole answer; a first sentence cannot be judged by it.
@@ -603,7 +616,17 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
     { role: "user", content: input.prompt },
   ];
   const freeMode = runtime.openness === "free";
-  const router = createRouter(routerDeps(svc, runtime.tuning), runtime.chain, undefined, jobKind === "owner" ? { deadlineMs: OWNER_CHAT_DEADLINE_MS } : {
+  const jobTuning: Tuning | undefined = jobKind === "owner"
+    ? {
+        temperature: runtime.tuning?.temperature ?? 0.7,
+        topP: runtime.tuning?.topP ?? 1,
+        maxTokens: runtime.tuning?.maxTokens ?? 2048,
+        ...runtime.tuning,
+        firstByteTimeoutMs: OWNER_FIRST_BYTE_TIMEOUT_MS,
+        totalTimeoutMs: OWNER_TOTAL_TIMEOUT_MS,
+      }
+    : runtime.tuning;
+  const router = createRouter(routerDeps(svc, jobTuning), runtime.chain, undefined, jobKind === "owner" ? { deadlineMs: OWNER_CHAT_DEADLINE_MS } : {
     acceptText: (text, rows, partial) => {
       const expected = expectedLanguage(runtime.languagePolicy, input.prompt);
       if (expected && !matchesLanguage(expected, detectLanguage(text))) return false;

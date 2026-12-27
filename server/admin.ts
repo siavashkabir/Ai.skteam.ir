@@ -7,6 +7,7 @@ import { addProviderKey, keyCounts, type KeyCounts } from "./providerKeys";
 import { cacheInvalidate, cacheSet, usageBreakdown, usageBreakdownForUser } from "./turso";
 import { routingPolicyForSave } from "./lib/routing";
 import { summarizeUsage } from "./lib/usageSummary";
+import { usageBreakdownFromSupabase } from "./lib/usageFallback";
 import { authenticateSupabaseRequest, createServiceRoleClient } from "./supabase";
 import { profileFields } from "./lib/profileFields";
 import { ASSISTANT_DEFAULTS } from "./lib/assistantDefaults";
@@ -618,8 +619,9 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       count(svc.from("user_quotas").select("owner_id", { count: "exact", head: true })),
       count(svc.from("credits_ledger").select("id", { count: "exact", head: true })),
     ]);
-    // Usage is kept in Turso; without it the overview says so instead of showing a false zero.
-    const rows = await usageBreakdown(1).catch(() => null);
+    // Usage lives in Turso; when it is absent, read real numbers from Supabase or say so.
+    const tursoRows = await usageBreakdown(1).catch(() => null);
+    const rows = tursoRows ?? await usageBreakdownFromSupabase(svc, null, 1).catch(() => null);
     const today = new Date().toISOString().slice(0, 10);
     const todayRows = (rows ?? []).filter(row => row.day === today);
     const requests = todayRows.reduce((sum, row) => sum + row.requests, 0);
@@ -628,7 +630,11 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       members, activeMembers, openTickets, pendingOrders,
       quotas: { members: quotaMembers, configured: quotaRows },
       ledgerEntries: ledgerUsers,
-      usage: { configured: rows !== null, requests, tokens },
+      usage: {
+        configured: rows !== null,
+        source: rows === null ? null : tursoRows !== null ? "turso" : "supabase",
+        requests, tokens,
+      },
     });
   });
 
@@ -646,7 +652,8 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       .maybeSingle();
     if (!profile) return c.json({ error: "PROFILE_NOT_FOUND" }, 404);
     const { data: balance } = svc ? await svc.rpc("credit_balance", { p_owner: id }) : { data: null };
-    const rows = await usageBreakdownForUser(id, 7);
+    const tursoRows = await usageBreakdownForUser(id, 7);
+    const rows = tursoRows ?? (svc ? await usageBreakdownFromSupabase(svc, id, 7).catch(() => null) : null);
     const view = summarizeUsage(rows ?? [], new Date().toISOString().slice(0, 10));
     const avatar = typeof profile.avatar_url === "string" && profile.avatar_url.startsWith("file:")
       ? profile.avatar_url.slice(5)
@@ -661,6 +668,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       },
       balance: balance === null || balance === undefined ? null : Number(balance),
       usageConfigured: rows !== null,
+      usageSource: rows === null ? null : tursoRows !== null ? "turso" : "supabase",
       ...view,
     });
   });

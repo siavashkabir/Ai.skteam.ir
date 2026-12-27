@@ -3,6 +3,8 @@ import type { AppEnv } from "./env";
 import { readBody, requireAdmin } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 
+export type SmokeState = "passed" | "failed" | "skipped" | "offline" | "rejected";
+
 export type SmokeResult = {
   name: string;
   ok: boolean;
@@ -12,7 +14,11 @@ export type SmokeResult = {
   persisted?: boolean;
   /** This check needs a person or a device, so it cannot run headless. */
   skipped?: boolean;
+  /** offline = no provider/invoice needed; rejected = provider refused with a reason. Neither is red. */
+  state?: SmokeState;
 };
+
+const SMOKE_STATES = new Set<SmokeState>(["passed", "failed", "skipped", "offline", "rejected"]);
 
 /** Stores the result of the post-deploy smoke run and returns the last two runs. */
 export function registerSmokeRoutes(app: Hono<AppEnv>): void {
@@ -22,15 +28,21 @@ export function registerSmokeRoutes(app: Hono<AppEnv>): void {
     const results = Array.isArray(body.results) ? (body.results as SmokeResult[]).slice(0, 200) : [];
     const clean = results
       .filter(item => item && typeof item.name === "string")
-      .map(item => ({
-        name: String(item.name).slice(0, 120),
-        ok: item.ok === true,
-        skipped: item.skipped === true,
-        persisted: item.persisted === true,
-        reason: typeof item.reason === "string" ? item.reason.slice(0, 300) : "",
-      }));
-    const passed = clean.filter(item => item.ok && !item.skipped).length;
-    const failed = clean.filter(item => !item.ok && !item.skipped).length;
+      .map(item => {
+        const state: SmokeState = item.state && SMOKE_STATES.has(item.state)
+          ? item.state
+          : item.skipped === true ? "skipped" : item.ok === true ? "passed" : "failed";
+        return {
+          name: String(item.name).slice(0, 120),
+          ok: item.ok === true && state === "passed",
+          state,
+          skipped: state === "skipped",
+          persisted: item.persisted === true,
+          reason: typeof item.reason === "string" ? item.reason.slice(0, 300) : "",
+        };
+      });
+    const passed = clean.filter(item => item.state === "passed").length;
+    const failed = clean.filter(item => item.state === "failed").length;
 
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);

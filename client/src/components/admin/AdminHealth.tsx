@@ -5,7 +5,8 @@ import { authenticatedFetch } from "@/lib/api";
 type Status = "ok" | "warn" | "fail";
 type Check = { name: string; status: Status; detail: string; code?: number | string };
 type Group = { key: string; label: string; status: Status; checks: Check[] };
-type SmokeResult = { name: string; ok: boolean; reason: string; persisted?: boolean; skipped?: boolean };
+type SmokeState = "passed" | "failed" | "skipped" | "offline" | "rejected";
+type SmokeResult = { name: string; ok: boolean; reason: string; persisted?: boolean; skipped?: boolean; state?: SmokeState };
 type SmokeRun = { id: string; started_at: string; finished_at: string | null; target: string; passed: number; failed: number; results: SmokeResult[] };
 type Report = {
   percent: number;
@@ -217,14 +218,19 @@ export default function AdminHealth() {
               <span role="columnheader">دلیل</span>
               <span role="columnheader">ماندن داده</span>
             </div>
-            {smoke.results.map((row, index) => (
-              <div className={`smoke-row ${row.skipped ? "is-skip" : row.ok ? "is-ok" : "is-fail"}`} role="row" key={`${row.name}-${index}`}>
-                <span role="cell" dir="auto">{row.name}</span>
-                <span role="cell" className="smoke-mark">{row.skipped ? "—" : row.ok ? "سبز" : "قرمز"}</span>
-                <span role="cell" dir="auto">{row.reason}</span>
-                <span role="cell">{row.skipped ? "—" : row.persisted ? "بله" : "—"}</span>
-              </div>
-            ))}
+            {smoke.results.map((row, index) => {
+              const state: SmokeState = row.state ?? (row.skipped ? "skipped" : row.ok ? "passed" : "failed");
+              const mark = state === "passed" ? "سبز" : state === "offline" ? "بدون اتصال" : state === "rejected" ? "رد شد با دلیل" : state === "skipped" ? "—" : "قرمز";
+              const rowClass = state === "passed" ? "is-ok" : state === "failed" ? "is-fail" : state === "skipped" ? "is-skip" : "is-note";
+              return (
+                <div className={`smoke-row ${rowClass}`} role="row" key={`${row.name}-${index}`}>
+                  <span role="cell" dir="auto">{row.name}</span>
+                  <span role="cell" className="smoke-mark">{mark}</span>
+                  <span role="cell" dir="auto">{row.reason}</span>
+                  <span role="cell">{state === "passed" ? (row.persisted ? "بله" : "—") : "—"}</span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

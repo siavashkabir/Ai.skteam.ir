@@ -74,47 +74,61 @@
       html, body { background: #0a0c10; }
       #root { min-height: 100vh; }
       .boot-splash { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: radial-gradient(circle at 50% 42%, rgba(37,99,235,.24), transparent 56%), #0a0c10; }
-      .boot-splash-content { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 24px; text-align: center; }
-      .boot-splash img { width: clamp(108px, 30vw, 150px); height: auto; border-radius: 50%; box-shadow: 0 0 0 2px rgba(78,234,255,.35), 0 0 34px rgba(34,211,238,.55), 0 0 88px rgba(37,99,235,.45); animation: boot-glow 1.9s ease-in-out infinite; }
-      .boot-splash img.boot-splash-waiting { animation: none; opacity: .72; }
+      .boot-splash-content { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; width: 100%; max-width: 420px; padding: 24px; text-align: center; box-sizing: border-box; }
+      .boot-splash img { display: block; width: clamp(120px, 34vw, 176px); max-width: 60vw; height: auto; margin: 0 auto; object-fit: contain; border-radius: 0; box-shadow: none; filter: drop-shadow(0 0 26px rgba(34,211,238,.45)); animation: boot-glow 1.9s ease-in-out infinite; }
+      .boot-splash-status { margin: 0; color: #cfe8f5; font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; font-size: 13px; line-height: 1.9; }
       .boot-splash-slow[hidden] { display: none; }
-      .boot-splash-slow { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 320px; }
-      .boot-splash-slow p { margin: 0; color: #e7f7ff; font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; font-size: 15px; line-height: 1.9; }
+      .boot-splash-slow { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+      .boot-splash-slow p { margin: 0; color: #ffd9d9; font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; font-size: 14px; line-height: 1.9; word-break: break-word; }
       .boot-splash-retry { min-height: 44px; padding: 0 22px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #2563eb, #22d3ee); color: #fff; font: 700 14px/1 Vazirmatn, ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
       .boot-splash-retry:focus-visible { outline: 3px solid rgba(34,211,238,.5); outline-offset: 3px; }
       .boot-noscript { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: #0a0c10; color: #e7f7ff; font-family: Vazirmatn, Tahoma, "Segoe UI", sans-serif; font-size: 15px; line-height: 2; text-align: center; }
       @keyframes boot-glow {
-        0%, 100% { box-shadow: 0 0 0 2px rgba(78,234,255,.3), 0 0 26px rgba(34,211,238,.42), 0 0 72px rgba(37,99,235,.34); }
-        50% { box-shadow: 0 0 0 2px rgba(78,234,255,.5), 0 0 46px rgba(34,211,238,.68), 0 0 120px rgba(37,99,235,.55); }
+        0%, 100% { filter: drop-shadow(0 0 16px rgba(34,211,238,.35)); }
+        50% { filter: drop-shadow(0 0 34px rgba(60,150,255,.65)); }
       }
       @media (prefers-reduced-motion: reduce) { .boot-splash img { animation: none; } }
     </style>
   </head>
   <body>
-    <div id="root"><div class="boot-splash" role="status" aria-label="SK Team"><div class="boot-splash-content"><img id="boot-splash-ring" src="/skteam-ring.png" alt="SK Team" width="150" height="150" /><div id="boot-splash-slow" class="boot-splash-slow" hidden><p>اتصال کند است، دوباره تلاش کن</p><button id="boot-splash-retry" class="boot-splash-retry" type="button">تلاش دوباره</button></div></div></div></div>
+    <div id="root"><div class="boot-splash" role="status" aria-label="SK Team"><div class="boot-splash-content"><img id="boot-splash-ring" src="/skteam-ring.png" alt="SK Team" width="256" height="256" /><p id="boot-splash-status" class="boot-splash-status">در حال آماده‌سازی پنل…</p><div id="boot-splash-slow" class="boot-splash-slow" hidden><p id="boot-splash-error"></p><button id="boot-splash-retry" class="boot-splash-retry" type="button">تلاش دوباره</button></div></div></div></div>
     <noscript><div class="boot-noscript" role="alert">برای استفاده از پنل، جاوااسکریپت را در مرورگر فعال کنید.<br />اگر اتصال کند است، صفحه را دوباره بارگذاری کنید.</div></noscript>
     <script>
       (function () {
-        function slow() {
+        // Stage-by-stage boot: the splash shows real progress and the real error text.
+        // There is no invented "slow connection" message and no timer that pretends a failure.
+        function stage(text) {
+          if (window.__skAppStarted) return;
+          var node = document.getElementById("boot-splash-status");
+          if (node && text) node.textContent = text;
+        }
+        function fail(message) {
           if (window.__skAppStarted) return;
           var box = document.getElementById("boot-splash-slow");
+          var errorNode = document.getElementById("boot-splash-error");
+          var text = message ? "خطا در بارگذاری پنل: " + String(message).slice(0, 180) : "بارگذاری پنل انجام نشد. دوباره تلاش کن.";
+          if (errorNode) errorNode.textContent = text;
           if (box) box.hidden = false;
-          var ring = document.getElementById("boot-splash-ring");
-          if (ring) ring.classList.add("boot-splash-waiting");
+          stage("بارگذاری پنل متوقف شد.");
         }
-        window.__skBootTimer = window.setTimeout(slow, 6000);
-        window.__skBootFail = function () {
-          window.clearTimeout(window.__skBootTimer);
-          slow();
-        };
+        window.__skBootStage = stage;
+        window.__skBootFail = fail;
         var retry = document.getElementById("boot-splash-retry");
         if (retry) retry.addEventListener("click", function () { window.location.reload(); });
+        stage("در حال بارگذاری فایل‌های پنل…");
         window.addEventListener("error", function (event) {
+          if (window.__skAppStarted) return;
           var target = event && event.target;
-          if (target && target.tagName === "SCRIPT") window.__skBootFail();
+          if (target && (target.tagName === "SCRIPT" || target.tagName === "LINK")) {
+            fail("فایل " + (target.src || target.href || "پنل") + " بارگذاری نشد.");
+          } else if (event && event.message) {
+            fail(event.message);
+          }
         }, true);
-        window.addEventListener("unhandledrejection", function () {
-          if (!window.__skAppStarted) window.__skBootFail();
+        window.addEventListener("unhandledrejection", function (event) {
+          if (window.__skAppStarted) return;
+          var reason = event && event.reason;
+          fail(reason && reason.message ? reason.message : String(reason || "خطای نامشخص"));
         });
       })();
     </script>

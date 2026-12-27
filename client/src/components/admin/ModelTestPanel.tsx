@@ -155,6 +155,7 @@ export default function ModelTestPanel({ language = "fa", pollIntervalMs = RUN_P
   const [state, setState] = useState<"all" | "ok" | "error" | "untested">("all");
   const [sort, setSort] = useState<"model" | "latency" | "status">("model");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [starting, setStarting] = useState(false);
   const [run, setRun] = useState<PublicTestRun | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -215,6 +216,13 @@ export default function ModelTestPanel({ language = "fa", pollIntervalMs = RUN_P
     () => filterModelRows(models, { price, state, search, sort }),
     [models, price, state, search, sort],
   );
+
+  // Render a short page at a time: the full test list can hold thousands of rows.
+  const PAGE_SIZE = 40;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useEffect(() => { setPage(1); }, [price, state, search, sort]);
 
   const canTest = canTestModel;
 
@@ -383,7 +391,7 @@ export default function ModelTestPanel({ language = "fa", pollIntervalMs = RUN_P
         )}
 
         <div className="catalog-table" role="table" aria-label={text("نتیجهٔ تست مدل‌ها", "Model test results", "Model test sonuçları")}>
-          {filtered.map(model => (
+          {paged.map(model => (
             <div className="catalog-row model-test-row" role="row" key={model.id}>
               <div className="catalog-row-main">
                 <strong>{model.model}</strong>
@@ -400,13 +408,20 @@ export default function ModelTestPanel({ language = "fa", pollIntervalMs = RUN_P
           ))}
           {filtered.length === 0 && <div className="catalog-empty">{text("مدلی با این فیلتر پیدا نشد.", "No model matches this filter.", "Bu filtreye uyan model yok.")}</div>}
         </div>
+        {filtered.length > PAGE_SIZE && (
+          <div className="catalog-pager">
+            <button className="sk-ghost catalog-btn" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage <= 1}>{text("قبلی", "Previous", "Önceki")}</button>
+            <span>{currentPage} / {pageCount} · {filtered.length.toLocaleString("fa-IR")} {text("مدل", "models", "model")}</span>
+            <button className="sk-ghost catalog-btn" onClick={() => setPage(Math.min(pageCount, currentPage + 1))} disabled={currentPage >= pageCount}>{text("بعدی", "Next", "Sonraki")}</button>
+          </div>
+        )}
       </div>
 
       <div className="admin-panel">
         <div className="card-title-row"><div><span className="eyebrow">{text("آخرین شکست‌ها", "Latest failures", "Son hatalar")}</span><h2>{text("کدام مدل با چه کدی رد شد", "Which model failed and why", "Hangi model neden reddedildi")}</h2></div></div>
         <p className="panel-lead">{text("این فهرست از نوبت‌هایی می‌آید که هیچ مدلی جواب نداد. هر ردیف مدل، کد و تأخیر همان تلاش را نشان می‌دهد.", "This list comes from turns where no model answered. Each row shows the model, code and latency of that attempt.", "Bu liste hiçbir modelin yanıt vermediği turlardan gelir. Her satır o denemenin modelini, kodunu ve gecikmesini gösterir.")}</p>
         <div className="catalog-table">
-          {failures.map(failure => (
+          {failures.slice(0, 30).map(failure => (
             <div className="catalog-row" key={failure.id}>
               <div className="catalog-row-main"><strong>{failure.code ?? "—"}</strong><small>{new Date(failure.at).toLocaleString(language === "fa" ? "fa-IR" : "en-US")}</small></div>
               <div className="model-test-trail">

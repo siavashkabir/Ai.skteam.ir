@@ -11,7 +11,8 @@ const plainHtml = (html: string) => html.replace(/&#x27;/g, "'").replace(/&quot;
 
 describe("application download section", () => {
   it("has the fixed official APK link and a big download button", () => {
-    expect(APK_DOWNLOAD_URL).toBe("https://github.com/siavashkabir/Ai.skteam.ir/releases/download/android-latest/sk-team-android.apk");
+    expect(APK_DOWNLOAD_URL).toBe("/downloads/sk-team-android.apk");
+    expect(APK_DOWNLOAD_URL).not.toContain("github.com");
     const html = renderToStaticMarkup(<DownloadView language="fa" />);
     expect(html).toContain(APK_DOWNLOAD_URL);
     expect(html).toContain("download-apk-button");
@@ -19,8 +20,10 @@ describe("application download section", () => {
   });
 
   it("adds Windows and macOS download buttons beside Android in the panel section", () => {
-    expect(WINDOWS_DOWNLOAD_URL).toBe("https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest/sk-team-setup.exe");
-    expect(MAC_DOWNLOAD_URL).toBe("https://github.com/siavashkabir/Ai.skteam.ir/releases/download/desktop-latest/sk-team-mac.dmg");
+    expect(WINDOWS_DOWNLOAD_URL).toBe("/downloads/sk-team-setup.exe");
+    expect(MAC_DOWNLOAD_URL).toBe("/downloads/sk-team-mac.dmg");
+    expect(WINDOWS_DOWNLOAD_URL).not.toContain("github.com");
+    expect(MAC_DOWNLOAD_URL).not.toContain("github.com");
     const html = renderToStaticMarkup(<DownloadView language="fa" />);
     expect(html).toContain(WINDOWS_DOWNLOAD_URL);
     expect(html).toContain(MAC_DOWNLOAD_URL);

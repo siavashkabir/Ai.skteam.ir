@@ -6,8 +6,10 @@ import {
   parseActiveLocalModel, safeContextSize, safeSourceBase, selectedContextSize, selectedModelId, type LocalEngine,
 } from "@/lib/localModel";
 import { classifyLoadError, DEFAULT_MODEL_SOURCE, LOCAL_ERROR_FA as LOCAL_ERROR_TEXT, type LocalErrorCode } from "@/lib/localModels";
-import { deleteModel, modelStatus } from "@/lib/modelStore";
+import { deleteModel, firstResumableModel, isResumableStatus, modelStatus } from "@/lib/modelStore";
 import { authenticatedFetch } from "@/lib/api";
+import { onAppResume } from "@/lib/resume";
+import { userTimeZone } from "@/lib/messageTime";
 import { useTypewriter } from "@/lib/useTypewriter";
 import { useSessionState } from "@/lib/persistentState";
 import GithubModelSearch from "./GithubModelSearch";
@@ -78,7 +80,7 @@ const reasonText = (language: Language, reason: string): string => {
 };
 
 /** The local model card: model choice with size and memory, resumable download, clear errors. */
-export default function LocalModelPanel({ language, onUseServer }: { language: Language; onUseServer?: (message: string) => void }) {
+export default function LocalModelPanel({ language, isGuest = false, onUseServer }: { language: Language; isGuest?: boolean; onUseServer?: (message: string) => void }) {
   const t = strings[language];
   const support = detectLocalSupport();
   const [open, setOpen] = useSessionState<boolean>("sk-local-model-open", false);
@@ -108,9 +110,10 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
   // Without it the small model would answer with a fixed generic identity and no owner persona.
   const [persona, setPersona] = useState("");
   useEffect(() => {
+    // Guests have no profile; the local model works without this server call.
+    if (isGuest) { setPersona(""); return; }
     let alive = true;
-    let zone = "UTC";
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { zone = "UTC"; }
+    const zone = userTimeZone(false);
     void authenticatedFetch(`/api/v1/chat/profile?timeZone=${encodeURIComponent(zone)}`)
       .then(response => response.ok ? response.json() : null)
       .then((data: { systemPrompt?: unknown } | null) => {
@@ -118,7 +121,7 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       })
       .catch(() => undefined);
     return () => { alive = false; };
-  }, []);
+  }, [isGuest]);
   const model = models.find(item => item.id === modelId) ?? models[0];
   const reveal = useCallback((_id: string, text: string) => {
     if (!text) return;
@@ -230,14 +233,60 @@ export default function LocalModelPanel({ language, onUseServer }: { language: L
       const failed = caught && typeof caught === "object" && typeof (caught as { modelId?: unknown }).modelId === "string"
         ? String((caught as { modelId?: string }).modelId)
         : targetId;
-      setError(code);
-      setErrorDetail(message);
-      setFailedModelId(failed);
-      setNeedsFallback(true);
+      // Leaving the page or losing the network stops the fetch, not the download: stored chunks stay
+      // and the panel continues from the same place by itself when the page returns.
+      const interrupted = !navigator.onLine || /abort|failed to fetch|network|unreachable|timeout/i.test(message);
+      if (interrupted) {
+        setError(null);
+        setErrorDetail("");
+        setFailedModelId("");
+        setNeedsFallback(false);
+        await refresh(targetId).catch(() => undefined);
+      } else {
+        setError(code);
+        setErrorDetail(message);
+        setFailedModelId(failed);
+        setNeedsFallback(true);
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const engineRef = useRef<LocalEngine | null>(null);
+  engineRef.current = engine;
+  const startRef = useRef(start);
+  startRef.current = start;
+
+  // Auto-resume: on mount and every return to the tab, a half-downloaded model continues without asking.
+  useEffect(() => {
+    if (!detectLocalSupport().supported) return;
+    let cancelled = false;
+    const resume = async () => {
+      if (cancelled || busyRef.current || engineRef.current) return;
+      const current = await modelStatus(modelId).catch(() => null);
+      let target: string | null = isResumableStatus(current) ? modelId : null;
+      if (!target) target = await firstResumableModel(allLocalModels().map(item => item.id));
+      if (!target || cancelled || busyRef.current || engineRef.current) return;
+      if (target !== modelId) {
+        setModelId(target);
+        try { localStorage.setItem(LOCAL_SELECTED_MODEL_KEY, target); } catch { /* private mode */ }
+      }
+      await startRef.current(target);
+    };
+    const timer = window.setTimeout(() => { void resume(); }, 400);
+    const offResume = onAppResume(() => { void resume(); });
+    const onOnline = () => { void resume(); };
+    window.addEventListener("online", onOnline);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      offResume();
+      window.removeEventListener("online", onOnline);
+    };
+  }, [modelId]);
 
   const remove = async () => {
     if (!window.confirm("مدل دانلودشده از این دستگاه حذف شود؟")) return;

@@ -4,7 +4,8 @@ import { requireAdmin } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 import { usageBreakdown } from "./turso";
 import { keyCounts } from "./providerKeys";
-import { healthPercent, routeStatus, worstStatus, type HealthCheck, type CheckStatus } from "./lib/health";
+import { healthPercent, probePath, routeStatus, worstStatus, type HealthCheck, type CheckStatus } from "./lib/health";
+import { usageBreakdownFromSupabase } from "./lib/usageFallback";
 import { canTranscribeModel } from "./lib/voiceModels";
 import { ROUTING_CATEGORIES } from "./lib/categories";
 
@@ -55,7 +56,7 @@ async function probeRoute(app: Hono<AppEnv>, entry: RouteEntry, env: AppEnv["Bin
   const method = entry.method === "ALL" ? "GET" : entry.method;
   const name = `${entry.path}`;
   try {
-    const request = new Request(`https://health.internal${entry.path}`, {
+    const request = new Request(`https://health.internal${probePath(entry.path)}`, {
       method,
       headers: { "content-type": "application/json" },
       ...(method === "GET" || method === "HEAD" ? {} : { body: "{}" }),
@@ -66,7 +67,16 @@ async function probeRoute(app: Hono<AppEnv>, entry: RouteEntry, env: AppEnv["Bin
     );
     const code = response.status;
     if (code === 599) return { name, status: "fail", detail: `پاسخ در ${PROBE_TIMEOUT_MS / 1000} ثانیه نیامد.`, code };
-    const verdict = routeStatus(code, entry);
+    let handledNotFound = false;
+    if (code === 404) {
+      // The global 404 says NOT_FOUND; a route's own 404 (SHARE_NOT_FOUND, ...) means it exists.
+      try {
+        const body = (await response.json()) as { error?: unknown };
+        const error = typeof body?.error === "string" ? body.error : "";
+        handledNotFound = Boolean(error) && error !== "NOT_FOUND" && error !== "ROUTE_NOT_FOUND";
+      } catch { /* empty 404 body is the global not-found answer */ }
+    }
+    const verdict = routeStatus(code, { ...entry, handledNotFound });
     return { name, status: verdict.status, detail: verdict.detail, code };
   } catch (error) {
     return { name, status: "fail", detail: `فراخوانی مسیر خطا داد: ${String((error as Error).message ?? error).slice(0, 100)}` };
@@ -130,10 +140,16 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
       checks.push(billing && !billing.error
         ? { name: "خواندن شماره کارت", status: billing.data?.card_number ? "ok" : "warn", detail: billing.data?.card_number ? "شماره کارت ثبت شده است." : "شماره کارت ثبت نشده؛ عضو پیام «ثبت نشده» می‌بیند." }
         : { name: "خواندن شماره کارت", status: "fail", detail: `خطا: ${String(billing?.error?.message ?? "بدون پاسخ").slice(0, 100)}` });
-      const usage = await withTimeout(usageBreakdown(1), null);
+      const tursoUsage = await withTimeout(usageBreakdown(1), null);
+      const usage = tursoUsage ?? await withTimeout(usageBreakdownFromSupabase(svc, null, 1), null);
       checks.push(usage !== null
-        ? { name: "خواندن خلاصهٔ مصرف", status: "ok", detail: `${usage.length} ردیف مصرف در ۲۴ ساعت گذشته.` }
-        : { name: "خواندن خلاصهٔ مصرف", status: "warn", detail: "Turso وصل نیست؛ صفحهٔ مصرف عدد صفر با دلیل نشان می‌دهد." });
+        ? {
+            name: "خواندن خلاصهٔ مصرف", status: "ok",
+            detail: tursoUsage !== null
+              ? `${usage.length} ردیف مصرف در ۲۴ ساعت گذشته.`
+              : `Turso وصل نیست؛ خلاصهٔ مصرف از Supabase خوانده شد (${usage.length} ردیف).`,
+          }
+        : { name: "خواندن خلاصهٔ مصرف", status: "warn", detail: "Turso وصل نیست و خواندن دادهٔ جایگزین از Supabase هم ناموفق بود؛ صفحهٔ مصرف دلیل را نشان می‌دهد." });
       const catalog = await withTimeout(Promise.resolve(svc.from("ai_model_categories").select("model_id", { head: true, count: "exact" })), null);
       checks.push(catalog && !catalog.error
         ? { name: "خواندن کاتالوگ مدل", status: "ok", detail: `${Number(catalog.count ?? 0)} ردیف در دسته‌بندی مدل‌ها.` }
@@ -225,10 +241,12 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
         withTimeout(Promise.resolve(svc.from("ai_model_categories").select("category", { head: true, count: "exact" }).eq("category", "voice").eq("enabled", true)), null),
         withTimeout(Promise.resolve(svc.from("ai_model_categories").select("category", { head: true, count: "exact" }).eq("category", "chat").eq("enabled", true)), null),
       ]);
-      const usage = await withTimeout(usageBreakdown(1), null);
+      const tursoUsage = await withTimeout(usageBreakdown(1), null);
+      const usage = tursoUsage ?? await withTimeout(usageBreakdownFromSupabase(svc, null, 1), null);
       const today = new Date().toISOString().slice(0, 10);
       const todayRows = (usage ?? []).filter(row => row.day === today);
       const requests = todayRows.reduce((sum, row) => sum + row.requests, 0);
+      const fallbackNote = usage !== null && tursoUsage === null ? " (خوانده‌شده از Supabase؛ Turso وصل نیست)" : "";
       return [
         { name: "تعداد پروفایل‌ها", status: "ok", detail: `${Number(members?.count ?? 0)} پروفایل.` },
         { name: "اعضای فعال", status: "ok", detail: `${Number(active?.count ?? 0)} عضو بدون تعلیق.` },
@@ -236,7 +254,7 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
         { name: "سفارش در انتظار", status: "ok", detail: `${Number(orders?.count ?? 0)} سفارش در انتظار تأیید.` },
         { name: "مدل فعال دستهٔ چت", status: Number(chatModels?.count ?? 0) > 0 ? "ok" : "fail", detail: `${Number(chatModels?.count ?? 0)} مدل.` },
         { name: "مدل فعال دستهٔ صدا", status: Number(voice?.count ?? 0) > 0 ? "ok" : "warn", detail: `${Number(voice?.count ?? 0)} مدل.` },
-        { name: "درخواست امروز", status: usage === null ? "warn" : "ok", detail: usage === null ? "لاگ مصرف وصل نیست." : requests === 0 ? "هنوز مصرفی ثبت نشده است." : `${requests} درخواست، ${todayRows.reduce((sum, row) => sum + row.tokens, 0)} توکن.` },
+        { name: "درخواست امروز", status: usage === null ? "warn" : "ok", detail: usage === null ? "لاگ Turso وصل نیست و دادهٔ جایگزین Supabase هم خوانده نشد." : requests === 0 ? `هنوز مصرفی ثبت نشده است.${fallbackNote}` : `${requests} درخواست، ${todayRows.reduce((sum, row) => sum + row.tokens, 0)} توکن.${fallbackNote}` },
       ];
     })();
 

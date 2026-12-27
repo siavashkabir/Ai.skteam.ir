@@ -12,11 +12,19 @@ import type { Tuning } from "./chatCore";
 // before they answer. 8 s was too short and aborted them while they were still working. The outer
 // router deadline still bounds member requests (20 s) and owner requests (120 s).
 export const DEFAULT_FIRST_BYTE_TIMEOUT_MS = 45_000;
-export const TOTAL_TIMEOUT_MS = 120_000;
+export const TOTAL_TIMEOUT_MS = 300_000;
+/** Owner reasoning models may think for minutes on a long prompt before they write the answer. */
+export const OWNER_FIRST_BYTE_TIMEOUT_MS = 90_000;
+export const OWNER_TOTAL_TIMEOUT_MS = 300_000;
 
 export function resolveFirstByteTimeout(tuning?: Tuning): number {
   const value = Number(tuning?.firstByteTimeoutMs);
   return Number.isFinite(value) && value >= 1_000 ? value : DEFAULT_FIRST_BYTE_TIMEOUT_MS;
+}
+
+export function resolveTotalTimeout(tuning?: Tuning): number {
+  const value = Number(tuning?.totalTimeoutMs);
+  return Number.isFinite(value) && value >= 1_000 ? value : TOTAL_TIMEOUT_MS;
 }
 
 function maxOutputTokens(limit?: number): number {
@@ -36,8 +44,9 @@ export async function callOnce(input: { target: Target; apiKey: string; messages
   const controller = new AbortController();
   const forward = () => controller.abort();
   if (signal.aborted) controller.abort(); else signal.addEventListener("abort", forward, { once: true });
-  let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), resolveFirstByteTimeout(tuning));
-  const totalTimer = setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS);
+  let timedOut = false;
+  let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => { timedOut = true; controller.abort(); }, resolveFirstByteTimeout(tuning));
+  const totalTimer = setTimeout(() => { timedOut = true; controller.abort(); }, resolveTotalTimeout(tuning));
   const wireMessages = messages.map(message => {
     const images = message.images ?? [];
     if (images.length === 0) return { role: message.role, content: message.content };
@@ -107,7 +116,9 @@ export async function callOnce(input: { target: Target; apiKey: string; messages
         else if (event.type === "usage") reported = event.usage;
       }
     } catch {
-      if (!signal.aborted) throw new ChatError(502, "AI_STREAM_FAILED");
+      // A deadline/timeout abort still keeps every streamed byte: the caller saves it as a partial
+      // answer instead of losing a long reasoning answer that was almost complete.
+      if (!signal.aborted && !timedOut) throw new ChatError(502, "AI_STREAM_FAILED");
       aborted = true;
     }
     if (signal.aborted) aborted = true;

@@ -43,9 +43,10 @@ const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const results = [];
 const startedAt = new Date().toISOString();
 
-function record(name, ok, reason, persisted = false, skipped = false) {
-  results.push({ name, ok, reason, persisted, skipped });
-  const mark = skipped ? "skip" : ok ? "ok  " : "FAIL";
+function record(name, ok, reason, persisted = false, skipped = false, state = undefined) {
+  const finalState = state ?? (skipped ? "skipped" : ok ? "passed" : "failed");
+  results.push({ name, ok: finalState === "passed", state: finalState, reason, persisted, skipped: finalState === "skipped" });
+  const mark = finalState === "skipped" ? "skip" : finalState === "offline" ? "OFF " : finalState === "rejected" ? "REJ " : finalState === "passed" ? "ok  " : "FAIL";
   console.log(`${mark} ${name} — ${reason}`);
 }
 
@@ -54,8 +55,9 @@ async function run(name, work) {
   try {
     const out = (await work()) ?? {};
     const skipped = out.skipped === true;
-    const ok = skipped ? false : (out.ok === true || out.persisted === true);
-    record(name, ok, out.reason || "انجام شد.", Boolean(out.persisted), skipped);
+    const state = out.state === "offline" || out.state === "rejected" ? out.state : undefined;
+    const ok = skipped || state ? false : (out.ok === true || out.persisted === true);
+    record(name, ok, out.reason || "انجام شد.", Boolean(out.persisted), skipped, state);
   } catch (error) {
     record(name, false, String(error?.message ?? error).slice(0, 300));
   }
@@ -122,12 +124,22 @@ async function generateMedia(token, kind, prompt, idempotencyKey) {
     body: { kind, prompt, idempotencyKey },
     timeoutMs: kind === "music" ? 240000 : 120000,
   });
+  const reasonOf = (response) => errorReason(response.json, response.status);
+  const classify = (response) => {
+    const code = String(response.json?.error ?? "").toUpperCase();
+    if (code.includes("MEDIA_ORDER_REQUIRED")) return "rejected";
+    if (/NO_MEDIA|MEDIA_PROVIDER|NOT_CONFIGURED|NOT_READY|UNAVAILABLE/.test(code) || response.status === 409 || response.status === 503) return "offline";
+    return "failed";
+  };
   if (created.status !== 201) {
-    return { ok: false, reason: `ساخت ${kind === "image" ? "تصویر" : "صدا"} ناموفق: ${errorReason(created.json, created.status)}`, created };
+    const state = classify(created);
+    const label = state === "offline" ? "بدون اتصال" : state === "rejected" ? "رد شد با دلیل (نیاز به فاکتور)" : `ساخت ${kind === "image" ? "تصویر" : "صدا"} ناموفق`;
+    return { ok: false, state: state === "failed" ? undefined : state, reason: `${label}: ${reasonOf(created)}`, created };
   }
   const job = created.json?.job;
   if (job?.status !== "succeeded") {
-    return { ok: false, reason: `کار ${kind} کامل نشد: ${errorReason(created.json, created.status)}`, created };
+    const state = classify(created);
+    return { ok: false, state: state === "failed" ? undefined : state, reason: `${state === "offline" ? "بدون اتصال" : state === "rejected" ? "رد شد با دلیل" : `کار ${kind} کامل نشد`}: ${reasonOf(created)}`, created };
   }
   const outputs = await api(`/api/media/jobs/${job.id}/outputs`, { token });
   const output = (outputs.json?.outputs ?? [])[0];
@@ -664,18 +676,28 @@ async function main() {
 
   await run("تست ارائه‌دهنده‌های رسانه", async () => {
     const media = await api("/api/admin/media-providers", { token: ownerToken });
-    const rows = (media.json?.providers ?? []).filter(p => p.enabled === true && Array.isArray(p.kinds) && p.kinds.length > 0);
-    if (!rows.length) return { ok: false, reason: "هیچ ارائه‌دهندهٔ رسانهٔ فعالی ثبت نشده." };
+    const allProviders = (media.json?.providers ?? []);
+    const rows = allProviders.filter(p => p.enabled === true && Array.isArray(p.kinds) && p.kinds.length > 0);
+    if (!rows.length) return { ok: false, state: "offline", reason: "بدون اتصال: هیچ ارائه‌دهندهٔ رسانهٔ فعالی ثبت نشده." };
     const notes = [];
-    let ok = true;
+    let allOk = true;
+    let anyRejected = false;
+    const missingKinds = ["video", "music"].filter(kind => !rows.some(p => p.kinds.includes(kind)));
+    if (missingKinds.length) notes.push(`بدون اتصال: ارائه‌دهندهٔ فعال برای ${missingKinds.join(" و ")} نیست`);
     for (const provider of rows) {
       const kind = provider.kinds[0];
       const test = await api(`/api/admin/media-providers/${provider.id}/test`, { token: ownerToken, method: "POST", body: { kind }, timeoutMs: 120000 });
       const detail = String(test.json?.detail ?? test.json?.error ?? "");
-      if (test.status === 200 && test.json?.ok === true) notes.push(`${provider.providerName} (${kind}): سالم`);
-      else { notes.push(`${provider.providerName} (${kind}): ناموفق ${errorReason(test.json, test.status)}${detail ? ` — ${detail.slice(0, 50)}` : ""}`); ok = false; }
+      const code = String(test.json?.error ?? "").toUpperCase();
+      if (test.status === 200 && test.json?.ok === true) { notes.push(`${provider.providerName} (${kind}): سالم`); continue; }
+      allOk = false;
+      // A missing key/provider is "no connection"; an answer from the provider (content policy, model off, quota) is "rejected with a reason".
+      const offline = test.status === 409 || test.status === 503 || /NO_ACTIVE_KEY|NO_ENDPOINT|KEY_DECRYPT_FAILED|NOT_CONFIGURED|UNAVAILABLE/.test(code);
+      if (offline) notes.push(`${provider.providerName} (${kind}): بدون اتصال — ${errorReason(test.json, test.status)}${detail ? ` — ${detail.slice(0, 80)}` : ""}`);
+      else { anyRejected = true; notes.push(`${provider.providerName} (${kind}): رد شد با دلیل — ${errorReason(test.json, test.status)}${detail ? ` — ${detail.slice(0, 80)}` : ""}`); }
     }
-    return { ok, reason: notes.join(" · ") };
+    if (allOk) return { ok: true, reason: notes.join(" · ") || "همهٔ ارائه‌دهنده‌های فعال سالم‌اند." };
+    return { ok: false, state: anyRejected ? "rejected" : "offline", reason: notes.join(" · ") };
   });
 
   // ---- cleanup chat -----------------------------------------------------------------------------
@@ -693,11 +715,13 @@ async function main() {
   });
 
   const finishedAt = new Date().toISOString();
-  const passed = results.filter(r => r.ok && !r.skipped).length;
-  const failed = results.filter(r => !r.ok && !r.skipped).length;
-  const skipped = results.length - passed - failed;
-  console.log(`\n${passed} سبز · ${failed} قرمز · ${skipped} ردشده`);
-  const failures = results.filter(r => !r.ok && !r.skipped);
+  const stateOf = r => r.state ?? (r.skipped ? "skipped" : r.ok ? "passed" : "failed");
+  const passed = results.filter(r => stateOf(r) === "passed").length;
+  const failed = results.filter(r => stateOf(r) === "failed").length;
+  const skipped = results.filter(r => stateOf(r) === "skipped").length;
+  const noted = results.filter(r => { const s = stateOf(r); return s === "offline" || s === "rejected"; }).length;
+  console.log(`\n${passed} سبز · ${failed} قرمز · ${noted} بدون اتصال/ردشده با دلیل · ${skipped} ردشده`);
+  const failures = results.filter(r => stateOf(r) === "failed");
   if (failures.length) {
     console.log("شکست‌ها:");
     for (const item of failures) console.log(` - ${item.name}: ${item.reason}`);

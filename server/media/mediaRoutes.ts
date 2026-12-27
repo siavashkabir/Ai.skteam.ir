@@ -61,12 +61,13 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
   });
   // Real media health: one small image and one small video request. Green only when a file returns.
   app.get("/api/health/media", async (c) => {
+    // Admin only, even when a cached report exists: a member or guest must never read it.
+    await requireAdmin(c);
     const force = c.req.query("force") === "1";
     if (!force) {
       const cached = await readMediaHealthCache();
       if (cached) return c.json(cached);
     }
-    await requireAdmin(c);
     const svc = serviceClient();
     if (!svc) return c.json({ state: "error", detailFa: "سرور رسانه تنظیم نشده است.", kinds: [] }, 503);
     const kinds = await checkMediaHealth(svc);

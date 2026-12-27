@@ -111,7 +111,8 @@ describe("refresh logo and centering", () => {
     expect(htmlShell).toContain("boot-splash");
     expect(htmlShell).toContain('/skteam-ring.png');
     expect(htmlShell).toContain("boot-glow");
-    expect(htmlShell).toContain("rgba(34,211,238,.55)");
+    expect(htmlShell).toContain("object-fit: contain");
+    expect(htmlShell).toContain("justify-content: center");
   });
 
   it("self-hosts Vazirmatn and never leaves the boot splash without a retry", () => {
@@ -123,11 +124,15 @@ describe("refresh logo and centering", () => {
     expect(css).toContain("font-display: swap");
     expect(css).toContain("/fonts/Vazirmatn-arabic.woff2");
     expect(css).toContain("/fonts/Vazirmatn-latin-ext.woff2");
-    expect(htmlShell).toContain("اتصال کند است، دوباره تلاش کن");
+    // The invented slow message is gone; only real errors show on the splash.
+    expect(htmlShell).not.toContain("اتصال کند است، دوباره تلاش کن");
+    expect(htmlShell).not.toContain("setTimeout(slow, 6000)");
     expect(htmlShell).toContain("تلاش دوباره");
     expect(htmlShell).toContain("boot-splash-retry");
-    expect(htmlShell).toContain("__skBootTimer");
-    expect(htmlShell).toContain("setTimeout(slow, 6000)");
+    expect(htmlShell).toContain("boot-splash-status");
+    expect(htmlShell).toContain("__skBootStage");
+    expect(htmlShell).toContain("__skBootFail");
+    expect(htmlShell).toContain("خطا در بارگذاری پنل");
     expect(htmlShell).toContain("<noscript>");
     expect(htmlShell).toContain("جاوااسکریپت را در مرورگر فعال کنید");
     const app = src("../App.tsx");

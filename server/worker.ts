@@ -48,6 +48,7 @@ import { registerSearchRoutes } from "./searchRoutes";
 import { registerSessionRoutes } from "./sessionRoutes";
 import { registerBackupRoutes } from "./backupRoutes";
 import { registerShareRoutes } from "./shareRoutes";
+import { registerDownloadRoutes } from "./downloadRoutes";
 import { registerMemoryRoutes } from "./memoryRoutes";
 import { registerSocialRoutes } from "./social/routes";
 import { runSocialScheduler } from "./social/service";
@@ -161,6 +162,7 @@ registerSearchRoutes(app);
 registerSessionRoutes(app);
 registerBackupRoutes(app);
 registerShareRoutes(app);
+registerDownloadRoutes(app);
 registerMemoryRoutes(app);
 registerSocialRoutes(app);
 // Registered last so it can see every route above it.

@@ -235,9 +235,17 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
       svc.from("support_ticket_messages").select("id,author_kind,author_id,body,created_at").eq("ticket_id", id).order("created_at", { ascending: true }).limit(500),
       svc.from("profiles").select("id,display_name").eq("id", ticket.owner_id).maybeSingle(),
     ]);
+    // The first message is stored on the ticket row itself; older tickets have no member row in
+    // support_ticket_messages. Without this the thread opens empty even when the ticket has text.
+    const base = messages ?? [];
+    const originalBody = typeof ticket.body === "string" ? ticket.body.trim() : "";
+    const hasOriginal = originalBody.length > 0 && base.some(row => row.author_kind === "member" && String(row.body ?? "").trim() === originalBody);
+    const thread = originalBody && !hasOriginal
+      ? [{ id: `ticket:${ticket.id}`, author_kind: "member", author_id: ticket.owner_id, body: ticket.body, created_at: ticket.created_at }, ...base]
+      : base;
     return c.json({
       ticket: { ...ticket, member_name: member?.display_name ?? null },
-      messages: messages ?? [],
+      messages: thread,
     });
   });
 
@@ -299,7 +307,13 @@ export function registerAdminConsoleRoutes(app: Hono<AppEnv>): void {
       .eq("ticket_id", id)
       .order("created_at", { ascending: true })
       .limit(500);
-    return c.json({ ticket, messages: messages ?? [] });
+    const base = messages ?? [];
+    const originalBody = typeof ticket.body === "string" ? ticket.body.trim() : "";
+    const hasOriginal = originalBody.length > 0 && base.some(row => row.author_kind === "member" && String(row.body ?? "").trim() === originalBody);
+    const thread = originalBody && !hasOriginal
+      ? [{ id: `ticket:${ticket.id}`, author_kind: "member", body: ticket.body, created_at: ticket.created_at }, ...base]
+      : base;
+    return c.json({ ticket, messages: thread });
   });
 
   app.post("/api/support/tickets/:id/messages", async c => {

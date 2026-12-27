@@ -22,6 +22,36 @@ export function browserTimeZone(): string {
   }
 }
 
+export const USER_TIMEZONE_KEY = "sk-timezone";
+
+/** A zone the user picked in settings; null when nothing valid is stored. */
+export function storedTimeZone(): string | null {
+  try {
+    const value = localStorage.getItem(USER_TIMEZONE_KEY) ?? localStorage.getItem("sk-user-timezone");
+    return usableZone(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The time zone used for every chat clock and prompt. A saved choice wins; otherwise the browser
+ * zone is used. The owner account defaults to Tehran when the browser reports another region.
+ */
+export function userTimeZone(ownerDefault = false): string {
+  return storedTimeZone() ?? (ownerDefault ? "Asia/Tehran" : browserTimeZone());
+}
+
+/** Short list offered in settings; any other valid zone can still be stored directly. */
+export const TIMEZONE_CHOICES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "Asia/Tehran", label: "تهران" },
+  { value: "UTC", label: "UTC" },
+  { value: "Europe/Istanbul", label: "استانبول" },
+  { value: "Europe/Berlin", label: "برلین" },
+  { value: "Asia/Dubai", label: "دبی" },
+  { value: "America/New_York", label: "نیویورک" },
+];
+
 /** A short region name: "Asia/Tehran" -> "Tehran", "America/New_York" -> "New York". */
 export function zoneName(timeZone: string): string {
   const zone = usableZone(timeZone) ? timeZone : "UTC";

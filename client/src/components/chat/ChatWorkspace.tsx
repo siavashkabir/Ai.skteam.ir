@@ -22,7 +22,7 @@ import { chatRoleOf, readChatDraft, saveChatDraft } from "@/lib/scrollMemory";
 import { onAppResume } from "@/lib/resume";
 import { asciiBlock, looksLikeAsciiArt } from "@/lib/asciiArt";
 import { readSideScroll, saveSideScroll } from "@/lib/sideScroll";
-import { browserTimeZone, formatMessageTime } from "@/lib/messageTime";
+import { formatMessageTime, userTimeZone } from "@/lib/messageTime";
 
 // Markdown, code highlighting and math are large; load them only when a message needs rendering.
 const Streamdown = lazy(() => import("streamdown").then(module => ({ default: module.Streamdown })));
@@ -137,6 +137,7 @@ const CHAT_ERROR_FA: Record<string, string> = {
   BROKEN_ANSWER: "پاسخ خراب و ناخوانا آمد؛ ذخیره نشد و اعتبار کم نشد. دوباره تلاش کن.",
   STREAM_INCOMPLETE: "پاسخ کامل نشد و ذخیره نشد. دوباره تلاش کن.",
   STREAM_TIMEOUT: "پاسخ دیر شد و اتصال بسته شد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
+  AI_TIMEOUT: "پاسخ مدل طول کشید و مهلت تمام شد؛ اگر ذخیره شده باشد همین‌جا نمایش داده می‌شود، وگرنه دوباره تلاش کن.",
   AI_STREAM_FAILED: "پاسخ مدل وسط کار قطع شد و کامل نشد؛ چیزی ذخیره نشد. دوباره تلاش کن.",
   AI_ALL_PROVIDERS_FAILED: "هیچ مدلی پاسخ کامل نداد؛ چیزی ذخیره نشد و اعتبار کم نشد. کمی بعد دوباره تلاش کن.",
   AI_NO_KEY_AVAILABLE: "هیچ مدلی الان در دسترس نیست. کمی بعد دوباره تلاش کن.",
@@ -159,7 +160,13 @@ const CHAT_ERROR_FA: Record<string, string> = {
 
 export default function ChatWorkspace({ language, isAdmin = false, isOwner = false, isGuest = false, category = "chat" }: { language: Language; isAdmin?: boolean; isOwner?: boolean; isGuest?: boolean; category?: "chat" | "coding" }) {
   const t = useCallback((key: string) => strings[language][key] ?? strings.fa[key] ?? key, [language]);
-  const timeZone = useMemo(() => browserTimeZone(), []);
+  const [timeZone, setTimeZone] = useState(() => userTimeZone(isOwner));
+  useEffect(() => {
+    const sync = () => setTimeZone(userTimeZone(isOwner));
+    window.addEventListener("sk-timezone-changed", sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener("sk-timezone-changed", sync); window.removeEventListener("storage", sync); };
+  }, [isOwner]);
   const [guestRemaining, setGuestRemaining] = useState<number | null>(null);
   const [guestExhausted, setGuestExhausted] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -363,12 +370,14 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
   useEffect(() => { void loadBalance(); }, [loadBalance]);
 
   useEffect(() => {
+    // Guests have no account endpoints: do not call voice/status at all.
+    if (isGuest) { setVoiceReady(false); return; }
     void authenticatedFetch("/api/v1/voice/status").then(async response => {
       if (!response.ok) return;
       const payload = (await response.json()) as { ready?: boolean };
       setVoiceReady(payload.ready === true);
     }).catch(() => undefined);
-  }, []);
+  }, [isGuest]);
   // Opening a conversation restores its saved place; new text follows only while the reader is at the end.
   useEffect(() => {
     const box = scrollRef.current;
@@ -545,6 +554,36 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     let finalMessageId: string | null = null;
     let finalCreatedAt: string | null = null;
     const streamingId = `a-${Date.now()}`;
+    let streamErrorCode: string | null = null;
+    const NON_RECOVERABLE = new Set(["GUEST_CREDIT_EXHAUSTED", "GUEST_IP_LIMIT", "INSUFFICIENT_CREDITS", "RATE_LIMITED", "DAILY_MESSAGE_LIMIT", "DAILY_TOKEN_LIMIT", "SESSION_REVOKED", "ACCOUNT_SUSPENDED", "UNAUTHORIZED", "INVALID_MESSAGE", "MODEL_CANNOT_READ_IMAGE"]);
+    // A long answer may already be saved on the server even when the stream closed with an error.
+    // Read the stored turn back before telling the user that nothing was saved.
+    const recoverSaved = async (code: string): Promise<boolean> => {
+      if (isGuest || NON_RECOVERABLE.has(code) || !activeIdRef.current || !navigator.onLine) return false;
+      if (!["STREAM_INCOMPLETE", "AI_STREAM_FAILED", "AI_TIMEOUT", "STREAM_TIMEOUT"].includes(code)) return false;
+      await new Promise(resolve => window.setTimeout(resolve, 2500));
+      try {
+        const response = await authenticatedFetch(`/api/v1/conversations/${activeIdRef.current}/messages?limit=10`);
+        if (!response.ok) return false;
+        const payload = (await response.json()) as { messages: Array<{ id: string; actor: string; body: string; created_at?: string; metadata?: { partial?: boolean } | null }> };
+        const rows = payload.messages.filter(m => m.actor === "member" || m.actor === "assistant");
+        const last = rows[rows.length - 1];
+        if (!last || last.actor !== "assistant" || !last.body.trim()) return false;
+        const savedAt = Date.parse(last.created_at ?? "");
+        if (!Number.isFinite(savedAt) || Date.now() - savedAt > 15 * 60 * 1000) return false;
+        clearTyping();
+        setMessages(repairEmptyAnswers(rows.map(m => ({
+          id: m.id,
+          role: m.actor === "member" ? "user" as const : "assistant" as const,
+          text: m.body,
+          createdAt: m.created_at,
+          partial: m.metadata?.partial === true,
+        }))));
+        return true;
+      } catch {
+        return false;
+      }
+    };
     clearTyping();
     setSending(true);
     setMessages(current => [...current, { id: streamingId, role: "assistant", text: "", createdAt: new Date().toISOString() }]);
@@ -574,7 +613,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
               setGuestExhausted(true);
               setGuestRemaining(0);
             }
-            setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(event.error) }));
+            streamErrorCode = event.error;
           }
         },
       });
@@ -582,6 +621,13 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
       if (finished) {
         await waitTyping();
         setMessages(current => finishStream(current, streamingId, { messageId: finalMessageId, createdAt: finalCreatedAt }));
+      } else if (!answered) {
+        const recovered = streamErrorCode ? await recoverSaved(streamErrorCode) : false;
+        if (recovered) {
+          answered = true;
+        } else if (streamErrorCode) {
+          setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(streamErrorCode!) }));
+        }
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -595,7 +641,11 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
           setGuestExhausted(true);
           setGuestRemaining(0);
         }
-        setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(code) }));
+        if (await recoverSaved(code)) {
+          answered = true;
+        } else {
+          setMessages(current => finishStream(current, streamingId, { failed: true, errorText: errorText(code) }));
+        }
       }
     } finally {
       abortRef.current = null;
@@ -936,7 +986,7 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
         </div>
 
         <div className="skc-composer-wrap">
-          <LocalModelPanel language={language} onUseServer={message => { setLocalNotice(message); setNotice(null); setRetryAction(null); textareaRef.current?.focus(); }} />
+          <LocalModelPanel language={language} isGuest={isGuest} onUseServer={message => { setLocalNotice(message); setNotice(null); setRetryAction(null); textareaRef.current?.focus(); }} />
           {localNotice && (
             <div className="skc-notice" role="status">
               <span dir="auto">{localNotice}</span>

@@ -71,6 +71,7 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     const [catalog, usageResponse, musicResponse] = await Promise.all([
@@ -133,6 +134,13 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
         || (model.providerName ?? "").toLowerCase().includes(term);
     });
   }, [models, filter, price, search]);
+
+  // Large catalogs render one short page at a time so the tab stays light and responsive.
+  const PAGE_SIZE = 40;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useEffect(() => { setPage(1); }, [search, filter, price]);
 
   return (
     <div className="admin-grid single-wide">
@@ -212,7 +220,7 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
         </div>
 
         <div className="catalog-table" role="table" aria-label={text("کاتالوگ مدل‌ها", "Model catalog", "Model kataloğu")} ref={catalogScrollRef}>
-          {filtered.map(model => (
+          {paged.map(model => (
             <div className="catalog-row" role="row" key={model.id}>
               <div className="catalog-row-main">
                 <strong>{model.catalogKey}</strong>
@@ -300,6 +308,13 @@ export default function ModelCatalogPanel({ language = "fa" }: { language?: Lang
           ))}
           {filtered.length === 0 && <div className="catalog-empty">{text("مدلی با این فیلتر پیدا نشد.", "No model matches this filter.", "Bu filtreye uyan model yok.")}</div>}
         </div>
+        {filtered.length > PAGE_SIZE && (
+          <div className="catalog-pager">
+            <button className="sk-ghost catalog-btn" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage <= 1}>{text("قبلی", "Previous", "Önceki")}</button>
+            <span>{currentPage} / {pageCount} · {filtered.length.toLocaleString("fa-IR")} {text("مدل", "models", "model")}</span>
+            <button className="sk-ghost catalog-btn" onClick={() => setPage(Math.min(pageCount, currentPage + 1))} disabled={currentPage >= pageCount}>{text("بعدی", "Next", "Sonraki")}</button>
+          </div>
+        )}
       </div>
 
       <OrderEditor models={models} language={language} busy={busy !== null} setBusy={setBusy} setNotice={setNotice} setError={setError} reload={load} />
