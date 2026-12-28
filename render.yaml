@@ -1,0 +1,42 @@
+# Render Blueprint: free Node backup service for Ai.skteam.ir.
+# Cloudflare Workers stays the main deployment. This service runs the same Hono app on Node and
+# serves the Vite build from dist/public. Secrets are not stored here; Render asks for them.
+services:
+  - type: web
+    name: ai-skteam-backup
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev --no-audit --no-fund && npm run build:render
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SK_PROVIDER_ENCRYPTION_KEY
+        sync: false
+      - key: SK_REQUIRE_ADMIN_MFA
+        sync: false
+      - key: SK_MAX_OUTPUT_TOKENS
+        sync: false
+      - key: OWNER_EMAIL
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false

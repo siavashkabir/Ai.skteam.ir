@@ -20,7 +20,11 @@ export const requireUser = requireMember;
 
 /** Cloudflare sets this header itself; a client cannot forge it when traffic goes through Cloudflare. */
 export function clientIp(c: Context): string {
-  return c.req.header("cf-connecting-ip") ?? "local";
+  const cf = c.req.header("cf-connecting-ip");
+  if (cf) return cf;
+  // On the Node backup (Render) Cloudflare's header is absent; Render sets X-Forwarded-For.
+  const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwarded || "local";
 }
 
 /** Counts one attempt; throws 429 with `Retry-After` when the caller is over the limit. */

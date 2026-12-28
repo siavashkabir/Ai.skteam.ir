@@ -39,6 +39,8 @@ export interface Env {
   VAPID_SUBJECT?: string;
   /** Workers AI binding. No key needed: the model runs inside the account. */
   AI?: { run: (model: string, input: unknown) => Promise<unknown> };
+  /** Base URL of the Render backup service. Empty disables the watchdog cron. */
+  RENDER_BACKUP_URL?: string;
 }
 
 /** Filled once per isolate by the worker entry; values never change between requests. */

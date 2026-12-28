@@ -12,7 +12,7 @@ not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/downloads/*"]
 
 [triggers]
-crons = ["*/5 * * * *", "*/1 * * * *"]
+crons = ["*/5 * * * *", "*/1 * * * *", "*/10 * * * *"]
 
 [observability]
 enabled = true
@@ -30,6 +30,8 @@ OWNER_EMAIL = "sk.team.it@gmail.com"
 VAPID_PUBLIC_KEY = "BJfNeVu_2yWi-XW2PNf6FEcIg5fHRnDztR6V9mrZ4WNjRTB7UPSBQGcGvleFfhbqfGYkf8jGvCNBv601lkrl1xw"
 VAPID_SUBJECT = "mailto:siavashkabir.sk@gmail.com"
 TURSO_DATABASE_URL = ""
+# آدرس سرویس پشتیبان Render (مثلاً https://ai-backup.onrender.com). خالی باشد، واچ‌داگ کاری نمی‌کند.
+RENDER_BACKUP_URL = ""
 
 [ai]
 binding = "AI"
