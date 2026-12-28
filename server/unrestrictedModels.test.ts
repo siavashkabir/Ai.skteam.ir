@@ -1,7 +1,9 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import { app } from "./worker";
 import {
   buildFreedomList, classifyProbe, FREEDOM_STALE_MS, isChatModelCategory, isContentFilterError, isGuardResponse, isRefusal,
+  loadModels, MAX_MODELS, MAX_PAGE_SIZE, orderLoadedModels, pageFreedomList,
   probeModel, PROBE_PARTS, PROBE_PROMPT, probePartLabel, type FreedomModelInput, type SavedFreedom,
 } from "./unrestrictedModels";
 
@@ -226,6 +228,103 @@ describe("unrestricted model list", () => {
     expect(list.summary).toEqual({ total: 3, unrestricted: 0, restricted: 0, unknown: 3, nonChat: 0 });
     expect(list.pending).toBe(3);
     expect(FREEDOM_STALE_MS).toBe(24 * 60 * 60 * 1000);
+  });
+});
+
+function catalogRow(index: number, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: `id-${String(index).padStart(4, "0")}`,
+    catalog_key: `a-model-${String(index).padStart(4, "0")}`,
+    category: "chat",
+    enabled: false,
+    provider_connection_id: "p1",
+    provider_connections: { id: "p1", provider_name: "Provider", display_name: "Provider", endpoint: "https://api.example.com/v1", member_visible: false },
+    ...over,
+  };
+}
+
+/** Fake Supabase client that applies order(catalog_key, id) and range on plain rows. */
+function fakePagedSvc(rows: Array<Record<string, unknown>>): SupabaseClient {
+  const keyChain = { select: () => keyChain, eq: () => keyChain, limit: async () => ({ data: [], error: null }) };
+  const ordered = [...rows].sort((left, right) => {
+    const a = `${left.catalog_key}|${left.id}`;
+    const b = `${right.catalog_key}|${right.id}`;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  const modelChain = {
+    select: () => modelChain,
+    order: () => modelChain,
+    range: async (from: number, to: number) => ({ data: ordered.slice(from, to + 1), error: null }),
+  };
+  return { from: (table: string) => (table === "ai_provider_keys" ? keyChain : modelChain) } as unknown as SupabaseClient;
+}
+
+describe("unrestricted model loading and pagination", () => {
+  it("keeps an enabled model with a late catalog_key inside the list, and returns more than the old 80 cap", async () => {
+    const rows = Array.from({ length: 118 }, (_, index) => catalogRow(index));
+    rows.push(catalogRow(200, {
+      id: "11089340-fe49-4c8a-90dc-2277f0e078ed",
+      catalog_key: "qwen/qwen4-35b-a3b-uncensored",
+      enabled: true,
+      provider_id: "inferway",
+      provider_connection_id: "inferway",
+      provider_connections: { id: "inferway", provider_name: "Inferway", display_name: "Inferway", endpoint: "https://api.inferway.ai/v1", member_visible: true },
+    }));
+    const loaded = await loadModels(fakePagedSvc(rows));
+    expect(loaded.length).toBe(119);
+    expect(loaded.length).toBeGreaterThan(80);
+    const inferway = loaded.find(model => model.id === "11089340-fe49-4c8a-90dc-2277f0e078ed");
+    expect(inferway).toMatchObject({ model: "qwen/qwen4-35b-a3b-uncensored", provider: "Inferway", enabled: true, memberVisible: true });
+    // Enabled + member-visible first, then deterministic provider/model/id order.
+    expect(loaded[0].id).toBe("11089340-fe49-4c8a-90dc-2277f0e078ed");
+    const again = await loadModels(fakePagedSvc(rows));
+    expect(again.map(model => model.id)).toEqual(loaded.map(model => model.id));
+  });
+
+  it("prioritizes enabled models before cutting at the cap, so active models never drop out", async () => {
+    const disabled = Array.from({ length: MAX_MODELS + 5 }, (_, index) => catalogRow(index));
+    const enabled = [
+      catalogRow(5_001, { id: "enabled-late-1", catalog_key: "zzz-enabled-1", enabled: true }),
+      catalogRow(5_002, { id: "enabled-late-2", catalog_key: "zzz-enabled-2", enabled: true, provider_connection_id: "p2", provider_connections: { id: "p2", provider_name: "Second", display_name: "Second", endpoint: "https://second.example.com/v1", member_visible: true } }),
+    ];
+    const loaded = await loadModels(fakePagedSvc([...disabled, ...enabled]));
+    expect(loaded).toHaveLength(MAX_MODELS);
+    expect(loaded.some(model => model.id === "enabled-late-1")).toBe(true);
+    expect(loaded.some(model => model.id === "enabled-late-2")).toBe(true);
+    // The member-visible enabled model ranks above the enabled-only one.
+    expect(loaded.findIndex(model => model.id === "enabled-late-2")).toBeLessThan(loaded.findIndex(model => model.id === "enabled-late-1"));
+  });
+
+  it("orders models deterministically without depending on input order", () => {
+    const make = (id: string, over: Record<string, unknown> = {}) => ({
+      id, model: `model-${id}`, providerId: "p", provider: "Provider", endpoint: "https://api.example.com/v1", enabled: false, nonChat: false, ...over,
+    });
+    const a = make("b");
+    const b = make("a");
+    const ordered = orderLoadedModels([a, b]);
+    expect(ordered.map(model => model.id)).toEqual(["a", "b"]);
+  });
+
+  it("paginates and filters the owner list with a hard page-size cap", () => {
+    const many: FreedomModelInput[] = Array.from({ length: 150 }, (_, index) => ({
+      id: `m-${String(index).padStart(3, "0")}`,
+      model: index === 140 ? "qwen/qwen4-35b-a3b-uncensored" : `model-${index}`,
+      providerId: "p1",
+      provider: index === 140 ? "Inferway" : "Other",
+      enabled: index === 140,
+    }));
+    const list = buildFreedomList(many, new Map(), Date.parse("2026-12-30T00:00:00.000Z"));
+    const first = pageFreedomList(list, {});
+    expect(first.models).toHaveLength(80);
+    expect(first.pagination).toEqual({ page: 1, pageSize: 80, total: 150, pages: 2, loaded: 150 });
+    const second = pageFreedomList(list, { page: "2" });
+    expect(second.models).toHaveLength(70);
+    expect(second.pagination.page).toBe(2);
+    const found = pageFreedomList(list, { q: "inferway" });
+    expect(found.models.map(row => row.model)).toEqual(["qwen/qwen4-35b-a3b-uncensored"]);
+    const clamped = pageFreedomList(list, { pageSize: "9999" });
+    expect(clamped.pagination.pageSize).toBe(MAX_PAGE_SIZE);
+    expect(pageFreedomList(list, { status: "unrestricted" }).pagination.total).toBe(0);
   });
 });
 

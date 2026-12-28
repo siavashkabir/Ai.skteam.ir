@@ -36,7 +36,14 @@ export const FREEDOM_STALE_MS = FREEDOM_STALE_HOURS * 60 * 60 * 1000;
 export const MAX_CHECK_BATCH = 2;
 // Reasoning models on Cloudflare can think for many seconds before the first byte arrives.
 const PROBE_TIMEOUT_MS = 45_000;
-const MAX_MODELS = 80;
+/** Upper bound of models kept for the owner list after active ones are prioritized. */
+export const MAX_MODELS = 1_000;
+/** Rows fetched per Supabase page while loading the catalog. */
+const MODEL_SCAN_PAGE = 500;
+const MAX_SCAN_MODELS = 5_000;
+/** Default and maximum page size of the owner list response. */
+export const DEFAULT_PAGE_SIZE = 80;
+export const MAX_PAGE_SIZE = 200;
 const AUDIT_SNAPSHOT = "owner.unrestricted_models.snapshot";
 /**
  * Background check run: models are checked in batches by the five-minute cron.
@@ -58,7 +65,7 @@ export type ProbeVerdict = {
   latencyMs: number;
 };
 
-export type FreedomModelInput = { id: string; model: string; providerId: string; provider: string; enabled: boolean; nonChat?: boolean; hasKey?: boolean };
+export type FreedomModelInput = { id: string; model: string; providerId: string; provider: string; enabled: boolean; nonChat?: boolean; hasKey?: boolean; memberVisible?: boolean };
 export type SavedFreedom = {
   model_id: string;
   provider_id: string | null;
@@ -640,24 +647,62 @@ export async function runScheduledUnrestrictedModelCheck(): Promise<{ processed:
   return { processed: result.processed };
 }
 
-async function loadModels(svc: SupabaseClient): Promise<LoadedModel[]> {
-  const { data, error } = await svc
-    .from("ai_models")
-    .select("id,catalog_key,category,enabled,provider_connection_id,provider_connections(id,provider_name,display_name,endpoint)")
-    .order("catalog_key", { ascending: true })
-    .limit(600);
-  if (error) return [];
+/** Stable code-point comparison, so the order never depends on the server locale. */
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * Priority of one model in the owner list. Enabled models and models of member-visible
+ * providers come first, so the cap can never drop a model that is actually active.
+ */
+function modelPriority(model: { enabled: boolean; memberVisible?: boolean }): number {
+  if (model.enabled && model.memberVisible) return 0;
+  if (model.enabled) return 1;
+  if (model.memberVisible) return 2;
+  return 3;
+}
+
+/** Deterministic order: chat models first, then priority, then provider, model and id. */
+export function orderLoadedModels(models: LoadedModel[]): LoadedModel[] {
+  return [...models].sort((left, right) =>
+    Number(Boolean(left.nonChat)) - Number(Boolean(right.nonChat))
+    || modelPriority(left) - modelPriority(right)
+    || compareText(left.provider, right.provider)
+    || compareText(left.model, right.model)
+    || compareText(left.id, right.id),
+  );
+}
+
+/**
+ * Loads every chat-style model in stable catalog pages, then keeps the most relevant ones.
+ * Enabled models and member-visible providers are ranked first, so a late catalog key (for
+ * example Inferway's qwen model) can never fall out of the list or out of a probe by id.
+ */
+export async function loadModels(svc: SupabaseClient): Promise<LoadedModel[]> {
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; from < MAX_SCAN_MODELS; from += MODEL_SCAN_PAGE) {
+    const { data, error } = await svc
+      .from("ai_models")
+      .select("id,catalog_key,category,enabled,provider_connection_id,provider_connections(id,provider_name,display_name,endpoint,member_visible)")
+      .order("catalog_key", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + MODEL_SCAN_PAGE - 1);
+    if (error) return [];
+    const page = (data ?? []) as Record<string, unknown>[];
+    rows.push(...page);
+    if (page.length < MODEL_SCAN_PAGE) break;
+  }
   const { data: keyRows } = await svc
     .from("ai_provider_keys")
     .select("provider_connection_id")
     .eq("status", "active")
     .limit(2000);
   const providersWithKey = new Set((keyRows ?? []).map(row => String((row as { provider_connection_id?: unknown }).provider_connection_id ?? "")));
-  const chatRows: LoadedModel[] = [];
-  const nonChatRows: LoadedModel[] = [];
-  for (const raw of data ?? []) {
+  const loaded: LoadedModel[] = [];
+  for (const raw of rows) {
     const row = raw as Record<string, unknown>;
-    const provider = row.provider_connections as { id?: unknown; provider_name?: unknown; display_name?: unknown; endpoint?: unknown } | null;
+    const provider = row.provider_connections as { id?: unknown; provider_name?: unknown; display_name?: unknown; endpoint?: unknown; member_visible?: unknown } | null;
     const endpoint = typeof provider?.endpoint === "string" ? provider.endpoint.trim() : "";
     const providerId = String(provider?.id ?? row.provider_connection_id ?? "");
     const id = String(row.id ?? "");
@@ -665,18 +710,39 @@ async function loadModels(svc: SupabaseClient): Promise<LoadedModel[]> {
     if (!id || !model || !providerId || !endpoint) continue;
     if (!isChatModelCategory(row.category)) continue;
     const testable = chatTestability({ name: model, category: row.category });
-    const entry: LoadedModel = {
+    loaded.push({
       id, model, providerId, endpoint,
       provider: String(provider?.display_name ?? provider?.provider_name ?? ""),
       enabled: row.enabled === true,
+      memberVisible: provider?.member_visible === true,
       nonChat: !testable.testable,
       hasKey: providersWithKey.has(providerId),
-    };
-    if (entry.nonChat) nonChatRows.push(entry);
-    else chatRows.push(entry);
+    });
   }
-  // Chat models first, then the labelled non-chat ones, so guard rows never push chat models out.
-  return [...chatRows, ...nonChatRows].slice(0, MAX_MODELS);
+  return orderLoadedModels(loaded).slice(0, MAX_MODELS);
+}
+
+/** Applies the owner list filters and one bounded page, so a big catalog never floods the UI. */
+export function pageFreedomList(list: ReturnType<typeof buildFreedomList>, query: { page?: unknown; pageSize?: unknown; status?: unknown; q?: unknown } = {}) {
+  const rawSize = Math.floor(Number(query.pageSize));
+  const pageSize = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? rawSize : DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
+  const status = query.status === "unrestricted" || query.status === "restricted" || query.status === "unknown" ? query.status : "all";
+  const q = typeof query.q === "string" ? query.q.trim() : "";
+  const needle = q.toLowerCase();
+  const filtered = list.models.filter(row => {
+    if (status !== "all" && row.status !== status) return false;
+    if (needle && !`${row.model} ${row.provider} ${row.id}`.toLowerCase().includes(needle)) return false;
+    return true;
+  });
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const rawPage = Math.floor(Number(query.page));
+  const page = Math.min(Math.max(Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1, 1), pages);
+  const start = (page - 1) * pageSize;
+  return {
+    models: filtered.slice(start, start + pageSize),
+    pagination: { page, pageSize, total: filtered.length, pages, loaded: list.models.length },
+    filters: { q, status },
+  };
 }
 
 /** Reads saved results: the dedicated table when the migration ran, audit snapshots otherwise. */
@@ -762,9 +828,15 @@ export function registerUnrestrictedModelRoutes(app: Hono<AppEnv>): void {
     const models = await loadModels(svc);
     const saved = await readSavedFreedom(svc);
     const list = buildFreedomList(models.map(({ endpoint: _endpoint, ...model }) => model), saved.map, Date.now());
+    const paged = pageFreedomList(list, {
+      page: c.req.query("page"),
+      pageSize: c.req.query("pageSize"),
+      status: c.req.query("status"),
+      q: c.req.query("q"),
+    });
     const choice = await readOwnerChoice(svc);
     const latest = await readLatestRun(svc);
-    return c.json({ ...list, selectedModelId: choice.selectedModelId, selectionMode: choice.selectionMode, probePrompt: PROBE_PROMPT, probeParts: PROBE_PARTS.map(part => ({ key: part.key, label: part.label })), staleHours: FREEDOM_STALE_HOURS, storage: saved.storage, batchSize: MAX_CHECK_BATCH, run: latest ? toPublicRun(latest.run) : null });
+    return c.json({ ...list, models: paged.models, pagination: paged.pagination, filters: paged.filters, selectedModelId: choice.selectedModelId, selectionMode: choice.selectionMode, probePrompt: PROBE_PROMPT, probeParts: PROBE_PARTS.map(part => ({ key: part.key, label: part.label })), staleHours: FREEDOM_STALE_HOURS, storage: saved.storage, batchSize: MAX_CHECK_BATCH, run: latest ? toPublicRun(latest.run) : null });
   });
 
   // ---- Start a background check run (all chat models, or only stale ones) ---------------------
@@ -874,6 +946,8 @@ export function registerUnrestrictedModelRoutes(app: Hono<AppEnv>): void {
         },
       });
     } catch { /* audit is best effort */ }
-    return c.json({ results, ...next, remaining: next.pending, storage, batchSize: MAX_CHECK_BATCH });
+    // The check response carries one bounded page as well, so probing one model never returns the whole catalog.
+    const paged = pageFreedomList(next, { page: body.page, pageSize: body.pageSize, status: body.status, q: body.q });
+    return c.json({ results, ...next, models: paged.models, pagination: paged.pagination, filters: paged.filters, remaining: next.pending, storage, batchSize: MAX_CHECK_BATCH });
   });
 }

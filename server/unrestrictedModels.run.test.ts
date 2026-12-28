@@ -63,6 +63,8 @@ class Query {
   private filters: Array<(row: Row) => boolean> = [];
   private orderBy: { column: string; ascending: boolean } | null = null;
   private limitN: number | null = null;
+  private rangeFrom: number | null = null;
+  private rangeTo: number | null = null;
   private mode: "many" | "single" | "maybe" = "many";
   private returning = false;
   private conflict = "id";
@@ -115,6 +117,11 @@ class Query {
   }
   limit(count: number) {
     this.limitN = count;
+    return this;
+  }
+  range(from: number, to: number) {
+    this.rangeFrom = from;
+    this.rangeTo = to;
     return this;
   }
   maybeSingle() {
@@ -179,6 +186,7 @@ class Query {
         return ascending ? a.localeCompare(b) : b.localeCompare(a);
       });
     }
+    if (this.rangeFrom !== null && this.rangeTo !== null) result = result.slice(this.rangeFrom, this.rangeTo + 1);
     if (this.limitN !== null) result = result.slice(0, this.limitN);
     if (this.mode === "single") return { data: result[0] ?? null, error: null };
     if (this.mode === "maybe") return { data: result[0] ?? null, error: null };

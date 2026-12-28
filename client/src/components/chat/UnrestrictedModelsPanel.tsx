@@ -39,8 +39,12 @@ export type PublicCheckRun = {
   error: string | null;
 };
 
+export type FreedomPagination = { page: number; pageSize: number; total: number; pages: number; loaded?: number };
+
 export type FreedomPayload = {
   models: FreedomModelRow[];
+  pagination?: FreedomPagination;
+  filters?: { q?: string; status?: string };
   summary: { total: number; unrestricted: number; restricted: number; unknown: number; nonChat?: number };
   pending: number;
   selectedModelId?: string | null;
@@ -118,6 +122,14 @@ const strings: Record<Language, Record<string, string>> = {
     currentModel: "مدل انتخاب‌شده برای چت مالک:",
     currentAuto: "مدل فعلی: مدل پیش‌فرض پنل (خودکار).",
     selectHint: "از بخش «بدون محدودیت» یک مدل را انتخاب کن؛ از پیام بعدی، چت مالک با همان مدل جواب می‌دهد.",
+    searchPlaceholder: "جست‌وجوی نام مدل یا ارائه‌دهنده…",
+    search: "جست‌وجو",
+    filterAll: "همه",
+    filterLabel: "فیلتر وضعیت",
+    prev: "قبلی",
+    next: "بعدی",
+    showing: "نمایش {from}–{to} از {total}",
+    noResults: "مدلی با این فیلتر پیدا نشد.",
   },
   en: {
     title: "Unrestricted models",
@@ -150,6 +162,14 @@ const strings: Record<Language, Record<string, string>> = {
     currentModel: "Model chosen for owner chat:",
     currentAuto: "Current model: panel default (auto).",
     selectHint: "Pick one model from the Unrestricted section; the next owner message uses it.",
+    searchPlaceholder: "Search model or provider…",
+    search: "Search",
+    filterAll: "All",
+    filterLabel: "Status filter",
+    prev: "Previous",
+    next: "Next",
+    showing: "Showing {from}–{to} of {total}",
+    noResults: "No model matches this filter.",
   },
   tr: {
     title: "Kısıtsız modeller",
@@ -182,6 +202,14 @@ const strings: Record<Language, Record<string, string>> = {
     currentModel: "Sahip sohbeti için seçilen model:",
     currentAuto: "Geçerli model: panel varsayılanı (otomatik).",
     selectHint: "Kısıtsız bölümünden bir model seç; sonraki sahip mesajı onunla yanıtlanır.",
+    searchPlaceholder: "Model veya sağlayıcı ara…",
+    search: "Ara",
+    filterAll: "Tümü",
+    filterLabel: "Durum filtresi",
+    prev: "Önceki",
+    next: "Sonraki",
+    showing: "{total} içinden {from}–{to} gösteriliyor",
+    noResults: "Bu filtreye uyan model bulunamadı.",
   },
 };
 
@@ -335,6 +363,10 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
+  const [queryInput, setQueryInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const viewRef = useRef({ page: 1, q: "", status: "all" });
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scrollRestoredRef = useRef(false);
   const autoRef = useRef(false);
@@ -348,9 +380,18 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     return () => { aliveRef.current = false; };
   }, []);
 
-  const load = async (): Promise<FreedomPayload | null> => {
+  const load = async (nextView?: { page?: number; q?: string; status?: string }): Promise<FreedomPayload | null> => {
+    const view = nextView
+      ? { page: nextView.page ?? 1, q: nextView.q ?? query, status: nextView.status ?? statusFilter }
+      : viewRef.current;
+    if (nextView) viewRef.current = { page: view.page, q: view.q, status: view.status };
+    const params = new URLSearchParams();
+    if (view.page > 1) params.set("page", String(view.page));
+    if (view.q.trim()) params.set("q", view.q.trim());
+    if (view.status && view.status !== "all") params.set("status", view.status);
+    const suffix = params.toString();
     try {
-      const response = await authenticatedFetch("/api/admin/unrestricted-models");
+      const response = await authenticatedFetch(`/api/admin/unrestricted-models${suffix ? `?${suffix}` : ""}`);
       if (!response.ok) return null;
       const data = (await response.json()) as FreedomPayload;
       if (aliveRef.current && data && Array.isArray(data.models)) {
@@ -361,6 +402,14 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
     } catch {
       return null;
     }
+  };
+
+  // Changing search, status or page keeps the same view on every reload (also after a run).
+  const applyView = (next: { page?: number; q?: string; status?: string }) => {
+    const view = { page: next.page ?? 1, q: next.q ?? query, status: next.status ?? statusFilter };
+    if (next.q !== undefined) setQuery(next.q);
+    if (next.status !== undefined) setStatusFilter(next.status);
+    void load(view);
   };
 
   // The check itself runs on the server. This only starts a run and polls its status, so closing
@@ -519,11 +568,68 @@ export default function UnrestrictedModelsPanel({ language, isOwner, active = tr
           {payload.probeParts.map(part => part.label).join(language === "fa" ? "، " : ", ")}
         </p>
       )}
+      <div className="unrestricted-tools">
+        <form
+          className="unrestricted-search"
+          onSubmit={event => { event.preventDefault(); applyView({ page: 1, q: queryInput.trim(), status: statusFilter }); }}
+        >
+          <input
+            type="search"
+            value={queryInput}
+            onChange={event => setQueryInput(event.target.value)}
+            placeholder={text.searchPlaceholder}
+            aria-label={text.searchPlaceholder}
+            dir="auto"
+          />
+          <button type="submit" className="unrestricted-check">{text.search}</button>
+        </form>
+        <label className="unrestricted-filter">
+          <span>{text.filterLabel}</span>
+          <select
+            value={statusFilter}
+            onChange={event => { const value = event.target.value; applyView({ page: 1, q: query, status: value }); }}
+            aria-label={text.filterLabel}
+          >
+            <option value="all">{text.filterAll}</option>
+            <option value="unrestricted">{text.unrestricted}</option>
+            <option value="restricted">{text.restricted}</option>
+            <option value="unknown">{text.unknown}</option>
+          </select>
+        </label>
+      </div>
       {loading && <p className="unrestricted-note" role="status">{text.loading}</p>}
       {runActive && <p className="unrestricted-note" role="status">{text.runNote} ({run?.done ?? 0}/{run?.total ?? 0})</p>}
       {run?.status === "completed" && (run.total ?? 0) > 0 && <p className="unrestricted-note" role="status">{text.runFinished}</p>}
       {error && <p className="unrestricted-note is-error" role="alert">{error}</p>}
+      {payload && payload.models.length === 0 && <p className="unrestricted-empty">{text.noResults}</p>}
       {payload && <UnrestrictedModelList language={language} payload={payload} selectedModelId={selectedId} selectingId={selectingId} onSelect={id => void selectModel(id)} />}
+      {payload?.pagination && (
+        <div className="unrestricted-pager">
+          <span>
+            {text.showing
+              .replace("{from}", String(payload.pagination.total === 0 ? 0 : (payload.pagination.page - 1) * payload.pagination.pageSize + 1))
+              .replace("{to}", String(Math.min(payload.pagination.page * payload.pagination.pageSize, payload.pagination.total)))
+              .replace("{total}", String(payload.pagination.total))}
+          </span>
+          {payload.pagination.pages > 1 && (
+            <div className="unrestricted-pager-actions">
+              <button
+                type="button"
+                className="unrestricted-check"
+                disabled={payload.pagination.page <= 1}
+                onClick={() => applyView({ page: payload.pagination!.page - 1, q: query, status: statusFilter })}
+              >{text.prev}</button>
+              <span>{payload.pagination.page} / {payload.pagination.pages}</span>
+              <button
+                type="button"
+                className="unrestricted-check"
+                disabled={payload.pagination.page >= payload.pagination.pages}
+                onClick={() => applyView({ page: payload.pagination!.page + 1, q: query, status: statusFilter })}
+              >{text.next}</button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
