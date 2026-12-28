@@ -7,6 +7,7 @@ import type { ModelImage } from "./lib/chatContext";
 import type { Target } from "./lib/providers";
 import { ProviderHttpError } from "./router";
 import type { Tuning } from "./chatCore";
+import { providerAuthHeaders } from "./lib/keyless";
 
 // The first-byte deadline must allow reasoning models (Cloudflare glm/gemma/qwen/mistral) to think
 // before they answer. 8 s was too short and aborted them while they were still working. The outer
@@ -64,7 +65,8 @@ export async function callOnce(input: { target: Target; apiKey: string; messages
   });
   const send = (temperature: number) => fetch(`${target.endpoint}/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    // A keyless endpoint (for example OVHcloud anonymous) rejects every Authorization header.
+    headers: providerAuthHeaders(apiKey, { provider: target.provider, endpoint: target.endpoint }, { "Content-Type": "application/json" }),
     body: JSON.stringify({
       model: target.model,
       messages: wireMessages,

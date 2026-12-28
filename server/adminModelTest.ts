@@ -3,6 +3,7 @@ import type { AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 import { readProviderTestKey } from "./lib/testKey";
+import { marksKeyInvalid, providerAuthHeaders } from "./lib/keyless";
 
 /**
  * Admin-only smoke call: one short message to one model with the stored key.
@@ -22,7 +23,7 @@ export function registerAdminModelTestRoutes(app: Hono<AppEnv>): void {
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data: provider } = await svc
       .from("provider_connections")
-      .select("id,provider_name,display_name,endpoint")
+      .select("id,provider_name,display_name,endpoint,metadata")
       .eq("id", providerId)
       .maybeSingle();
     if (!provider?.endpoint) return c.json({ error: "PROVIDER_NOT_FOUND" }, 404);
@@ -35,7 +36,7 @@ export function registerAdminModelTestRoutes(app: Hono<AppEnv>): void {
     try {
       const response = await fetch(`${String(provider.endpoint).replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        headers: providerAuthHeaders(apiKey, provider as { provider_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null }, { "Content-Type": "application/json" }),
         body: JSON.stringify({ model, messages: [{ role: "user", content: message }], max_tokens: maxTokens }),
         signal: AbortSignal.timeout(60_000),
       });
@@ -58,7 +59,7 @@ export function registerAdminModelTestRoutes(app: Hono<AppEnv>): void {
         finishReason = payload.choices?.[0]?.finish_reason ?? null;
         usage = payload.usage ?? null;
       } catch { /* a non-JSON error body is reported below */ }
-      if (response.ok || response.status === 401 || response.status === 403) {
+      if (key.id && (response.ok || marksKeyInvalid(response.status, apiKey, provider as { provider_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null }))) {
         await svc.rpc("report_provider_key_result", {
           p_key_id: key.id,
           p_status: response.status,

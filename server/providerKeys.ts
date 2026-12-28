@@ -33,6 +33,9 @@ export async function keyCounts(client: SupabaseClient): Promise<KeyCounts> {
 /** Keys come as one per line / comma separated; blanks and duplicates are dropped. */
 export function parseKeyList(input: unknown): string[] {
   const raw = Array.isArray(input) ? input : typeof input === "string" ? input.split(/[\n,]+/) : [];
-  const keys = raw.filter((value): value is string => typeof value === "string").map(value => value.trim()).filter(value => value.length >= 8 && value.length <= 400 && !/\s/.test(value));
+  // Short special tokens ("no-key", "none", ...) are valid placeholders for keyless providers.
+  const special = new Set(["anonymous", "none", "no-key", "no_key", "noauth", "no-auth", "keyless"]);
+  const keys = raw.filter((value): value is string => typeof value === "string").map(value => value.trim())
+    .filter(value => (value.length >= 8 || special.has(value.toLowerCase())) && value.length <= 400 && !/\s/.test(value));
   return [...new Set(keys)];
 }

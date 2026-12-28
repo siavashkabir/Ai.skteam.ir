@@ -5,6 +5,7 @@ import { createServiceRoleClient } from "./supabase";
 import { addProviderKey, parseKeyList } from "./providerKeys";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, usageSummary } from "./turso";
+import { providerAuthHeaders } from "./lib/keyless";
 
 const KEY_COLUMNS = "id,provider_connection_id,label,key_hint,status,priority,daily_request_limit,usage_day,requests_today,tokens_today,requests_total,tokens_total,consecutive_failures,cooldown_until,last_used_at,last_status,last_error,created_at";
 const CATEGORIES = new Set(["content", "chat", "coding", "image", "media", "voice", "music", "other"]);
@@ -100,12 +101,12 @@ export function registerRouterAdminRoutes(app: Hono<AppEnv>) {
     if (!svc) return c.json({ error: "SERVICE_ROLE_NOT_CONFIGURED" }, 503);
     const { data: key } = await svc.from("ai_provider_keys").select("id,provider_connection_id,ciphertext").eq("id", id).maybeSingle();
     if (!key) return c.json({ error: "PROVIDER_KEY_NOT_FOUND" }, 404);
-    const { data: provider } = await svc.from("provider_connections").select("endpoint").eq("id", key.provider_connection_id).maybeSingle();
+    const { data: provider } = await svc.from("provider_connections").select("provider_name,display_name,endpoint,metadata").eq("id", key.provider_connection_id).maybeSingle();
     const apiKey = await decryptSecret(key.ciphertext as string, providerKeyAad(key.id as string, key.provider_connection_id as string));
     if (!provider?.endpoint || !apiKey) return c.json({ ok: false, error: "KEY_UNREADABLE" }, 409);
     let status = 0;
     try {
-      const response = await fetch(`${(provider.endpoint as string).replace(/\/+$/, "")}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) });
+      const response = await fetch(`${(provider.endpoint as string).replace(/\/+$/, "")}/models`, { headers: providerAuthHeaders(apiKey, provider as { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null }), signal: AbortSignal.timeout(15_000) });
       status = response.status;
     } catch { status = 0; }
     await svc.rpc("report_provider_key_result", { p_key_id: id, p_status: status || 0, p_tokens: 0, p_retry_after_seconds: null, p_error: status ? null : "no response" });

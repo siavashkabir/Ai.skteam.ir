@@ -11,6 +11,7 @@ import { currentTimeBlock, normalizeTimeZone, stampMessage } from "./lib/chatTim
 import { modelTagText, tagForRole } from "./lib/modelTag";
 import { sseMessage } from "./lib/sse";
 import { chainFromDefaults, chainFromRows, filterMemberChain, type ChainRow, type ProviderRow } from "./lib/providers";
+import { isKeylessProvider } from "./lib/keyless";
 import { composeSystemPrompt, pickContentScope, pickProfileText, stripIdentityTail, styleInstructions } from "./lib/prompts";
 import { ownerChatChain } from "./lib/ownerModel";
 import { detectLanguage, expectedLanguage, hasForeignSentence, hasMixedSentence, languageInstruction, matchesLanguage } from "./lib/language";
@@ -205,12 +206,23 @@ function routerDeps(svc: SupabaseClient, tuning?: Tuning): RouterDeps {
     async claimKey(providerId, exclude): Promise<KeyClaim | null> {
       const { data, error } = await svc.rpc("claim_provider_key", { p_provider_id: providerId, p_exclude: exclude });
       const row = !error && Array.isArray(data) ? data[0] : null;
-      return row ? { id: row.r_id, ciphertext: row.r_ciphertext, keyVersion: Number(row.r_key_version), label: row.r_label } : null;
+      if (row) return { id: row.r_id, ciphertext: row.r_ciphertext, keyVersion: Number(row.r_key_version), label: row.r_label };
+      // A keyless provider (no stored key row) still gets one virtual turn, without spending a key.
+      const keylessClaim = "__keyless__";
+      if (exclude.includes(keylessClaim)) return null;
+      const { data: provider } = await svc
+        .from("provider_connections")
+        .select("provider_name,display_name,endpoint,metadata")
+        .eq("id", providerId)
+        .maybeSingle();
+      if (!isKeylessProvider((provider ?? null) as { provider_name?: string | null; display_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null } | null)) return null;
+      return { id: "", ciphertext: "", keyVersion: 0, label: keylessClaim };
     },
     async reportResult(keyId, result) {
+      if (!keyId) return; // keyless provider: no key row to update
       await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: result.status, p_tokens: result.tokens ?? 0, p_retry_after_seconds: result.retryAfterSec ?? null, p_error: result.error ?? null });
     },
-    decrypt: (claim, providerId) => decryptSecret(claim.ciphertext, providerKeyAad(claim.id, providerId)),
+    decrypt: (claim, providerId) => claim.id ? decryptSecret(claim.ciphertext, providerKeyAad(claim.id, providerId)) : Promise.resolve("no-key"),
     callOnce: input => callOnce({ ...input, tuning }),
   };
 }

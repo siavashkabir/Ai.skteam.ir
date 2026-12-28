@@ -3,6 +3,8 @@ import { createServiceRoleClient } from "./supabase";
 import { ROUTING_CATEGORIES, normalizeCategory } from "./lib/categories";
 import { listProviderModels } from "./providers/modelList";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
+import { isKeylessProvider, isSharedFreeKey, marksKeyInvalid, providerAuthHeaders } from "./lib/keyless";
+import { readProviderTestKey } from "./lib/testKey";
 import { cacheSet } from "./turso";
 
 type ClaimedKey = {
@@ -40,15 +42,21 @@ async function claimReadableKey(
     p_provider_id: providerId,
     p_exclude: [],
   });
-  if (error) return null;
-  const claim = firstClaim(data);
-  if (!claim) return null;
-  const plaintext = await decryptSecret(
-    claim.r_ciphertext,
-    providerKeyAad(claim.r_id, providerId),
-  );
-  if (!plaintext) return null;
-  return { id: claim.r_id, plaintext };
+  if (!error) {
+    const claim = firstClaim(data);
+    if (claim) {
+      const plaintext = await decryptSecret(
+        claim.r_ciphertext,
+        providerKeyAad(claim.r_id, providerId),
+      );
+      if (plaintext) return { id: claim.r_id, plaintext };
+    }
+  }
+  // No active production key: a keyless provider needs none, and a diagnostic read can use an
+  // invalid/cooling key (for example the shared "anonymous" key of a free gateway).
+  const { key } = await readProviderTestKey(service, providerId);
+  if (!key) return null;
+  return { id: key.id, plaintext: key.apiKey };
 }
 
 async function reportKey(
@@ -56,7 +64,13 @@ async function reportKey(
   keyId: string,
   status: number,
   error: string | null,
+  apiKey = "",
+  provider?: { provider_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null },
 ): Promise<void> {
+  if (!keyId) return; // keyless provider: no key row to report on
+  // A 401 on a shared free key or keyless endpoint is model-specific; never disable the key.
+  if (isSharedFreeKey(apiKey) || isKeylessProvider(provider)) return;
+  if (!(status >= 200 && status < 300) && !marksKeyInvalid(status, apiKey, provider)) return;
   await service.rpc("report_provider_key_result", {
     p_key_id: keyId,
     p_status: status,
@@ -99,7 +113,7 @@ export async function probeProviderEndpoint(
   try {
     if (mediaOnly || !model) {
       const response = await fetchImpl(`${endpoint}/models`, {
-        headers: { Authorization: `Bearer ${apiKey}` },
+        headers: providerAuthHeaders(apiKey, provider),
         signal: AbortSignal.timeout(15_000),
       });
       status = response.status;
@@ -108,7 +122,7 @@ export async function probeProviderEndpoint(
       const url = /\/chat\/completions$/.test(endpoint) ? endpoint : `${endpoint}/chat/completions`;
       const response = await fetchImpl(url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        headers: providerAuthHeaders(apiKey, provider, { "Content-Type": "application/json" }),
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: "Reply with OK." }],
@@ -153,7 +167,7 @@ export async function testProviderConnection(providerId: string): Promise<Provid
     claimed.plaintext,
   );
 
-  await reportKey(service, claimed.id, result.status, result.error);
+  await reportKey(service, claimed.id, result.status, result.error, claimed.plaintext, provider as { provider_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null });
   await service
     .from("provider_connections")
     .update({
@@ -227,7 +241,7 @@ export async function discoverProviderModels(
 
   const { data: provider } = await service
     .from("provider_connections")
-    .select("id,endpoint")
+    .select("id,provider_name,display_name,endpoint,metadata")
     .eq("id", providerId)
     .maybeSingle();
 
@@ -249,6 +263,8 @@ export async function discoverProviderModels(
       claimed.id,
       listing.status,
       listing.error,
+      claimed.plaintext,
+      provider as { provider_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null },
     );
 
     if (!listing.ok) {

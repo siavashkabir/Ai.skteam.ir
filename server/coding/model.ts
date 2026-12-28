@@ -1,3 +1,5 @@
+import { isKeylessProvider, providerAuthHeaders } from "../lib/keyless";
+
 /**
  * One place for the agent model. First the Workers AI binding (no key, runs in the account),
  * then the panel AI settings (SK_AI_BASE_URL / SK_AI_API_KEY / SK_AI_MODEL).
@@ -45,12 +47,14 @@ export async function askModel(config: ModelConfig, prompt: string, fetcher: typ
 
   const baseUrl = config.baseUrl?.trim() ?? "";
   const apiKey = config.apiKey?.trim() ?? "";
-  if (!baseUrl || !apiKey) return { ok: false, text: "", via: "none", reason: "MODEL_NOT_CONFIGURED" };
+  // A keyless endpoint (for example OVHcloud anonymous) works without any key.
+  const keyless = isKeylessProvider({ endpoint: baseUrl }) || ["none", "no-key", "no_key", "noauth", "no-auth", "keyless"].includes(apiKey.toLowerCase());
+  if (!baseUrl || (!apiKey && !keyless)) return { ok: false, text: "", via: "none", reason: "MODEL_NOT_CONFIGURED" };
 
   try {
     const response = await fetcher(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      headers: providerAuthHeaders(apiKey, { endpoint: baseUrl }, { "Content-Type": "application/json" }),
       body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0.2, max_tokens: 4096 }),
     });
     if (!response.ok) return { ok: false, text: "", via: "rest", reason: `MODEL_${response.status}` };

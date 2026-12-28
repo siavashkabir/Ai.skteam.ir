@@ -1,4 +1,5 @@
 import { classifyModelName, type RoutingCategory } from "../lib/categories";
+import { providerAuthHeaders } from "../lib/keyless";
 
 /** One model as a provider lists it, with the groups it can serve. */
 export type ListedModel = {
@@ -58,7 +59,7 @@ export async function listProviderModels(
     for (const task of tasks) {
       try {
         const response = await fetch(`${base}/ai/models/search?per_page=100&task=${encodeURIComponent(task)}`, {
-          headers: { Authorization: `Bearer ${apiKey}` },
+          headers: providerAuthHeaders(apiKey, provider),
           signal: AbortSignal.timeout(timeoutMs),
         });
         status = response.status;
@@ -84,7 +85,7 @@ export async function listProviderModels(
 
   try {
     const response = await fetch(`${endpoint}/models`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
+      headers: providerAuthHeaders(apiKey, provider),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return { ok: false, status: response.status, models: [], error: `HTTP_${response.status}` };

@@ -43,6 +43,17 @@ describe("agent model", () => {
     expect((request.init?.headers as Record<string, string>).Authorization).toBe("Bearer k");
   });
 
+  it("calls a keyless endpoint without an Authorization header", async () => {
+    let headers: Record<string, string> = {};
+    const fetcher = (async (_url: string, init?: RequestInit) => {
+      headers = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(JSON.stringify({ choices: [{ message: { content: "===NOCHANGE===" } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const answer = await askModel({ baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", model: "gpt-oss-120b" }, "hi", fetcher);
+    expect(answer.ok).toBe(true);
+    expect(headers.Authorization).toBeUndefined();
+  });
+
   it("says it is not configured when nothing is set", async () => {
     const answer = await askModel({}, "hi");
     expect(answer).toMatchObject({ ok: false, via: "none", reason: "MODEL_NOT_CONFIGURED" });

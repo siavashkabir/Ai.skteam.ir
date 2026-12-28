@@ -3,6 +3,7 @@ import { resolveUsage, type UsageNumbers } from "../lib/billing";
 import { chainFromRows, type ChainRow, type Target } from "../lib/providers";
 import { modelSupportsTools } from "../lib/toolSupport";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
+import { isKeylessProvider, providerAuthHeaders } from "../lib/keyless";
 
 export const MODEL_TOOLS_UNSUPPORTED_CODE = "MODEL_TOOLS_UNSUPPORTED";
 export const MODEL_TOOLS_UNSUPPORTED_MESSAGE = "مدل فعلی گفت‌وگو از صدا زدن ابزار پشتیبانی نمی‌کند. در تنظیمات مسیریابی، مدل دارای ابزار را به‌عنوان مدل اول انتخاب کن.";
@@ -98,15 +99,24 @@ export async function callAssistantModel(input: {
       const row = Array.isArray(data) ? data[0] : null;
       if (row && typeof row.r_ciphertext === "string") claim = { id: String(row.r_id), ciphertext: row.r_ciphertext };
     } catch { claim = null; }
-    if (!claim) break;
-    excluded.push(claim.id);
-    const apiKey = await decryptSecret(claim.ciphertext, providerKeyAad(claim.id, input.target.providerId));
-    if (!apiKey) continue;
+    if (!claim) {
+      // A keyless provider (for example OVHcloud anonymous) still gets one virtual turn.
+      if (isKeylessProvider({ provider: input.target.provider, endpoint: input.target.endpoint }) && !excluded.includes("__keyless__")) {
+        excluded.push("__keyless__");
+        claim = { id: "", ciphertext: "" };
+      } else break;
+    }
+    let apiKey = "";
+    if (claim.id) {
+      excluded.push(claim.id);
+      apiKey = (await decryptSecret(claim.ciphertext, providerKeyAad(claim.id, input.target.providerId))) ?? "";
+      if (!apiKey) continue;
+    }
     let response: Response;
     try {
       response = await fetchImpl(`${input.target.endpoint}/chat/completions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        headers: providerAuthHeaders(apiKey, { provider: input.target.provider, endpoint: input.target.endpoint }, { "Content-Type": "application/json" }),
         body: JSON.stringify({
           model: input.target.model,
           messages: input.messages,
@@ -152,6 +162,7 @@ export async function callAssistantModel(input: {
 }
 
 async function report(svc: SupabaseClient, keyId: string, result: { status: number; tokens: number; error?: string }): Promise<void> {
+  if (!keyId) return; // keyless provider: no key row to update
   try {
     await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: result.status, p_tokens: result.tokens, p_retry_after_seconds: null, p_error: result.error ?? null });
   } catch { /* bookkeeping never breaks a reply */ }

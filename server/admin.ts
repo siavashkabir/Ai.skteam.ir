@@ -19,6 +19,7 @@ import { adapterFor, type MediaConnection, type MediaKind } from "./media/mediaP
 import { mediaProviderStatus } from "./media/mediaProviderStatus";
 import { mediaReadiness } from "./media/mediaReadiness";
 import { modelSupportsTools } from "./lib/toolSupport";
+import { isKeylessProvider } from "./lib/keyless";
 
 const BUILTIN_PROVIDERS = [
   "Cloudflare", "DeepSeek", "Gemini", "Groq", "HuggingFace", "Mistral", "OpenRouter", "SambaNova", "xAI/Grok", "Apinex",
@@ -205,7 +206,9 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const keyService = apiKey ? createServiceRoleClient() : null;
     const monthlyLimitTokens = safeLimit(body.monthlyLimitTokens);
     const monthlyLimitUsd = typeof body.monthlyLimitUsd === "number" && Number.isFinite(body.monthlyLimitUsd) && body.monthlyLimitUsd >= 0 ? body.monthlyLimitUsd : null;
-    const { data, error } = await auth.client.from("provider_connections").insert({ provider_name: providerName, display_name: text(body.displayName, providerName), endpoint, api_type: text(body.apiType, "openai-compatible"), default_model: text(body.defaultModel) || null, enabled: body.enabled === true, health_status: "configured", metadata: { monthlyLimitTokens, monthlyLimitUsd }, created_by: auth.user.id }).select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").limit(1).single();
+    // A keyless endpoint (for example OVHcloud anonymous) is saved without a key and needs no encryption.
+    const keyless = isKeylessProvider({ provider_name: providerName, display_name: text(body.displayName, providerName), endpoint });
+    const { data, error } = await auth.client.from("provider_connections").insert({ provider_name: providerName, display_name: text(body.displayName, providerName), endpoint, api_type: text(body.apiType, "openai-compatible"), default_model: text(body.defaultModel) || null, enabled: body.enabled === true, health_status: "configured", metadata: { monthlyLimitTokens, monthlyLimitUsd, ...(keyless ? { keyless: true } : {}) }, created_by: auth.user.id }).select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").limit(1).single();
     if (error || !data) return c.json({ error: "PROVIDER_CREATE_FAILED" }, 409);
     if (apiKey) {
       const added = await addProviderKey(keyService!, { providerId: data.id as string, label: "primary", apiKey, createdBy: auth.user.id });

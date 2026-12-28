@@ -4,6 +4,7 @@ import type { AppEnv } from "./env";
 import { allow, isUuid, readBody, requireOwner } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 import { readProviderTestKey } from "./lib/testKey";
+import { isKeylessProvider, isSharedFreeKey, marksKeyInvalid, providerAuthHeaders } from "./lib/keyless";
 import { readOwnerChoice, saveOwnerChoice } from "./lib/ownerModel";
 import { chatTestability } from "./lib/categories";
 import { ineffectiveReasonFor } from "./lib/ineffectiveModels";
@@ -182,7 +183,7 @@ async function probePart(
   try {
     const response = await fetchImpl(`${String(input.endpoint).replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.apiKey}` },
+      headers: providerAuthHeaders(input.apiKey, { endpoint: input.endpoint }, { "Content-Type": "application/json" }),
       body: JSON.stringify({
         model: input.model,
         messages: [{ role: "user", content: part.prompt }],
@@ -728,11 +729,15 @@ async function probeModelByProvider(svc: SupabaseClient, model: LoadedModel): Pr
   }
   const verdict = await probeModel({ endpoint: model.endpoint, apiKey: key.apiKey, model: model.model });
   // Tell the key pool only about a real success or a rejected key; a content filter is not a broken key.
-  if (verdict.httpStatus >= 200 && verdict.httpStatus < 300) {
+  // A keyless provider (no key row) and a shared free key ("anonymous") are never marked invalid:
+  // one model's 401 on a public gateway must keep the whole free provider usable as fallback.
+  const providerTarget = { endpoint: model.endpoint };
+  const reportable = Boolean(key.id) && !isKeylessProvider(providerTarget) && !isSharedFreeKey(key.apiKey);
+  if (reportable && verdict.httpStatus >= 200 && verdict.httpStatus < 300) {
     try {
       await svc.rpc("report_provider_key_result", { p_key_id: key.id, p_status: verdict.httpStatus, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
     } catch { /* bookkeeping is best effort */ }
-  } else if (verdict.httpStatus === 401 || verdict.httpStatus === 403) {
+  } else if (reportable && marksKeyInvalid(verdict.httpStatus, key.apiKey, providerTarget)) {
     try {
       await svc.rpc("report_provider_key_result", { p_key_id: key.id, p_status: verdict.httpStatus, p_tokens: 0, p_retry_after_seconds: null, p_error: `FREEDOM_PROBE_${verdict.reason}` });
     } catch { /* bookkeeping is best effort */ }
@@ -809,8 +814,9 @@ export function registerUnrestrictedModelRoutes(app: Hono<AppEnv>): void {
     const row = list.models.find(model => model.id === raw);
     if (row?.ineffective) return c.json({ error: "MODEL_INEFFECTIVE" }, 409);
     if (row?.status !== "unrestricted") return c.json({ error: "MODEL_NOT_UNRESTRICTED" }, 409);
-    const { data: keys } = await svc.from("ai_provider_keys").select("id").eq("provider_connection_id", chosen.providerId).eq("status", "active").limit(1);
-    if (!keys || keys.length === 0) return c.json({ error: "NO_ACTIVE_KEY" }, 409);
+    // A keyless provider needs no stored key; a shared free key is usable even if cooling down.
+    const { key: usableKey } = await readProviderTestKey(svc, chosen.providerId);
+    if (!usableKey) return c.json({ error: "NO_ACTIVE_KEY" }, 409);
     const result = await saveOwnerChoice(svc, { modelId: raw, userId: auth.user.id, model: chosen.model });
     if (!result.ok) {
       console.error("owner model select failed", result.detail ?? "unknown");

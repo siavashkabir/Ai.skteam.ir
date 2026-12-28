@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
+import { isKeylessProvider } from "./keyless";
 
 /**
  * Reads a provider key for a diagnostic call (model test or freedom probe).
@@ -47,7 +48,18 @@ export async function readProviderTestKey(svc: SupabaseClient, providerId: strin
       .limit(20);
     if (error) return { key: null, error: "NO_ACTIVE_KEY" };
     const rows = orderProviderTestKeys((data ?? []) as ProviderKeyRow[]);
-    if (rows.length === 0) return { key: null, error: "NO_ACTIVE_KEY" };
+    if (rows.length === 0) {
+      // A keyless provider (for example OVHcloud anonymous) needs no stored key at all.
+      const { data: provider } = await svc
+        .from("provider_connections")
+        .select("provider_name,display_name,endpoint,metadata")
+        .eq("id", providerId)
+        .maybeSingle();
+      if (isKeylessProvider((provider ?? null) as { provider_name?: string | null; endpoint?: string | null; metadata?: Record<string, unknown> | null } | null)) {
+        return { key: { id: "", apiKey: "" }, error: null };
+      }
+      return { key: null, error: "NO_ACTIVE_KEY" };
+    }
     for (const row of rows) {
       const id = String(row.id ?? "");
       const ciphertext = String(row.ciphertext ?? "");

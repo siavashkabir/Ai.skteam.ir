@@ -4,6 +4,7 @@
  */
 import type { LoadedFile } from "./filePick";
 import { isCreateFileRequest } from "./filePick";
+import { UI_DESIGN_GUIDE } from "../lib/prompts";
 
 export type AgentStep = {
   key: "read" | "propose" | "diff" | "test" | "retry" | "commit" | "pr" | "stop" | "approval";
@@ -32,6 +33,8 @@ export function buildAgentPrompt(request: string, files: LoadedFile[]): string {
     "Never write that something works or is fixed before you saw the page and the console was clean.",
     "If the page or the console cannot be checked, say so plainly: it is not verified.",
     "Put a console error in your answer word by word; do not hide it.",
+    "",
+    UI_DESIGN_GUIDE,
     "",
     `Request: ${request}`,
     "",

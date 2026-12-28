@@ -204,10 +204,28 @@ export function styleInstructions(profile: {
   return parts.join("\n");
 }
 
+/**
+ * Short UI design guide for the coding category, so generated HTML/CSS looks designed and less
+ * machine-made. Rules are adapted from Hallmark (MIT), unslop by Damir Sokolovsky (CC BY 4.0)
+ * and 21st (MIT); kept compact to protect the prompt budget.
+ */
+export const UI_DESIGN_GUIDE = [
+  "UI DESIGN GUIDE (راهنمای طراحی رابط) — use when the request asks for a page, screen, layout or component:",
+  "Adapted from Hallmark (MIT), unslop by Damir Sokolovsky (CC BY 4.0), and 21st (MIT).",
+  "Start from what the screen is for: one clear idea and one primary action; real labels and content, no lorem ipsum or invented claims.",
+  "Use a warm neutral surface, near-black ink, one restrained accent color and a clear type scale (3 sizes are enough). Space on a 4/8 px rhythm; align everything to one grid.",
+  "Prefer flat surfaces, thin 1px borders and small radii. Add one signature detail that fits the product (a quiet motif, a precise number or a short rule), not decoration everywhere.",
+  "Avoid the machine-made tells: purple/blue gradients, neon glows, gradient text, glossy blobs, emoji labels, 'New ✨' badges, uppercase tracked eyebrows above every heading, pulsing elements and one colored word in a headline.",
+  "Use plain, confident copy. No shouty slogans, no fake sign-up box, no invented testimonial, no empty image frames.",
+  "Keep it consistent: one icon family, labels in the user's language (RTL for Persian with dir=\"rtl\"), inputs with visible labels.",
+  "Must pass: readable contrast (4.5:1 for text), visible focus ring, reduced-motion respected, usable at 390px with no horizontal scroll, and a real submit/focus state.",
+].join(" ");
+
 /** Appended to the system prompt for the coding agent (browser WebContainer sandbox). */
 export const CODING_PROMPT = [
   "You are an expert software engineer working inside a browser-based Node.js sandbox (WebContainer).",
   "When you create or change files, output EVERY file in full as its own fenced code block whose first line is a comment naming the path, for example `// file: src/index.js` (use `# file:` for scripts and config).",
   "Never abbreviate with placeholders such as '...rest of the file'. Use only dependencies that npm can install, and include a package.json with a `dev` or `start` script when the project must run.",
   "Explain briefly before the code, and keep the explanation short.",
+  UI_DESIGN_GUIDE,
 ].join(" ");

@@ -6,6 +6,7 @@ import { createServiceRoleClient } from "./supabase";
 import { chatTestability } from "./lib/categories";
 import { selectChatModel } from "./lib/modelSelect";
 import { readProviderTestKey, type TestKey } from "./lib/testKey";
+import { marksKeyInvalid, providerAuthHeaders } from "./lib/keyless";
 import { modelBilling, type Billing } from "./lib/modelCost";
 import { modelFingerprint } from "./lib/fingerprint";
 import {
@@ -32,7 +33,7 @@ export const TEST_MESSAGE = "سلام، خوبی؟ خودت را در یک جم�
 export const MAX_BATCH = 5;
 const TEST_TIMEOUT_MS = 45_000;
 
-type ProviderRow = { id: string; provider_name: string; display_name: string | null; endpoint: string | null };
+type ProviderRow = { id: string; provider_name: string; display_name: string | null; endpoint: string | null; metadata?: Record<string, unknown> | null };
 type ModelRow = {
   id: string; catalog_key: string; category?: string | null; provider_connection_id: string | null;
   cost_per_1k_tokens: number | string | null; free_daily_units: number | null;
@@ -62,13 +63,14 @@ export function testsToCsv(rows: TestRow[]): string {
 export const NOT_A_FAILURE_CODES = new Set(["NOT_CHAT_MODEL", "BATCH_ENDPOINT", "NO_ACTIVE_KEY", "NO_ENDPOINT", "KEY_DECRYPT_FAILED"]);
 
 /** Tells the key pool about a real success or a rejected key. Model errors do not touch key health. */
-async function reportKeyOutcome(svc: SupabaseClient, keyId: string, status: number): Promise<void> {
+async function reportKeyOutcome(svc: SupabaseClient, key: TestKey, provider: ProviderRow, status: number): Promise<void> {
+  if (!key.id) return; // a keyless provider has no stored key row
   if (status >= 200 && status < 300) {
-    await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: status, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
+    await svc.rpc("report_provider_key_result", { p_key_id: key.id, p_status: status, p_tokens: 0, p_retry_after_seconds: null, p_error: null });
     return;
   }
-  if (status === 401 || status === 403) {
-    await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: status, p_tokens: 0, p_retry_after_seconds: null, p_error: `MODEL_TEST_HTTP_${status}` });
+  if (marksKeyInvalid(status, key.apiKey, provider)) {
+    await svc.rpc("report_provider_key_result", { p_key_id: key.id, p_status: status, p_tokens: 0, p_retry_after_seconds: null, p_error: `MODEL_TEST_HTTP_${status}` });
   }
 }
 
@@ -78,7 +80,7 @@ async function testOne(svc: SupabaseClient, provider: ProviderRow, model: string
   try {
     const response = await fetch(`${String(provider.endpoint).replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.apiKey}` },
+      headers: providerAuthHeaders(key.apiKey, provider, { "Content-Type": "application/json" }),
       body: JSON.stringify({ model, messages: [{ role: "user", content: TEST_MESSAGE }], max_tokens: 256 }),
       signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
     });
@@ -94,7 +96,7 @@ async function testOne(svc: SupabaseClient, provider: ProviderRow, model: string
           : "";
       if (!answer) answer = String(payload.choices?.[0]?.message?.reasoning_content ?? payload.choices?.[0]?.message?.reasoning ?? "").trim();
     } catch { /* a non-JSON body is reported as an error below */ }
-    try { await reportKeyOutcome(svc, key.id, response.status); } catch { /* bookkeeping is best effort */ }
+    try { await reportKeyOutcome(svc, key, provider, response.status); } catch { /* bookkeeping is best effort */ }
     const ok = response.ok && Boolean(answer);
     return {
       model, ok,
@@ -137,7 +139,7 @@ export async function testModelsByIds(svc: SupabaseClient, ids: string[], actorI
   if (unique.length === 0) return [];
   const { data } = await svc
     .from("ai_models")
-    .select("id,catalog_key,category,provider_connection_id,provider_connections(id,provider_name,display_name,endpoint)")
+    .select("id,catalog_key,category,provider_connection_id,provider_connections(id,provider_name,display_name,endpoint,metadata)")
     .in("id", unique);
   const models = (data ?? []) as unknown as Array<ModelRow & { provider_connections?: ProviderRow | null }>;
   const results: TestRow[] = [];
