@@ -5,6 +5,7 @@ import type { Target } from "./lib/providers";
 import { modelFingerprint } from "./lib/fingerprint";
 import { stripIdentityTail } from "./lib/prompts";
 import { isBrokenAnswer, BROKEN_ANSWER_CODE } from "./lib/answerQuality";
+import { ReplyScriptFilter, stripStrayScripts } from "./lib/replyScripts";
 
 /** Plain error with an HTTP status and a stable code (turned into JSON by the app's error handler). */
 export class ChatError extends Error {
@@ -29,7 +30,7 @@ export interface ChatStore {
   createConversation(title: string, personaId?: string | null): Promise<string>;
   lastMessage(conversationId: string): Promise<{ id: string; actor: string } | null>;
   insertMemberMessage(conversationId: string, body: string): Promise<void>;
-  recentMessages(conversationId: string, limit: number): Promise<Array<{ id: string; actor: string; body: string; created_at?: string }>>;
+  recentMessages(conversationId: string, limit: number): Promise<{ id: string; actor: string; body: string; created_at?: string }[]>;
   saveAssistantMessage(conversationId: string, body: string, metadata: Record<string, unknown>): Promise<string>;
   deleteMessage(id: string): Promise<void>;
   touchConversation(id: string): Promise<void>;
@@ -117,7 +118,9 @@ export async function executeChatTurn(prepared: Prepared, options: { signal: Abo
   const rate = resolveModelRate(runtime.modelCredits, routed.target.model, runtime.creditsPer1k);
   const credits = tokensToCredits(routed.usage.totalTokens, rate);
   // A model may repeat the identity sentence at the end of an answer. The saved answer never has it.
-  const answer = runtime.stripIdentity === false ? routed.text : stripIdentityTail(routed.text);
+  // A stray Chinese word or two from the model is not part of the answer either.
+  const cleaned = stripStrayScripts(routed.text);
+  const answer = runtime.stripIdentity === false ? cleaned : stripIdentityTail(cleaned);
   // Nothing to say and the member did not stop: this is a failure, not a silent empty answer.
   // The client must see a clear error and offer a retry, and no empty row may be saved.
   if (!answer.trim() && !routed.aborted) throw new ChatError(502, "EMPTY_ANSWER");
@@ -166,9 +169,15 @@ export async function streamChatTurn(prepared: Prepared, options: {
   options.send("start", { conversationId: prepared.conversationId });
   let sent = false;
   try {
+    const scripts = new ReplyScriptFilter();
     const result = await executeChatTurn(prepared, {
       signal: options.signal,
-      onDelta: text => { if (!text) return; sent = true; options.send("delta", { text }); },
+      onDelta: text => {
+        const visible = scripts.push(text);
+        if (!visible) return;
+        sent = true;
+        options.send("delta", { text: visible });
+      },
     });
     if (result.text.trim() && !sent) options.send("delta", { text: result.text });
     options.send("done", { conversationId: result.conversationId, messageId: result.messageId, tokens: result.tokens, createdAt: result.createdAt });
