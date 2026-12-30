@@ -136,7 +136,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       let reply = "";
       let ok = true;
       try {
-        const result = await runTradeAssistant({ svc, question: text, service: getTradeService() });
+        const result = await runTradeAssistant({ svc, question: text, service: getTradeService(), userId: session.user.id });
         reply = result.answer;
       } catch (error) {
         ok = false;

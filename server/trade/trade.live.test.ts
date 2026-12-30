@@ -20,7 +20,7 @@ const KEYED: Partial<Record<TradeSourceId, { present: boolean; keyName: string }
 };
 
 const EXPECTED_ITEMS: Record<TradeSourceId, string[]> = {
-  tgju: ["usd_irt", "eur_irt", "gold18_irt", "gold24_irt", "coin_emami_irt"],
+  tgju: ["usd_irt", "eur_irt", "gold18_irt", "gold24_irt", "coin_emami_irt", "btc_usd", "eth_usd", "doge_usd"],
   brsapi: ["usd_irt", "gold18_irt", "coin_emami_irt"],
   tindex: ["usd_irt", "gold18_irt"],
   wallex: ["btc_usd", "eth_usd", "doge_usd"],

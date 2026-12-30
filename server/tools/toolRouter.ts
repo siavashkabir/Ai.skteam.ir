@@ -11,6 +11,10 @@ const CODE = /(کد|کدنویسی|برنامه‌نویسی|اسکریپت|فا
 /** Market assets and a price question: "دلار چنده؟" goes to the trade assistant, not model memory. */
 const TRADE_ASSET = /(دلار|یورو|طلا|سکه|بیت[\s‌-]*کوین|اتریوم|دوج|ارز\s*دیجیتال|کریپتو|رمزارز|تتر|انس|گرم|مثقال|بورس|usd|btc|eth|doge|gold|coin)/i;
 const TRADE_ASK = /(قیمت|نرخ|چنده|چند|چقدر|الان|امروز|لحظه|بازار)/i;
+/** Personal portfolio words: these always belong to the trade assistant. */
+const TRADE_PORTFOLIO = /(پرتفوی|پورتفو|سر\s*به\s*سر|سربه\s*سر|میانگین\s*خرید|بفروشم|بخرم|نگه\s*دارم|خریدم|فروختم)/i;
+/** Profit/holding words need a market asset too, so a general "سود بانکی" stays plain chat. */
+const TRADE_HOLDING = /(سود|ضرر|دارایی|سبد)/i;
 
 /** A generation verb: without it, a question about images is a normal chat answer. */
 const ACTION = /(بساز|بسازید|بکش|بکشید|تولید|درست کن|ویرایش|تغییر بده|بفرست|بفرستید|بده|بدهید|create|generate|make|draw|edit|render|build)/i;
@@ -58,8 +62,8 @@ export function classifyRequest(text: string, attachmentIds: string[] = []): Too
   if (CODE.test(value) && /(بنویس|اصلاح|رفع|اجرا|اجرای|تغییر|اضافه|بساز|fix|write|run|apply|change|add|refactor)/i.test(value)) {
     return { tool: "code", prompt: value, reason: "CODE_WORDS" };
   }
-  if (TRADE_ASSET.test(value) && TRADE_ASK.test(value)) {
-    return { tool: "trade", prompt: value, reason: "TRADE_WORDS" };
+  if (TRADE_PORTFOLIO.test(value) || (TRADE_HOLDING.test(value) && TRADE_ASSET.test(value)) || (TRADE_ASSET.test(value) && TRADE_ASK.test(value))) {
+    return { tool: "trade", prompt: value, reason: TRADE_PORTFOLIO.test(value) ? "PORTFOLIO_WORDS" : "TRADE_WORDS" };
   }
   return { tool: "chat", prompt: value, reason: "PLAIN_TEXT" };
 }

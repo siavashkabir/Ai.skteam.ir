@@ -30,6 +30,7 @@ import type { Target } from "./lib/providers";
 import { memoryBlock } from "./lib/memory";
 import { loadMemory, rememberMessage } from "./memoryRoutes";
 import { consumeGuestCredit, guestIdentity, guestStatus } from "./guest";
+import { claimEnvProviderKey, envProviderKey, withEnvChatTarget } from "./lib/envProviders";
 
 const MAX_MESSAGE_LENGTH = 50_000;
 
@@ -88,6 +89,8 @@ async function loadRuntime(svc: SupabaseClient, category: Category, kind: Profil
   // The owner chat uses the model the owner picked in the "بدون محدودیت" tab. Members and admins
   // keep the normal chat chain, so the owner's choice never changes their model.
   if (isOwnerKind && category === "chat") chain = await ownerChatChain(svc, chain);
+  // The Worker's Groq key is the last fallback of the chat chain; it never replaces a DB model.
+  if (category === "chat") chain = withEnvChatTarget(chain);
   const style = styleInstructions({
     tone: profile.tone,
     response_style: profile.responseStyle,
@@ -204,6 +207,7 @@ async function visionChainFor(svc: SupabaseClient, chain: Target[], roleKind: Pr
 function routerDeps(svc: SupabaseClient, tuning?: Tuning): RouterDeps {
   return {
     async claimKey(providerId, exclude): Promise<KeyClaim | null> {
+      if (providerId.startsWith("env:")) return claimEnvProviderKey(providerId, exclude);
       const { data, error } = await svc.rpc("claim_provider_key", { p_provider_id: providerId, p_exclude: exclude });
       const row = !error && Array.isArray(data) ? data[0] : null;
       if (row) return { id: row.r_id, ciphertext: row.r_ciphertext, keyVersion: Number(row.r_key_version), label: row.r_label };
@@ -219,10 +223,10 @@ function routerDeps(svc: SupabaseClient, tuning?: Tuning): RouterDeps {
       return { id: "", ciphertext: "", keyVersion: 0, label: keylessClaim };
     },
     async reportResult(keyId, result) {
-      if (!keyId) return; // keyless provider: no key row to update
+      if (!keyId || keyId.startsWith("env:")) return; // keyless/env provider: no key row to update
       await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: result.status, p_tokens: result.tokens ?? 0, p_retry_after_seconds: result.retryAfterSec ?? null, p_error: result.error ?? null });
     },
-    decrypt: (claim, providerId) => claim.id ? decryptSecret(claim.ciphertext, providerKeyAad(claim.id, providerId)) : Promise.resolve("no-key"),
+    decrypt: (claim, providerId) => claim.id.startsWith("env:") ? Promise.resolve(envProviderKey(claim.id)) : claim.id ? decryptSecret(claim.ciphertext, providerKeyAad(claim.id, providerId)) : Promise.resolve("no-key"),
     callOnce: input => callOnce({ ...input, tuning }),
   };
 }

@@ -8,6 +8,7 @@ import { healthPercent, probePath, routeStatus, worstStatus, type HealthCheck, t
 import { usageBreakdownFromSupabase } from "./lib/usageFallback";
 import { canTranscribeModel } from "./lib/voiceModels";
 import { ROUTING_CATEGORIES } from "./lib/categories";
+import { envProviderInfos } from "./lib/envProviders";
 
 /** Every probe answers within this window, so the whole page stays under ten seconds. */
 const PROBE_TIMEOUT_MS = 3500;
@@ -190,6 +191,17 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
         status: transcribers.length > 0 ? "ok" : "warn",
         detail: transcribers.length > 0 ? `${transcribers.length} مدل رونویسی فعال در دستهٔ صدا.` : "مدل رونویسی فعال نیست؛ عضو پیام «رونویسی فعال نشده» می‌بیند.",
       });
+      // Env providers: configured shows the key presence; the real probe is /api/admin/providers/env?probe=1.
+      const envRows = await envProviderInfos();
+      for (const row of envRows) {
+        checks.push({
+          name: `ارائه‌دهنده ${row.displayName}`,
+          status: row.configured ? "ok" : "warn",
+          detail: row.configured
+            ? `${row.keyName} روی ورکر ثبت است (${row.capabilities.join("، ")}). تست واقعی از مسیر وضعیت ارائه‌دهنده‌ها انجام می‌شود.`
+            : `${row.keyName} روی ورکر ثبت نشده است.`,
+        });
+      }
       return checks;
     })();
 

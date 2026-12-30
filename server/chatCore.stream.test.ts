@@ -89,6 +89,27 @@ describe("chat stream", () => {
     expect(tried).toEqual(["a", "b"]); // the cut stream did not reach the member
   });
 
+  it("cleans the live rejected samples (Latin glued to Persian, stray Chinese) before streaming and saving", async () => {
+    const { store, saved } = fakeStore();
+    const out = sink();
+    const raw = "جانم، نگiran و جونتdataم خوبند و دور و برت بگردم کهماش، جانِdelta.";
+    const cleaned = "جانم، نگ و جونتم خوبند و دور و برت بگردم کهماش، جان.";
+    const router: Router = async (_messages, _signal, onDelta) => {
+      onDelta?.("جانم، نگiran و جونت");
+      onDelta?.("dataم خوبند و دور و برت بگردم کهماش، جانِdelta.");
+      return { text: raw, usage: usage(20), aborted: false, target: target("a"), keyId: "k1", attempts: 1 };
+    };
+    await streamChatTurn(await preparedWith(router, store), { signal: signal(), send: out.send });
+    expect(out.events.map(e => e.event)).toEqual(["start", "delta", "delta", "done"]);
+    const streamed = out.events.filter(e => e.event === "delta").map(e => e.data.text).join("");
+    expect(streamed).toBe(cleaned);
+    expect(streamed).not.toMatch(/[A-Za-z]/);
+    expect(streamed).not.toContain("data");
+    expect(streamed).not.toContain("delta");
+    expect(streamed).not.toContain("iran");
+    expect(saved).toEqual([cleaned]);
+  });
+
   it("rejects a mixed broken answer: error only, nothing saved, nothing charged", async () => {
     const { store, saved, settled } = fakeStore();
     const out = sink();

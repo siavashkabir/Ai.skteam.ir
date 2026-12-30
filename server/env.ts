@@ -48,6 +48,13 @@ export interface Env {
   WALLEX_KEY?: string;
   COINGECKO_API_KEY?: string;
   OKX_API_KEY?: string;
+  /** Groq: chat provider fallback and speech-to-text with Whisper. Set as a Worker secret. */
+  GROQ_API_KEY?: string;
+  GROQ_API_URL?: string;
+  GROQ_CHAT_MODEL?: string;
+  GROQ_TRANSCRIBE_MODEL?: string;
+  /** Exa: web search provider. Set as a Worker secret. */
+  EXA_API_KEY?: string;
 }
 
 /** Filled once per isolate by the worker entry; values never change between requests. */

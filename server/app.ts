@@ -50,6 +50,7 @@ import { registerDownloadRoutes } from "./downloadRoutes";
 import { registerMemoryRoutes } from "./memoryRoutes";
 import { registerSocialRoutes } from "./social/routes";
 import { registerTradeRoutes } from "./trade/routes";
+import { registerEnvProviderRoutes } from "./lib/envProviders";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
 
 /**
@@ -163,6 +164,7 @@ registerDownloadRoutes(app);
 registerMemoryRoutes(app);
 registerSocialRoutes(app);
 registerTradeRoutes(app);
+registerEnvProviderRoutes(app);
 // Registered last so it can see every route above it.
 registerAdminHealthRoutes(app);
 

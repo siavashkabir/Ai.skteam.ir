@@ -2,12 +2,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { callAssistantModel, resolveAssistantModel, type ToolCall, type ToolDefinition, type WireMessage } from "../social/modelTools";
 import type { TradeService } from "./service";
 import { TRADE_ITEMS, type TradeItemId, type TradeItemResult, type TradePricesResponse, type TradeSourceHealth } from "./types";
+import { portfolioNumbers, portfolioSummaryFa, type PortfolioEvaluation } from "./portfolio";
+import { loadPortfolioEvaluation } from "./portfolioStore";
 
 export const TRADE_SYSTEM_PROMPT = [
   "تو «دستیار ترید» پنل SK Team هستی. کوتاه، دقیق و فارسی جواب بده.",
   "برای هر قیمت، عدد را فقط از ابزار get_trade_prices بگیر. هیچ عددی از حافظه یا حدس نگو.",
   "اگر ابزار برای موردی خطا یا کلید نداشت، همان را روشن بگو و عدد نساز.",
-  "اگر پرسش به قیمت ربط ندارد، بگو در این بخش فقط دربارهٔ قیمت‌های بازار جواب می‌دهی.",
+  "برای دارایی‌ها، سود، ضرر، قیمت سر به سر و پیشنهاد خرید یا فروش کاربر فقط از ابزار get_trade_portfolio استفاده کن و جواب را شخصی و بر اساس همان پرتفوی بده.",
+  "اگر پرسش به قیمت یا پرتفوی ربط ندارد، بگو در این بخش فقط دربارهٔ بازار و پرتفوی تو جواب می‌دهی.",
 ].join("\n");
 
 export const TRADE_TOOLS: ToolDefinition[] = [
@@ -25,6 +28,18 @@ export const TRADE_TOOLS: ToolDefinition[] = [
             description: "اختیاری؛ فهرست موردها مثل usd_irt، gold18_irt، coin_emami_irt، btc_usd",
           },
         },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_trade_portfolio",
+      description: "خواندن پرتفوی شخصی همان کاربر که وارد شده است: مقدار دارایی، میانگین قیمت خرید، تاریخ خرید، سود/ضرر، قیمت سر به سر و پیشنهاد بر اساس قیمت لحظه‌ای",
+      parameters: {
+        type: "object",
+        properties: {},
         additionalProperties: false,
       },
     },
@@ -68,6 +83,11 @@ export function isPriceQuestion(question: string): boolean {
 
 function wantsQuote(question: string): boolean {
   return isPriceQuestion(question) || /[0-9۰-۹٠-٩]/.test(question);
+}
+
+/** A question about the member's own holdings, profit/loss or buy/sell advice. */
+export function isPortfolioQuestion(question: string): boolean {
+  return /(پرتفوی|پورتفو|سبد\s*(دارایی|سهام|ارز)|دارایی|سود|ضرر|سر\s*به\s*سر|سربه\s*سر|میانگین\s*خرید|بفروشم|بخرم|نگه\s*دارم|خریدم|فروختم|موجودی)/i.test(question);
 }
 
 /** Which items the question is about; an empty list means show every quote. */
@@ -125,6 +145,37 @@ export function quotesSummaryFa(quotes: TradeItemResult[]): string {
   return `قیمت‌های لحظه‌ای از سرویس ترید:\n${lines.join("\n")}`;
 }
 
+/** Tool result the model reads for the member's own portfolio. */
+export function portfolioToolOutput(evaluation: PortfolioEvaluation): Record<string, unknown> {
+  return {
+    holdings: evaluation.holdings,
+    summary: evaluation.summary,
+  };
+}
+
+/** Rejects an answer with a portfolio number that is not in the real evaluation or quotes. */
+export function numbersMatchPortfolio(answer: string, evaluation: PortfolioEvaluation, quotes: TradeItemResult[] = []): boolean {
+  const allowed = new Set<string>();
+  const add = (value: number | null | undefined) => {
+    if (value === null || value === undefined || !Number.isFinite(value)) return;
+    for (const candidate of [String(Math.round(value)), String(Math.abs(value)), value.toFixed(2).replace(/\.0+$/, ""), value.toFixed(1), String(Math.round(Math.abs(value)))]) {
+      allowed.add(candidate);
+    }
+  };
+  for (const value of portfolioNumbers(evaluation)) add(value);
+  for (const quote of quotes) { add(quote.value); add(quote.changePercent); }
+  for (const item of evaluation.holdings) {
+    if (item.buyDate) for (const part of item.buyDate.split("-")) add(Number(part));
+  }
+  for (const token of normalizeDigits(answer).match(/\d+(?:\.\d+)?/g) ?? []) {
+    if (token.length < 3) continue;
+    const plain = token.replace(/\.0+$/, "");
+    if (allowed.has(plain) || allowed.has(String(Math.round(Number(plain))))) continue;
+    return false;
+  }
+  return true;
+}
+
 /** Rejects an answer that carries a number not present in the real quote result. */
 export function numbersMatchQuotes(answer: string, quotes: TradeItemResult[]): boolean {
   const allowed = new Set<string>();
@@ -171,6 +222,7 @@ export async function runTradeAssistant(input: {
   svc: SupabaseClient;
   question: string;
   service: TradeService;
+  userId?: string;
   maxIterations?: number;
 }): Promise<TradeAnswer> {
   const question = input.question.trim();
@@ -187,10 +239,28 @@ export async function runTradeAssistant(input: {
   const usedTools: string[] = [];
   const quoteMap = new Map<string, TradeItemResult>();
   let prices: TradePricesResponse | null = null;
+  let portfolio: PortfolioEvaluation | null = null;
+  let portfolioErrorFa: string | null = null;
   let answer = "";
   let toolPathFailed = false;
 
+  const loadPortfolio = async (): Promise<Record<string, unknown>> => {
+    prices = await input.service.prices();
+    if (!input.userId) {
+      portfolioErrorFa = "برای خواندن پرتفوی باید وارد حساب شوی.";
+      return { errorFa: portfolioErrorFa };
+    }
+    const loaded = await loadPortfolioEvaluation(input.svc, input.userId, prices);
+    if (!loaded.ok) {
+      portfolioErrorFa = loaded.errorFa;
+      return { errorFa: loaded.errorFa };
+    }
+    portfolio = loaded.value;
+    return portfolioToolOutput(loaded.value);
+  };
+
   const runTool = async (call: ToolCall): Promise<Record<string, unknown>> => {
+    if (call.function.name === "get_trade_portfolio") return loadPortfolio();
     if (call.function.name !== "get_trade_prices") return { error: "ابزار ناشناخته است." };
     const args = parseArgs(call.function.arguments);
     const wanted = parseItems(args.items);
@@ -247,18 +317,28 @@ export async function runTradeAssistant(input: {
     }
   }
 
-  // A price question answered without a tool result is never trusted (it may come from model memory).
-  const mustUseTool = wantsQuote(question) && usedTools.length === 0;
-  if (toolPathFailed || (mustUseTool && isPriceQuestion(question))) {
-    prices = await input.service.prices();
-    const output = toolOutputOf(prices, question);
-    const items = (output.items as TradeItemResult[] | undefined) ?? [];
-    for (const item of items) quoteMap.set(item.id, item);
-    usedTools.push("get_trade_prices");
+  // A price or portfolio question answered without a tool result is never trusted (model memory).
+  const portfolioQuestion = isPortfolioQuestion(question);
+  const mustUsePrices = wantsQuote(question) && !usedTools.includes("get_trade_prices") && isPriceQuestion(question);
+  const mustUsePortfolio = portfolioQuestion && !usedTools.includes("get_trade_portfolio");
+  if (toolPathFailed || mustUsePrices || mustUsePortfolio) {
+    const toolData: Record<string, unknown> = {};
+    if (toolPathFailed || mustUsePrices || (isPriceQuestion(question) && !usedTools.includes("get_trade_prices"))) {
+      prices = await input.service.prices();
+      const output = toolOutputOf(prices, question);
+      const items = (output.items as TradeItemResult[] | undefined) ?? [];
+      for (const item of items) quoteMap.set(item.id, item);
+      if (!usedTools.includes("get_trade_prices")) usedTools.push("get_trade_prices");
+      toolData.prices = output;
+    }
+    if (portfolioQuestion || usedTools.includes("get_trade_portfolio")) {
+      toolData.portfolio = await loadPortfolio();
+      if (!usedTools.includes("get_trade_portfolio")) usedTools.push("get_trade_portfolio");
+    }
     const fallbackWire: WireMessage[] = [
       {
         role: "system",
-        content: `${TRADE_SYSTEM_PROMPT}\n\nنتیجهٔ ابزار get_trade_prices (فقط از همین اعداد استفاده کن؛ هیچ عددی اضافه نکن):\n${JSON.stringify(output).slice(0, 20_000)}`,
+        content: `${TRADE_SYSTEM_PROMPT}\n\nنتیجهٔ ابزارها (فقط از همین اعداد و همین پرتفوی استفاده کن؛ هیچ عددی اضافه نکن):\n${JSON.stringify(toolData).slice(0, 20_000)}`,
       },
       { role: "user", content: question },
     ];
@@ -273,7 +353,14 @@ export async function runTradeAssistant(input: {
   }
 
   const quotes = [...quoteMap.values()];
-  if (isPriceQuestion(question)) {
+  if (portfolioQuestion) {
+    if (!portfolio) {
+      const errorAnswer = `پرتفوی تو خوانده نشد: ${portfolioErrorFa ?? "دوباره تلاش کن."}`;
+      if (!answer || /[0-9۰-۹٠-٩]/.test(answer)) answer = errorAnswer;
+    } else if (!answer || !numbersMatchPortfolio(answer, portfolio, quotes)) {
+      answer = portfolioSummaryFa(portfolio);
+    }
+  } else if (isPriceQuestion(question)) {
     if (quotes.length === 0) {
       if (answer && /[0-9۰-۹٠-٩]/.test(answer)) answer = "قیمت لحظه‌ای در دسترس نیست؛ عددی از حافظه نمی‌گویم. دوباره تلاش کن.";
       else answer = answer || "قیمت لحظه‌ای در دسترس نیست.";
@@ -281,7 +368,7 @@ export async function runTradeAssistant(input: {
       answer = quotesSummaryFa(quotes);
     }
   }
-  if (!answer) answer = quotes.length > 0 ? quotesSummaryFa(quotes) : "پاسخی آماده نشد؛ دوباره تلاش کن.";
+  if (!answer) answer = portfolio ? portfolioSummaryFa(portfolio) : quotes.length > 0 ? quotesSummaryFa(quotes) : "پاسخی آماده نشد؛ دوباره تلاش کن.";
 
   const sources = prices?.sources ?? (await input.service.health()).sources;
   return {

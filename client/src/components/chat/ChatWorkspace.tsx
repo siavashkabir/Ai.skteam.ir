@@ -333,9 +333,34 @@ export default function ChatWorkspace({ language, isAdmin = false, isOwner = fal
     if (activeId) { try { sessionStorage.setItem("sk-chat-active", activeId); } catch { /* private mode */ } }
   }, [activeId]);
 
+  // A question handed over from the trade page ("بپرس از دستیار") is typed into the composer.
+  const pendingAskRef = useRef(false);
+  if (typeof window !== "undefined" && !pendingAskRef.current) {
+    try { if (sessionStorage.getItem("sk-chat-ask")) pendingAskRef.current = true; } catch { /* private mode */ }
+  }
+  const askPrefillDone = useRef(false);
+  useEffect(() => {
+    if (askPrefillDone.current) return;
+    askPrefillDone.current = true;
+    let ask = "";
+    try { ask = sessionStorage.getItem("sk-chat-ask") ?? ""; sessionStorage.removeItem("sk-chat-ask"); } catch { ask = ""; }
+    if (!ask && typeof window !== "undefined") {
+      try {
+        const queryAsk = new URLSearchParams(window.location.search).get("ask") ?? "";
+        const hashAsk = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ask") ?? "";
+        ask = queryAsk || hashAsk;
+      } catch { ask = ""; }
+    }
+    ask = ask.trim().slice(0, 500);
+    if (!ask) { pendingAskRef.current = false; return; }
+    pendingAskRef.current = true;
+    setDraft(ask);
+    window.setTimeout(() => { textareaRef.current?.focus(); }, 60);
+  }, [setDraft]);
+
   const didAutoOpen = useRef(false);
   useEffect(() => {
-    if (didAutoOpen.current || conversations.length === 0 || activeId || search || showArchived) return;
+    if (didAutoOpen.current || pendingAskRef.current || conversations.length === 0 || activeId || search || showArchived) return;
     didAutoOpen.current = true;
     let saved = "";
     try { saved = sessionStorage.getItem("sk-chat-active") ?? ""; } catch { saved = ""; }

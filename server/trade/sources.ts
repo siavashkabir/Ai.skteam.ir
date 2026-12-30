@@ -11,6 +11,11 @@ import {
 export class MissingKeyError extends Error {}
 export class QuotaError extends Error {}
 export class SourceError extends Error {}
+export class SourceHttpError extends SourceError {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
 
 export type SourceFetchContext = {
   fetchImpl: typeof fetch;
@@ -80,25 +85,40 @@ function quote(
 async function getJson(ctx: SourceFetchContext, url: string, headers: Record<string, string> = {}): Promise<unknown> {
   let response: Response;
   try {
-    response = await ctx.fetchImpl(url, {
+    // Detach fetch from the context object: Cloudflare Workers requires the global `this`.
+    const doFetch = ctx.fetchImpl;
+    response = await doFetch(url, {
       method: "GET",
       headers: { accept: "application/json", ...headers },
       signal: ctx.signal,
     });
   } catch (error) {
+    console.warn(`[trade] fetch failed ${url.split("?")[0]}: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
     if (ctx.signal.aborted || (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"))) {
       throw new SourceError("زمان پاسخ منبع تمام شد.");
     }
     throw new SourceError("ارتباط با منبع برقرار نشد.");
   }
   if (response.status === 429) throw new QuotaError("سهمیهٔ این منبع تمام شده است.");
-  if (response.status === 401 || response.status === 403) throw new SourceError("کلید این منبع پذیرفته نشد یا دسترسی از این سرور ممکن نیست.");
-  if (!response.ok) throw new SourceError(`منبع پاسخ معتبر نداد (HTTP ${response.status}).`);
+  if (response.status === 401) throw new SourceHttpError(401, "کلید این منبع پذیرفته نشد (HTTP 401).");
+  if (response.status === 403) throw new SourceHttpError(403, "این منبع دسترسی از این سرور را رد کرد (HTTP 403).");
+  if (!response.ok) throw new SourceHttpError(response.status, `سرور منبع خطا داد (HTTP ${response.status}).`);
   try {
     return await response.json();
   } catch {
     throw new SourceError("پاسخ منبع خوانده نشد.");
   }
+}
+
+/** Values from Toman-based sources are changed to Rial for every IRR item. */
+function toItemUnit(value: number, item: TradeItemId, unitText: string, defaultToman = true): number {
+  if (itemUnit(item) !== "IRR") return value;
+  const text = unitText.trim().toLowerCase();
+  const isRial = /ریال|rial/.test(text);
+  const isToman = /تومان|تومن|toman/.test(text);
+  if (isRial) return value;
+  if (isToman || (defaultToman && !text)) return Number((value * 10).toFixed(4));
+  return value;
 }
 
 function collectRows(root: unknown, keys: string[]): Record<string, unknown>[] {
@@ -122,16 +142,20 @@ function collectRows(root: unknown, keys: string[]): Record<string, unknown>[] {
 }
 
 function normalizeSymbol(raw: unknown): string {
-  return String(raw ?? "").toLowerCase().replace(/[\s_-]+/g, "");
+  return String(raw ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
 function pickItemForSymbol(symbol: string): TradeItemId | null {
   const s = normalizeSymbol(symbol);
-  if (["pricedollarrl", "dollar", "usd", "usdirt", "pricedollar", "dollarrl", "priceusd"].includes(s)) return "usd_irt";
-  if (["priceeur", "eur", "eurirt", "euro", "eurl"].includes(s)) return "eur_irt";
-  if (["geram18", "gold18", "18", "gold18k", "gram18", "geram18gram", "gold18gram"].includes(s)) return "gold18_irt";
-  if (["geram24", "gold24", "24", "gold24k", "gram24", "geram24gram", "gold24gram"].includes(s)) return "gold24_irt";
-  if (["sekee", "sekkeh", "coinemami", "emami", "seke", "coin", "coinemamiirt", "sekkeyeemami"].includes(s) || s.includes("sekke") || s.includes("emami")) return "coin_emami_irt";
+  if (["pricedollarrl", "dollar", "usd", "usdirt", "pricedollar", "dollarrl", "priceusd", "usdexchangerate", "dollarexchange"].includes(s)) return "usd_irt";
+  if (["priceeur", "eur", "eurirt", "euro", "eurl", "eurrial", "eurexchangerate"].includes(s)) return "eur_irt";
+  if (["geram18", "gold18", "gold18k", "18", "gram18", "geram18gram", "gold18gram", "gold18gramtoman"].includes(s)) return "gold18_irt";
+  if (["geram24", "gold24", "gold24k", "24", "gram24", "geram24gram", "gold24gram"].includes(s)) return "gold24_irt";
+  if (["sekee", "sekkeh", "coinemami", "emami", "seke", "coin", "coinemamiirt", "sekkeyeemami", "emamicoin"].includes(s) || s.includes("sekke") || s.includes("emami")) return "coin_emami_irt";
+  if (["xauusd", "goldounce", "ounce", "xau"].includes(s)) return "gold_ounce_usd";
+  if (["btc", "bitcoin", "cryptobitcoin"].includes(s)) return "btc_usd";
+  if (["eth", "ethereum", "ether", "cryptoethereum"].includes(s)) return "eth_usd";
+  if (["doge", "dogecoin", "cryptodogecoin"].includes(s)) return "doge_usd";
   return null;
 }
 
@@ -144,7 +168,7 @@ function rowValue(row: Record<string, unknown>): number | null {
 }
 
 function rowChangePercent(row: Record<string, unknown>): number | null {
-  for (const key of ["percent", "dp", "change_percent", "changePercent", "priceChangePercent24h"]) {
+  for (const key of ["percent", "dp", "change_percent", "changePercent", "change", "priceChangePercent24h"]) {
     const value = parseNumber(row[key], true);
     if (value !== null) return value;
   }
@@ -155,10 +179,10 @@ function rowUpdatedAt(row: Record<string, unknown>, nowIso: string): string {
   const date = row.date ?? row.jalali_date ?? row.updated_at ?? row.updatedAt;
   const time = row.time ?? row.updated_time;
   const combined = typeof date === "string" && typeof time === "string" && !date.includes("T") && !date.includes(" ") ? `${date} ${time}` : date;
-  return parseDate(combined, true) ?? parseDate(row.ts ?? row.timestamp, true) ?? nowIso;
+  return parseDate(combined, true) ?? parseDate(row.ts ?? row.timestamp ?? row.time_unix, true) ?? nowIso;
 }
 
-/** TGJU: one public JSON for dollar, euro, gold and coin (values are Rial). */
+/** TGJU: one public JSON for dollar, euro, gold, coin and crypto (Rial items and USD crypto). */
 export async function fetchTgju(ctx: SourceFetchContext): Promise<Quote[]> {
   const payload = await getJson(ctx, "https://call1.tgju.org/ajax.json", { "user-agent": BROWSER_UA });
   const current = payload && typeof payload === "object" ? (payload as { current?: Record<string, unknown> }).current : null;
@@ -169,6 +193,9 @@ export async function fetchTgju(ctx: SourceFetchContext): Promise<Quote[]> {
     ["geram18", "gold18_irt"],
     ["geram24", "gold24_irt"],
     ["sekee", "coin_emami_irt"],
+    ["crypto-bitcoin", "btc_usd"],
+    ["crypto-ethereum", "eth_usd"],
+    ["crypto-dogecoin", "doge_usd"],
   ];
   const quotes: Quote[] = [];
   for (const [symbol, item] of specs) {
@@ -183,11 +210,23 @@ export async function fetchTgju(ctx: SourceFetchContext): Promise<Quote[]> {
   return quotes;
 }
 
-/** BrsApi (keyed): gold and currency JSON. Values are Rial. */
+/** BrsApi (keyed): gold and currency JSON. Its documented unit is Toman, changed to Rial here. */
 export async function fetchBrsApi(ctx: SourceFetchContext): Promise<Quote[]> {
   const key = ctx.keys.brsapi?.trim();
   if (!key) throw new MissingKeyError("کلید BRSAPI_KEY ثبت نشده است.");
-  const payload = await getJson(ctx, `https://api.brsapi.ir/Market/Gold_Currency.php?key=${encodeURIComponent(key)}`, { "user-agent": BROWSER_UA });
+  let payload: unknown;
+  try {
+    payload = await getJson(ctx, `https://api.brsapi.ir/Market/Gold_Currency.php?key=${encodeURIComponent(key)}`, { "user-agent": BROWSER_UA });
+  } catch (error) {
+    if (error instanceof SourceHttpError && error.status === 401) {
+      throw new SourceError("کلید BRSAPI_KEY نامعتبر یا منقضی شده است (HTTP 401).");
+    }
+    if (error instanceof SourceHttpError && error.status === 403) {
+      throw new SourceError("BrsApi درخواست این سرور را رد کرد (HTTP 403)؛ سرویس طلا و ارز BrsApi ممکن است برای دسترسی عمومی متوقف شده باشد.");
+    }
+    throw error;
+  }
+  const root = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const rows = collectRows(payload, ["gold", "currency", "coin", "coins", "data", "result", "items"]);
   const map = new Map<TradeItemId, Record<string, unknown>>();
   for (const row of rows) {
@@ -196,37 +235,79 @@ export async function fetchBrsApi(ctx: SourceFetchContext): Promise<Quote[]> {
   }
   const quotes: Quote[] = [];
   for (const [item, row] of map) {
-    const value = rowValue(row);
-    if (value === null) continue;
+    const rawValue = rowValue(row);
+    if (rawValue === null) continue;
+    const value = toItemUnit(rawValue, item, String(row.unit ?? root.unit ?? ""), true);
+    if (!(value > 0)) continue;
     quotes.push(quote("brsapi", item, value, rowUpdatedAt(row, ctx.nowIso), rowChangePercent(row)));
   }
   if (quotes.length === 0) throw new SourceError("BrsApi قیمت معتبری برنگرداند.");
   return quotes;
 }
 
+function collectTindexRows(payload: unknown): Record<string, unknown>[] {
+  const rows: Record<string, unknown>[] = [];
+  const data = payload && typeof payload === "object" ? (payload as { data?: unknown }).data : null;
+  const addRows = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record.rows)) {
+      for (const row of record.rows) if (row && typeof row === "object") rows.push(row as Record<string, unknown>);
+    }
+  };
+  if (Array.isArray(data)) {
+    for (const entry of data) {
+      if (!entry || typeof entry !== "object") continue;
+      const record = entry as Record<string, unknown>;
+      if (Array.isArray(record.rows)) addRows(record);
+      else if (record.slug || record.price !== undefined) rows.push(record);
+    }
+  } else if (data && typeof data === "object") {
+    addRows(data);
+  }
+  if (rows.length === 0) return collectRows(payload, ["data", "result", "quotes", "items", "gold", "currency", "coin", "coins"]);
+  return rows;
+}
+
 /**
- * Tindex (keyed): the setting TINDEX_API_URL and TINDEX_KEY are used. The parser accepts the
- * common shapes (a plain list or a list under data/result/quotes/items/gold/currency/coin).
+ * Tindex (keyed): the documented public API is https://tindex.app/api/public/boards with
+ * Authorization: Bearer <token>. Values are in Toman since July 2026 and become Rial here.
  */
 export async function fetchTindex(ctx: SourceFetchContext): Promise<Quote[]> {
   const key = ctx.keys.tindex?.trim();
   if (!key) throw new MissingKeyError("کلید TINDEX_KEY ثبت نشده است.");
-  const payload = await getJson(ctx, ctx.tindexUrl, {
-    "user-agent": BROWSER_UA,
-    Authorization: `Bearer ${key}`,
-    "x-api-key": key,
-    apikey: key,
-  });
-  const rows = collectRows(payload, ["data", "result", "quotes", "items", "gold", "currency", "coin", "coins"]);
+  let payload: unknown;
+  try {
+    payload = await getJson(ctx, ctx.tindexUrl, {
+      "user-agent": BROWSER_UA,
+      Authorization: `Bearer ${key}`,
+    });
+  } catch (error) {
+    if (error instanceof SourceHttpError) {
+      if (error.status === 401) throw new SourceError("کلید TINDEX_KEY نامعتبر یا منقضی شده است (HTTP 401).");
+      if (error.status === 403) throw new SourceError("Tindex دسترسی این سرور را رد کرد (HTTP 403).");
+      if (error.status === 404) throw new SourceError("نشانی API تیندکس پیدا نشد (HTTP 404)؛ مقدار TINDEX_API_URL را بررسی کن.");
+      if (error.status >= 500) throw new SourceError(`سرور Tindex خطا داد (HTTP ${error.status}).`);
+    }
+    throw error;
+  }
+  const root = payload && typeof payload === "object" ? payload as { success?: boolean; message?: string } : {};
+  if (root.success === false) {
+    const detail = typeof root.message === "string" && root.message.trim() ? root.message.trim().slice(0, 180) : "";
+    throw new SourceError(`Tindex درخواست را رد کرد${detail ? `: ${detail}` : "."}`);
+  }
+  const rows = collectTindexRows(payload);
   const map = new Map<TradeItemId, Record<string, unknown>>();
   for (const row of rows) {
-    const item = pickItemForSymbol(String(row.symbol ?? row.key ?? row.name ?? row.item ?? row.code ?? ""));
+    const item = pickItemForSymbol(String(row.slug ?? row.symbol ?? row.key ?? row.name ?? row.item ?? row.code ?? ""));
     if (item && !map.has(item)) map.set(item, row);
   }
   const quotes: Quote[] = [];
   for (const [item, row] of map) {
-    const value = rowValue(row);
-    if (value === null) continue;
+    const rawValue = rowValue(row);
+    if (rawValue === null) continue;
+    const value = toItemUnit(rawValue, item, String(row.unit ?? ""), true);
+    if (!(value > 0)) continue;
     quotes.push(quote("tindex", item, value, rowUpdatedAt(row, ctx.nowIso), rowChangePercent(row)));
   }
   if (quotes.length === 0) throw new SourceError("Tindex قیمت معتبری برنگرداند.");

@@ -2,6 +2,7 @@ import {
   ITEM_CANDIDATES,
   SOURCE_IDS,
   TRADE_ITEMS,
+  TRADE_SOURCE_CACHE_TTL_MS,
   TRADE_SOURCES,
   type TradeHealthResponse,
   type TradeItemResult,
@@ -145,7 +146,8 @@ export function createTradeService(options: TradeServiceOptions = {}): TradeServ
       quotes,
       fromCache: false,
     };
-    cache.set(id, { expiresAt: timestamp + cacheTtlMs, snapshot });
+    const sourceTtl = Math.max(cacheTtlMs, TRADE_SOURCE_CACHE_TTL_MS[id] ?? 0);
+    cache.set(id, { expiresAt: timestamp + sourceTtl, snapshot });
     return snapshot;
   }
 

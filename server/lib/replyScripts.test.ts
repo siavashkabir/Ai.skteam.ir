@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ReplyScriptFilter, hasCjk, stripStrayScripts } from "./replyScripts";
+import { isBrokenAnswer } from "./answerQuality";
+import { hasMixedSentence } from "./language";
 
 describe("stripStrayScripts", () => {
   it("keeps a plain Persian answer as it is", () => {
@@ -34,6 +36,24 @@ describe("stripStrayScripts", () => {
     expect(hasCjk("安全")).toBe(true);
     expect(hasCjk("سلام")).toBe(false);
   });
+
+  it.each([
+    ["نگiran", "نگ"],
+    ["جونتdataم", "جونتم"],
+    ["دور و برت بگردم کهماش", "دور و برت بگردم کهماش"],
+    ["جانِdelta", "جان"],
+  ])("removes Latin glued to Persian and keeps the sample readable: %s", (input, expected) => {
+    const clean = stripStrayScripts(input);
+    expect(clean).toBe(expected);
+    expect(clean).not.toMatch(/[A-Za-z]/);
+    expect(hasMixedSentence(clean)).toBe(false);
+    expect(isBrokenAnswer(clean)).toBe(false);
+  });
+
+  it("keeps a Latin word that is a real technical name separated by a space", () => {
+    expect(stripStrayScripts("از API و React استفاده کن")).toBe("از API و React استفاده کن");
+    expect(stripStrayScripts("این کد:\n```js\nconst نگiran = 1;\n```\nتموم.")).toBe("این کد:\n```js\nconst نگiran = 1;\n```\nتموم.");
+  });
 });
 
 describe("ReplyScriptFilter", () => {
@@ -60,5 +80,17 @@ describe("ReplyScriptFilter", () => {
     const filter = new ReplyScriptFilter();
     filter.push("good ");
     expect(filter.push("你好")).toBe("");
+  });
+
+  it("cleans Latin glued to Persian, also when the Latin piece arrives in its own delta", () => {
+    expect(new ReplyScriptFilter().push("نگiran")).toBe("نگ");
+    expect(new ReplyScriptFilter().push("جونتdataم")).toBe("جونتم");
+    expect(new ReplyScriptFilter().push("جانِdelta")).toBe("جان");
+    const stream = new ReplyScriptFilter();
+    const out = [stream.push("جونت"), stream.push("data"), stream.push("م")].join("");
+    expect(out).toBe("جونتم");
+    const glued = new ReplyScriptFilter();
+    const split = [glued.push("نگ"), glued.push("i"), glued.push("ran")].join("");
+    expect(split).toBe("نگ");
   });
 });

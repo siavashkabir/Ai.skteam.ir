@@ -5,6 +5,7 @@ import { createServiceRoleClient } from "../supabase";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
 import { selectTranscriptionModel, type TranscriptionCandidate } from "../lib/voiceModels";
 import { cloudflareAccountBase, isCloudflareAi } from "../providers/modelList";
+import { envProviderKey, envTranscribeTarget } from "../lib/envProviders";
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -69,7 +70,8 @@ export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
     const svc = createServiceRoleClient();
     if (!svc) return c.json({ ready: false, reason: "SERVER_NOT_CONFIGURED" });
     const model = await pickTranscriptionModel(svc).catch(() => null);
-    return c.json({ ready: Boolean(model), reason: model ? null : "TRANSCRIPTION_NOT_CONFIGURED" });
+    const ready = Boolean(model) || Boolean(envTranscribeTarget());
+    return c.json({ ready, reason: ready ? null : "TRANSCRIPTION_NOT_CONFIGURED" });
   });
 
   app.post("/api/v1/voice/transcribe", async c => {
@@ -89,24 +91,46 @@ export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
     if (Number(file.size_bytes ?? 0) > MAX_AUDIO_BYTES) return c.json({ error: "AUDIO_TOO_LARGE" }, 413);
 
     const model = await pickTranscriptionModel(svc);
-    // No transcription model in the voice category: the member must type the text instead. The
-    // client shows this reason and does not send raw audio to a chat model that cannot read it.
-    if (!model) return c.json({ supported: false, reason: "NO_TRANSCRIPTION_MODEL", text: null });
-
-    const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: model.providerId, p_exclude: [] });
-    const claim = Array.isArray(claimed) ? claimed[0] : null;
-    if (!claim) return c.json({ supported: false, reason: "NO_TRANSCRIPTION_KEY", text: null });
-
-    const apiKey = await decryptSecret(
-      claim.r_ciphertext as string,
-      providerKeyAad(claim.r_id as string, model.providerId),
-    );
-    if (!apiKey) return c.json({ supported: false, reason: "NO_TRANSCRIPTION_KEY", text: null });
+    // First the voice category's own model; if it is missing or has no usable key, the Worker's
+    // Groq Whisper key is the fallback. With neither, the member types instead of sending audio.
+    let providerId = model?.providerId ?? "";
+    let catalogKey = model?.catalogKey ?? "";
+    let endpoint = model?.endpoint ? String(model.endpoint).replace(/\/+$/, "") : "";
+    let apiKey: string | null = null;
+    let keyRowId: string | null = null;
+    let keyProviderId = model?.providerId ?? "";
+    if (model) {
+      const { data: claimed } = await svc.rpc("claim_provider_key", { p_provider_id: model.providerId, p_exclude: [] });
+      const claim = Array.isArray(claimed) ? claimed[0] : null;
+      if (claim) {
+        const decrypted = await decryptSecret(
+          claim.r_ciphertext as string,
+          providerKeyAad(claim.r_id as string, model.providerId),
+        );
+        if (decrypted) {
+          apiKey = decrypted;
+          keyRowId = String(claim.r_id);
+          keyProviderId = model.providerId;
+        }
+      }
+    }
+    const envTarget = envTranscribeTarget();
+    if (!apiKey && envTarget) {
+      const envKey = envProviderKey(envTarget.providerId);
+      if (envKey) {
+        apiKey = envKey;
+        providerId = envTarget.providerId;
+        catalogKey = envTarget.model;
+        endpoint = envTarget.endpoint;
+      }
+    }
+    if (!apiKey) {
+      return c.json({ supported: false, reason: model || envTarget ? "NO_TRANSCRIPTION_KEY" : "NO_TRANSCRIPTION_MODEL", text: null });
+    }
 
     const { data: blob, error: downloadError } = await svc.storage.from(BUCKET).download(String(file.object_key));
     if (downloadError || !blob) return c.json({ error: "AUDIO_READ_FAILED" }, 502);
 
-    const endpoint = String(model.endpoint).replace(/\/+$/, "");
     let status = 0;
     let transcript: string | null = null;
     try {
@@ -115,8 +139,8 @@ export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
         const accountBase = cloudflareAccountBase(endpoint);
         if (!accountBase) throw new Error("INVALID_CLOUDFLARE_ENDPOINT");
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        const audio = /whisper-large-v3-turbo/i.test(model.catalogKey) ? toBase64(bytes) : Array.from(bytes);
-        const response = await fetch(`${accountBase}/ai/run/${model.catalogKey}`, {
+        const audio = /whisper-large-v3-turbo/i.test(catalogKey) ? toBase64(bytes) : Array.from(bytes);
+        const response = await fetch(`${accountBase}/ai/run/${catalogKey}`, {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({ audio }),
@@ -131,7 +155,7 @@ export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
       } else {
         const form = new FormData();
         form.append("file", blob, `voice.${String(file.mime_type).includes("ogg") ? "ogg" : String(file.mime_type).includes("mp4") ? "mp4" : "webm"}`);
-        form.append("model", model.catalogKey);
+        form.append("model", catalogKey);
         form.append("response_format", "json");
         const response = await fetch(`${endpoint}/audio/transcriptions`, {
           method: "POST",
@@ -148,13 +172,15 @@ export function registerTranscribeRoutes(app: Hono<AppEnv>): void {
     } catch {
       status = 0;
     }
-    await svc.rpc("report_provider_key_result", {
-      p_key_id: claim.r_id,
-      p_status: status,
-      p_tokens: 0,
-      p_retry_after_seconds: null,
-      p_error: status ? null : "no response",
-    });
+    if (keyRowId) {
+      await svc.rpc("report_provider_key_result", {
+        p_key_id: keyRowId,
+        p_status: status,
+        p_tokens: 0,
+        p_retry_after_seconds: null,
+        p_error: status ? null : "no response",
+      });
+    }
 
     // The model is there but the answer was empty: the member is told, so no silent dead end.
     if (!transcript) return c.json({ supported: true, reason: "TRANSCRIPTION_FAILED", text: null });

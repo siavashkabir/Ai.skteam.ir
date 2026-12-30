@@ -54,19 +54,26 @@ const tgjuPayload = {
     geram18: { p: "252,124,000", dp: 0.4, ts: "2026-12-29 12:00:00" },
     geram24: { p: "336,165,000", ts: "2026-12-29 12:00:00" },
     sekee: { p: "2,534,950,000", ts: "2026-12-29 12:00:00" },
+    "crypto-bitcoin": { p: "48676.42", dp: -0.5, ts: "2026-12-29 12:00:00" },
+    "crypto-ethereum": { p: "1576.05", dp: 0.7, ts: "2026-12-29 12:00:00" },
+    "crypto-dogecoin": { p: "0.04665489", dp: 1.1, ts: "2026-12-29 12:00:00" },
   },
 };
 
+// BrsApi documents Toman units: 290,700 Toman must become 2,907,000 Rial.
 const brsPayload = {
-  gold: [{ symbol: "geram18", price: "252,124,000", percent: 0.4, date: "2026-12-29", time: "12:00:00" }],
-  currency: [{ symbol: "price_dollar_rl", price: 2907000, percent: 1.2, date: "2026-12-29", time: "12:00:00" }],
-  coin: [{ symbol: "sekee", price: 2534950000, date: "2026-12-29", time: "12:00:00" }],
+  gold: [{ symbol: "geram18", price: "25,212,400", unit: "تومان", percent: 0.4, date: "2026-12-29", time: "12:00:00" }],
+  currency: [{ symbol: "price_dollar_rl", price: 290700, unit: "تومان", percent: 1.2, date: "2026-12-29", time: "12:00:00" }],
+  coin: [{ symbol: "sekee", price: 253495000, unit: "تومان", date: "2026-12-29", time: "12:00:00" }],
 };
 
+// Tindex public boards API: rows are in Toman since July 2026 and become Rial.
 const tindexPayload = {
+  success: true,
   data: [
-    { symbol: "usd", price: 2900000 },
-    { symbol: "gold18", price: 252000000 },
+    { key: "currency", rows: [{ slug: "USD-EXCHANGE-RATE", price: 290000, unit: "تومان", change: 0.5, updated_at: "2026-12-29T08:20:00Z" }] },
+    { key: "gold", rows: [{ slug: "GOLD-18K", price: 25200000, unit: "تومان/گرم", change: -0.2, updated_at: "2026-12-29T08:20:00Z" }] },
+    { key: "crypto", rows: [{ slug: "btc", price: 48700, unit: "دلار", updated_at: "2026-12-29T08:20:00Z" }] },
   ],
 };
 
@@ -117,6 +124,10 @@ describe("trade source adapters (mock)", () => {
     expect(snapshot.quotes.find(q => q.item === "gold18_irt")?.value).toBe(252124000);
     expect(snapshot.quotes.find(q => q.item === "gold24_irt")?.value).toBe(336165000);
     expect(snapshot.quotes.find(q => q.item === "coin_emami_irt")?.value).toBe(2534950000);
+    expect(snapshot.quotes.find(q => q.item === "btc_usd")?.value).toBe(48676.42);
+    expect(snapshot.quotes.find(q => q.item === "eth_usd")?.value).toBe(1576.05);
+    expect(snapshot.quotes.find(q => q.item === "doge_usd")?.value).toBe(0.04665489);
+    expect(snapshot.quotes.find(q => q.item === "btc_usd")?.unit).toBe("USD");
     expect(snapshot.quotes.every(q => q.source === "tgju" && q.sourceLabel === "TGJU")).toBe(true);
     expect(snapshot.quotes.every(q => Number.isFinite(Date.parse(q.updatedAt)))).toBe(true);
   });
@@ -131,6 +142,7 @@ describe("trade source adapters (mock)", () => {
     expect(snapshot.quotes.find(q => q.item === "usd_irt")?.value).toBe(2907000);
     expect(snapshot.quotes.find(q => q.item === "gold18_irt")?.value).toBe(252124000);
     expect(snapshot.quotes.find(q => q.item === "coin_emami_irt")?.value).toBe(2534950000);
+    expect(snapshot.quotes.every(q => q.unit === "IRR")).toBe(true);
 
     const noKey = serviceWith(() => jsonResponse(brsPayload));
     const missing = await noKey.service.source("brsapi");
@@ -144,11 +156,11 @@ describe("trade source adapters (mock)", () => {
 
   it("Tindex uses TINDEX_KEY and TINDEX_API_URL; without key it reports missing_key and never calls the network", async () => {
     const withKey = serviceWith(url => {
-      expect(url).toBe("https://tindex.example/v1/quotes");
+      expect(url).toBe("https://tindex.app/api/public/boards");
       return jsonResponse(tindexPayload);
     }, {
       getKeys: () => ({ tindex: "tindex-key" }),
-      getTindexUrl: () => "https://tindex.example/v1/quotes",
+      getTindexUrl: () => "https://tindex.app/api/public/boards",
     });
     const snapshot = await withKey.service.source("tindex");
     expect(withKey.calls).toHaveLength(1);
@@ -157,7 +169,11 @@ describe("trade source adapters (mock)", () => {
     expect(snapshot.health.status).toBe("ok");
     expect(snapshot.quotes.find(q => q.item === "usd_irt")?.value).toBe(2900000);
     expect(snapshot.quotes.find(q => q.item === "gold18_irt")?.value).toBe(252000000);
-
+    // Toman values become Rial; the crypto row is already in Dollar and stays as it is.
+    expect(snapshot.quotes.find(q => q.item === "btc_usd")?.value).toBe(48700);
+    expect(snapshot.quotes.find(q => q.item === "btc_usd")?.unit).toBe("USD");
+    expect(snapshot.quotes.find(q => q.item === "usd_irt")?.changePercent).toBe(0.5);
+    expect(snapshot.quotes.find(q => q.item === "usd_irt")?.updatedAt).toBe("2026-12-29T08:20:00.000Z");
     const noKey = serviceWith(() => jsonResponse(tindexPayload));
     const missing = await noKey.service.source("tindex");
     expect(noKey.calls).toHaveLength(0);
@@ -274,6 +290,55 @@ describe("trade cache and failures", () => {
     expect(snapshot.quotes).toEqual([]);
   });
 
+  it("turns BrsApi 401/403 and Tindex 401/404/5xx into specific Persian messages", async () => {
+    const brs401 = serviceWith(() => jsonResponse({}, 401), { getKeys: () => ({ brsapi: "bad" }) });
+    const brs401Snapshot = await brs401.service.source("brsapi");
+    expect(brs401Snapshot.health.status).toBe("error");
+    expect(brs401Snapshot.health.errorFa).toContain("BRSAPI_KEY");
+    expect(brs401Snapshot.health.errorFa).toContain("401");
+    expect(brs401Snapshot.quotes).toEqual([]);
+
+    const brs403 = serviceWith(() => jsonResponse({}, 403), { getKeys: () => ({ brsapi: "bad" }) });
+    const brs403Snapshot = await brs403.service.source("brsapi");
+    expect(brs403Snapshot.health.errorFa).toContain("BrsApi");
+    expect(brs403Snapshot.health.errorFa).toContain("403");
+    expect(brs403Snapshot.health.errorFa).toContain("متوقف");
+
+    const tindex401 = serviceWith(() => jsonResponse({}, 401), { getKeys: () => ({ tindex: "bad" }), getTindexUrl: () => "https://tindex.app/api/public/boards" });
+    const tindex401Snapshot = await tindex401.service.source("tindex");
+    expect(tindex401Snapshot.health.status).toBe("error");
+    expect(tindex401Snapshot.health.errorFa).toContain("TINDEX_KEY");
+    expect(tindex401Snapshot.health.errorFa).toContain("401");
+
+    const tindex404 = serviceWith(() => jsonResponse({}, 404), { getKeys: () => ({ tindex: "k" }), getTindexUrl: () => "https://tindex.app/api/public/boards" });
+    expect((await tindex404.service.source("tindex")).health.errorFa).toContain("TINDEX_API_URL");
+
+    const tindex530 = serviceWith(() => jsonResponse({}, 530), { getKeys: () => ({ tindex: "k" }), getTindexUrl: () => "https://tindex.app/api/public/boards" });
+    const tindex530Snapshot = await tindex530.service.source("tindex");
+    expect(tindex530Snapshot.health.status).toBe("error");
+    expect(tindex530Snapshot.health.errorFa).toContain("Tindex");
+    expect(tindex530Snapshot.health.errorFa).toContain("530");
+  });
+
+  it("keeps Tindex in cache for five minutes to respect its daily request limit", async () => {
+    const { service, calls, advance } = serviceWith(() => jsonResponse(tindexPayload), {
+      getKeys: () => ({ tindex: "k" }),
+      getTindexUrl: () => "https://tindex.app/api/public/boards",
+      cacheTtlMs: 30_000,
+    });
+    expect((await service.source("tindex")).fromCache).toBe(false);
+    expect(calls).toHaveLength(1);
+    advance(31_000);
+    expect((await service.source("tindex")).fromCache).toBe(true);
+    expect(calls).toHaveLength(1);
+    advance(4 * 60_000);
+    expect((await service.source("tindex")).fromCache).toBe(true);
+    expect(calls).toHaveLength(1);
+    advance(30_000);
+    expect((await service.source("tindex")).fromCache).toBe(false);
+    expect(calls).toHaveLength(2);
+  });
+
   it("aggregates with fallback and shows errors instead of fabricated numbers when all candidates fail", async () => {
     const failing = serviceWith(() => jsonResponse({}, 503));
     const noKeyPrices: TradePricesResponse = await failing.service.prices();
@@ -295,7 +360,7 @@ describe("trade cache and failures", () => {
     expect(health.sources.every(source => source.lastAnsweredAt === null)).toBe(true);
 
     const fallback = serviceWith(url => {
-      if (url.includes("brsapi.ir")) return jsonResponse({ currency: [{ symbol: "price_dollar_rl", price: 2910000 }] });
+      if (url.includes("brsapi.ir")) return jsonResponse({ currency: [{ symbol: "price_dollar_rl", price: 291000, unit: "تومان" }] });
       return jsonResponse({}, 503);
     }, { getKeys: () => ({ brsapi: "brs-key" }) });
     const prices: TradePricesResponse = await fallback.service.prices();
@@ -353,12 +418,23 @@ describe("trade routes and helpers", () => {
     const ask = await app.request("/api/v1/trade/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "دلار چنده؟" }) });
     expect(ask.status).toBe(401);
     expect((await ask.json() as { error: string }).error).toBe("UNAUTHORIZED");
+
+    // Every portfolio path needs a signed-in member; there is no public read or write.
+    const portfolioGet = await app.request("/api/v1/trade/portfolio");
+    expect(portfolioGet.status).toBe(401);
+    const portfolioPost = await app.request("/api/v1/trade/portfolio", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ assetId: "usd_irt", quantity: 1, avgBuyPrice: 1 }) });
+    expect(portfolioPost.status).toBe(401);
+    const portfolioDelete = await app.request("/api/v1/trade/portfolio/11111111-1111-4111-8111-111111111111", { method: "DELETE" });
+    expect(portfolioDelete.status).toBe(401);
   });
 
   it("routes market price questions to the trade tool, not to model memory", () => {
     expect(classifyRequest("دلار چنده؟").tool).toBe("trade");
     expect(classifyRequest("قیمت طلا و سکه امروز چنده").tool).toBe("trade");
     expect(classifyRequest("بیت‌کوین الان چنده؟").tool).toBe("trade");
+    expect(classifyRequest("پرتفوی من چقدر سود کرده؟").tool).toBe("trade");
+    expect(classifyRequest("طلای من را بفروشم یا نگه دارم؟").tool).toBe("trade");
+    expect(classifyRequest("سود بانکی چقدر است؟").tool).toBe("chat");
     expect(classifyRequest("طلا چیست؟").tool).toBe("chat");
     expect(classifyRequest("یک عکس از قیمت دلار بساز").tool).toBe("image");
     expect(classifyRequest("کد این فایل را اصلاح کن").tool).toBe("code");
@@ -379,7 +455,9 @@ describe("trade routes and helpers", () => {
       process.env.TINDEX_API_URL = "https://tindex.example/custom";
       expect(tindexApiUrlFromEnv()).toBe("https://tindex.example/custom");
       delete process.env.TINDEX_API_URL;
-      expect(tindexApiUrlFromEnv()).toBe("https://api.tindex.ir/v1/market/quotes");
+      expect(tindexApiUrlFromEnv()).toBe("https://tindex.app/api/public/boards");
+      process.env.TINDEX_API_URL = "https://api.tindex.ir/v1/market/quotes";
+      expect(tindexApiUrlFromEnv()).toBe("https://tindex.app/api/public/boards");
     } finally {
       if (saved === undefined) delete process.env.BRSAPI_KEY;
       else process.env.BRSAPI_KEY = saved;

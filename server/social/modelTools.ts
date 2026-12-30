@@ -4,6 +4,7 @@ import { chainFromRows, type ChainRow, type Target } from "../lib/providers";
 import { modelSupportsTools } from "../lib/toolSupport";
 import { decryptSecret, providerKeyAad } from "../providerSecrets";
 import { isKeylessProvider, providerAuthHeaders } from "../lib/keyless";
+import { claimEnvProviderKey, envProviderKey, withEnvChatTarget } from "../lib/envProviders";
 
 export const MODEL_TOOLS_UNSUPPORTED_CODE = "MODEL_TOOLS_UNSUPPORTED";
 export const MODEL_TOOLS_UNSUPPORTED_MESSAGE = "مدل فعلی گفت‌وگو از صدا زدن ابزار پشتیبانی نمی‌کند. در تنظیمات مسیریابی، مدل دارای ابزار را به‌عنوان مدل اول انتخاب کن.";
@@ -33,17 +34,19 @@ export async function resolveAssistantModel(svc: SupabaseClient, options: { requ
     const { data } = await svc.rpc("get_route_chain", { p_category: "chat" });
     rows = (Array.isArray(data) ? data : []) as ChainRow[];
   } catch { rows = []; }
-  const chain = chainFromRows(rows);
+  const chain = withEnvChatTarget(chainFromRows(rows));
   if (chain.length === 0) {
     return { ok: false, error: { code: "AI_NOT_CONFIGURED", message: NO_ASSISTANT_MODEL_MESSAGE, status: 503 } };
   }
   const first = chain[0];
   let capabilities: unknown = null;
-  try {
-    const { data } = await svc.from("ai_models")
-      .select("capabilities").eq("catalog_key", first.model).eq("provider_connection_id", first.providerId).maybeSingle();
-    capabilities = (data as { capabilities?: unknown } | null)?.capabilities ?? null;
-  } catch { capabilities = null; }
+  if (!first.providerId.startsWith("env:")) {
+    try {
+      const { data } = await svc.from("ai_models")
+        .select("capabilities").eq("catalog_key", first.model).eq("provider_connection_id", first.providerId).maybeSingle();
+      capabilities = (data as { capabilities?: unknown } | null)?.capabilities ?? null;
+    } catch { capabilities = null; }
+  }
   if (options.requireTools !== false && !modelSupportsTools(capabilities)) {
     return { ok: false, error: { code: MODEL_TOOLS_UNSUPPORTED_CODE, message: MODEL_TOOLS_UNSUPPORTED_MESSAGE, status: 400 } };
   }
@@ -94,11 +97,17 @@ export async function callAssistantModel(input: {
   let lastError: AssistantCallError = { code: "MODEL_CALL_FAILED", message: "فراخوانی مدل انجام نشد.", status: 502 };
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let claim: { id: string; ciphertext: string } | null = null;
-    try {
-      const { data } = await input.svc.rpc("claim_provider_key", { p_provider_id: input.target.providerId, p_exclude: excluded });
-      const row = Array.isArray(data) ? data[0] : null;
-      if (row && typeof row.r_ciphertext === "string") claim = { id: String(row.r_id), ciphertext: row.r_ciphertext };
-    } catch { claim = null; }
+    if (input.target.providerId.startsWith("env:")) {
+      const envClaim = claimEnvProviderKey(input.target.providerId, excluded);
+      if (!envClaim) break;
+      claim = { id: envClaim.id, ciphertext: envClaim.ciphertext };
+    } else {
+      try {
+        const { data } = await input.svc.rpc("claim_provider_key", { p_provider_id: input.target.providerId, p_exclude: excluded });
+        const row = Array.isArray(data) ? data[0] : null;
+        if (row && typeof row.r_ciphertext === "string") claim = { id: String(row.r_id), ciphertext: row.r_ciphertext };
+      } catch { claim = null; }
+    }
     if (!claim) {
       // A keyless provider (for example OVHcloud anonymous) still gets one virtual turn.
       if (isKeylessProvider({ provider: input.target.provider, endpoint: input.target.endpoint }) && !excluded.includes("__keyless__")) {
@@ -109,7 +118,9 @@ export async function callAssistantModel(input: {
     let apiKey = "";
     if (claim.id) {
       excluded.push(claim.id);
-      apiKey = (await decryptSecret(claim.ciphertext, providerKeyAad(claim.id, input.target.providerId))) ?? "";
+      apiKey = claim.id.startsWith("env:")
+        ? (envProviderKey(claim.id) ?? "")
+        : ((await decryptSecret(claim.ciphertext, providerKeyAad(claim.id, input.target.providerId))) ?? "");
       if (!apiKey) continue;
     }
     let response: Response;
@@ -161,7 +172,7 @@ export async function callAssistantModel(input: {
 }
 
 async function report(svc: SupabaseClient, keyId: string, result: { status: number; tokens: number; error?: string }): Promise<void> {
-  if (!keyId) return; // keyless provider: no key row to update
+  if (!keyId || keyId.startsWith("env:")) return; // keyless/env provider: no key row to update
   try {
     await svc.rpc("report_provider_key_result", { p_key_id: keyId, p_status: result.status, p_tokens: result.tokens, p_retry_after_seconds: null, p_error: result.error ?? null });
   } catch { /* bookkeeping never breaks a reply */ }

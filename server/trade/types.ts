@@ -121,13 +121,18 @@ export function sourceLabel(id: TradeSourceId): string {
 
 /** Which source is preferred for an item, in order. Later sources are fallbacks. */
 export const ITEM_CANDIDATES: Record<TradeItemId, TradeSourceId[]> = {
-  usd_irt: ["tgju", "brsapi", "tindex"],
-  eur_irt: ["tgju", "brsapi", "tindex"],
-  gold18_irt: ["tgju", "brsapi", "tindex"],
-  gold24_irt: ["tgju", "brsapi", "tindex"],
-  coin_emami_irt: ["tgju", "brsapi", "tindex"],
-  gold_ounce_usd: ["yahoo"],
-  btc_usd: ["okx", "coingecko", "wallex"],
-  eth_usd: ["okx", "coingecko", "wallex"],
-  doge_usd: ["okx", "coingecko", "wallex"],
+  usd_irt: ["tgju", "tindex", "brsapi"],
+  eur_irt: ["tgju", "tindex", "brsapi"],
+  gold18_irt: ["tgju", "tindex", "brsapi"],
+  gold24_irt: ["tgju", "tindex", "brsapi"],
+  coin_emami_irt: ["tgju", "tindex", "brsapi"],
+  gold_ounce_usd: ["yahoo", "tindex"],
+  btc_usd: ["okx", "coingecko", "wallex", "tgju", "tindex"],
+  eth_usd: ["okx", "coingecko", "wallex", "tgju", "tindex"],
+  doge_usd: ["okx", "coingecko", "wallex", "tgju", "tindex"],
+};
+
+/** Tindex free plan allows only 300 requests a day; keep its cache five minutes long. */
+export const TRADE_SOURCE_CACHE_TTL_MS: Partial<Record<TradeSourceId, number>> = {
+  tindex: 5 * 60_000,
 };

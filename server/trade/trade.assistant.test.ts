@@ -7,20 +7,25 @@ const mocks = vi.hoisted(() => ({
   resolve: vi.fn(),
   call: vi.fn(),
 }));
+const storeMocks = vi.hoisted(() => ({ load: vi.fn() }));
 
 vi.mock("../social/modelTools", () => ({
   resolveAssistantModel: mocks.resolve,
   callAssistantModel: mocks.call,
 }));
+vi.mock("./portfolioStore", () => ({ loadPortfolioEvaluation: storeMocks.load }));
 
 import {
   TradeAssistantError,
+  isPortfolioQuestion,
   isPriceQuestion,
+  numbersMatchPortfolio,
   numbersMatchQuotes,
   quotesSummaryFa,
   relevantItems,
   runTradeAssistant,
 } from "./assistant";
+import { evaluatePortfolio } from "./portfolio";
 
 const fakeSvc = {} as SupabaseClient;
 
@@ -74,6 +79,10 @@ const fakeService: TradeService = {
   prices: pricesSpy,
 };
 
+const PORTFOLIO_EVALUATION = evaluatePortfolio([
+  { id: "holding-1", assetId: "usd_irt", quantity: 10, avgBuyPrice: 2_500_000, buyDate: "2026-01-15" },
+], PRICES);
+
 const modelTarget = {
   providerId: "provider-1",
   provider: "openai",
@@ -94,6 +103,7 @@ describe("trade assistant tool calling", () => {
     vi.clearAllMocks();
     resolveOk();
     pricesSpy.mockResolvedValue(PRICES);
+    storeMocks.load.mockResolvedValue({ ok: true, value: PORTFOLIO_EVALUATION });
   });
 
   it("lets the model call get_trade_prices and answers with the real service number", async () => {
@@ -105,7 +115,7 @@ describe("trade assistant tool calling", () => {
     expect(mocks.resolve).toHaveBeenCalledWith(fakeSvc, { requireTools: false });
     expect(mocks.call).toHaveBeenCalledTimes(2);
     const firstCall = mocks.call.mock.calls[0][0];
-    expect(firstCall.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["get_trade_prices"]);
+    expect(firstCall.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["get_trade_prices", "get_trade_portfolio"]);
     const secondCall = mocks.call.mock.calls[1][0];
     const toolMessage = secondCall.messages.find((message: { role: string }) => message.role === "tool");
     expect(toolMessage).toBeTruthy();
@@ -172,6 +182,57 @@ describe("trade assistant tool calling", () => {
     expect(result.toolCalls).toEqual([]);
   });
 
+  it("lets the model call get_trade_portfolio and gives a personal answer for that user's own holdings", async () => {
+    mocks.call
+      .mockResolvedValueOnce(callResult("", [{ id: "call-p", type: "function", function: { name: "get_trade_portfolio", arguments: "{}" } }]))
+      .mockResolvedValueOnce(callResult("ارزش فعلی دارایی دلاری تو ۲۹٬۰۷۰٬۰۰۰ ریال و سودت ۴٬۰۷۰٬۰۰۰ ریال است؛ فروش پله‌ای را بررسی کن."));
+    const result = await runTradeAssistant({ svc: fakeSvc, question: "پرتفوی من چقدر سود کرده؟", service: fakeService, userId: "user-1" });
+    expect(storeMocks.load).toHaveBeenCalledWith(fakeSvc, "user-1", PRICES);
+    expect(mocks.call).toHaveBeenCalledTimes(2);
+    const toolMessage = mocks.call.mock.calls[1][0].messages.find((message: { role: string }) => message.role === "tool");
+    expect(toolMessage.name).toBe("get_trade_portfolio");
+    expect(toolMessage.content).toContain("2500000");
+    expect(toolMessage.content).toContain("2907000");
+    expect(toolMessage.content).toContain("breakEvenPrice");
+    expect(toolMessage.content).toContain("suggestionFa");
+    expect(result.answer).toContain("۲۹٬۰۷۰٬۰۰۰");
+    expect(result.answer).toContain("۴٬۰۷۰٬۰۰۰");
+    expect(result.toolCalls).toContain("get_trade_portfolio");
+    expect(result.toolCalls).not.toContain("get_trade_prices");
+  });
+
+  it("judges a portfolio question from a real tool result even when the model ignores the tool", async () => {
+    mocks.call
+      .mockResolvedValueOnce(callResult("سود تو ۹۹۹٬۹۹۹٬۹۹۹ ریال است."))
+      .mockResolvedValueOnce(callResult("سود تو ۱۲۳٬۴۵۶٬۷۸۹ ریال است."));
+    const result = await runTradeAssistant({ svc: fakeSvc, question: "سود پرتفوی من چقدر است؟", service: fakeService, userId: "user-1" });
+    expect(storeMocks.load).toHaveBeenCalledTimes(1);
+    expect(mocks.call).toHaveBeenCalledTimes(2);
+    const bridgeCall = mocks.call.mock.calls[1][0];
+    expect(bridgeCall.tools).toEqual([]);
+    expect(bridgeCall.messages[0].content).toContain("get_trade_portfolio");
+    expect(bridgeCall.messages[0].content).toContain("2907000");
+    expect(result.answer).toContain("پرتفوی شخصی تو");
+    expect(result.answer).toContain("دلار آمریکا");
+    expect(result.answer).not.toContain("۹۹۹٬۹۹۹٬۹۹۹");
+    expect(result.answer).not.toContain("۱۲۳٬۴۵۶٬۷۸۹");
+    expect(result.toolCalls).toContain("get_trade_portfolio");
+  });
+
+  it("refuses to invent portfolio data when there is no signed-in user or the portfolio cannot be read", async () => {
+    mocks.call.mockResolvedValueOnce(callResult("")).mockResolvedValueOnce(callResult(""));
+    const result = await runTradeAssistant({ svc: fakeSvc, question: "پرتفوی من چقدر سود کرده؟", service: fakeService });
+    expect(storeMocks.load).not.toHaveBeenCalled();
+    expect(result.answer).toContain("وارد حساب");
+    expect(result.answer).toContain("خوانده نشد");
+
+    storeMocks.load.mockResolvedValueOnce({ ok: false, code: "PORTFOLIO_TABLE_MISSING", errorFa: "جدول پرتفوی در دیتابیس ساخته نشده است." });
+    mocks.call.mockResolvedValueOnce(callResult("")).mockResolvedValueOnce(callResult(""));
+    const failed = await runTradeAssistant({ svc: fakeSvc, question: "پرتفوی من چقدر سود کرده؟", service: fakeService, userId: "user-1" });
+    expect(failed.answer).toContain("جدول پرتفوی");
+    expect(failed.answer).toContain("خوانده نشد");
+  });
+
   it("returns a clear error when no chat model is configured", async () => {
     mocks.resolve.mockResolvedValueOnce({ ok: false, error: { code: "AI_NOT_CONFIGURED", message: "مدل تنظیم نشده", status: 503 } });
     const error = await runTradeAssistant({ svc: fakeSvc, question: "دلار چنده؟", service: fakeService }).catch(cause => cause);
@@ -189,5 +250,10 @@ describe("trade assistant tool calling", () => {
     expect(numbersMatchQuotes("دلار ۵۰۰۰۰ ریال است", [USD_QUOTE])).toBe(false);
     expect(quotesSummaryFa([USD_QUOTE])).toContain("۲٬۹۰۷٬۰۰۰");
     expect(quotesSummaryFa([{ ...USD_QUOTE, value: null, source: null, sourceLabel: null, errorFa: "کلید ندارد" }])).toContain("کلید ندارد");
+    expect(isPortfolioQuestion("پرتفوی من چقدر سود کرده؟")).toBe(true);
+    expect(isPortfolioQuestion("طلای من را بفروشم؟")).toBe(true);
+    expect(isPortfolioQuestion("دلار چنده؟")).toBe(false);
+    expect(numbersMatchPortfolio("ارزش فعلی ۲۹٬۰۷۰٬۰۰۰ و سود ۴٬۰۷۰٬۰۰۰ ریال", PORTFOLIO_EVALUATION)).toBe(true);
+    expect(numbersMatchPortfolio("ارزش فعلی ۵٬۵۵۵٬۵۵۵ ریال", PORTFOLIO_EVALUATION)).toBe(false);
   });
 });
