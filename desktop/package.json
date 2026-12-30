@@ -1,6 +1,6 @@
 {
   "name": "sk-team-panel",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "SK Team Panel desktop app for Windows and macOS. It loads the live site at ai.skteam.ir.",
   "author": "SK Team",
@@ -28,6 +28,7 @@
     "files": [
       "main.cjs",
       "appConfig.cjs",
+      "backup.json",
       "preload.cjs",
       "package.json"
     ],

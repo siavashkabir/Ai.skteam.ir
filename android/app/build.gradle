@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
+// Backup address comes from a setting (gradle.properties) or the SK_BACKUP_URL environment variable.
+def skBackupUrl = System.getenv("SK_BACKUP_URL") ?: project.findProperty("SK_BACKUP_URL") ?: ""
+
 android {
     namespace 'ir.skteam.ai'
     compileSdk 35
@@ -10,8 +13,15 @@ android {
         applicationId 'ir.skteam.ai'
         minSdk 24
         targetSdk 34
-        versionCode 3
-        versionName '1.2.0'
+        versionCode 4
+        versionName '1.3.0'
+        buildConfigField "String", "LIVE_URL", "\"https://ai.skteam.ir/\""
+        buildConfigField "String", "HEALTH_URL", "\"https://ai.skteam.ir/api/health\""
+        buildConfigField "String", "BACKUP_URL", "\"${skBackupUrl}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     buildTypes {

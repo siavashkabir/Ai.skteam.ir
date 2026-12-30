@@ -28,12 +28,15 @@ describe("desktop app shell", () => {
     expect(config.LIVE_URL).toBe("https://ai.skteam.ir/");
     expect(config.LIVE_HOST).toBe("ai.skteam.ir");
     const main = read("desktop/main.cjs");
-    expect(main).toContain("loadURL(LIVE_URL");
+    expect(main).toContain("chooseStartUrl");
+    expect(main).toContain("loadURL(target");
     expect(main).not.toContain("loadFile(");
   });
 
   it("keeps internal links in the app and sends external links to the system browser", () => {
     expect(config.isInternalUrl("https://ai.skteam.ir/chat")).toBe(true);
+    expect(config.isInternalUrl("https://ai-skteam-backup.onrender.com/chat")).toBe(true);
+    expect(config.isInternalUrl("https://ai-skteam-backup.onrender.com.evil.example/")).toBe(false);
     expect(config.isInternalUrl("http://ai.skteam.ir/chat")).toBe(false);
     expect(config.isInternalUrl("https://ai.skteam.ir.evil.example/")).toBe(false);
     expect(config.isInternalUrl("https://evil.example/https://ai.skteam.ir")).toBe(false);

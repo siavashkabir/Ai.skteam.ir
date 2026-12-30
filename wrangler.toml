@@ -30,8 +30,8 @@ OWNER_EMAIL = "sk.team.it@gmail.com"
 VAPID_PUBLIC_KEY = "BJfNeVu_2yWi-XW2PNf6FEcIg5fHRnDztR6V9mrZ4WNjRTB7UPSBQGcGvleFfhbqfGYkf8jGvCNBv601lkrl1xw"
 VAPID_SUBJECT = "mailto:siavashkabir.sk@gmail.com"
 TURSO_DATABASE_URL = ""
-# آدرس سرویس پشتیبان Render (مثلاً https://ai-backup.onrender.com). خالی باشد، واچ‌داگ کاری نمی‌کند.
-RENDER_BACKUP_URL = ""
+# آدرس سرویس پشتیبان Render. واچ‌داگ هر ۱۰ دقیقه این آدرس را بیدار نگه می‌دارد.
+RENDER_BACKUP_URL = "https://ai-skteam-backup.onrender.com"
 
 [ai]
 binding = "AI"

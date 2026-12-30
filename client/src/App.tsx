@@ -2,8 +2,10 @@ import { Toaster } from "sonner";
 import NotFound from "@/pages/NotFound";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { Route, Switch } from "wouter";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import ErrorBoundary from "./components/ErrorBoundary";
+import BackupBanner from "./components/system/BackupDoor";
+import { doorRedirectTarget, isPrimaryHealthy } from "./lib/backupDoor";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { applySeo, seoForPanel } from "./lib/seo";
 import { APP_PATHS } from "./lib/appRoutes";
@@ -49,7 +51,7 @@ function App() {
         <Toaster />
         <OfflineGate>
           <Suspense fallback={<RouteLoading />}>
-            <AuthGate />
+            <DoorGate />
           </Suspense>
         </OfflineGate>
         <InstallPrompt />
@@ -58,8 +60,52 @@ function App() {
   );
 }
 
-function AuthGate() {
-  const pathname = typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
+/**
+ * `/door` is the backup door. It first checks the Cloudflare health URL with a short timeout and
+ * sends the visitor to Cloudflare when it answers. When it does not, the same app opens from this
+ * backup copy (Render) with a short Persian notice.
+ */
+function DoorGate() {
+  const isDoor = typeof window !== "undefined" && (window.location.pathname.replace(/\/+$/, "") || "/") === "/door";
+  const [state, setState] = useState<"checking" | "redirect" | "backup">(isDoor ? "checking" : "redirect");
+  const [retrying, setRetrying] = useState(false);
+  const alive = useRef(true);
+
+  const check = useCallback(async (fromBackup = false) => {
+    if (fromBackup) setRetrying(true);
+    else setState("checking");
+    const healthy = await isPrimaryHealthy();
+    if (!alive.current) return;
+    setRetrying(false);
+    const target = doorRedirectTarget(healthy);
+    if (target) {
+      setState("redirect");
+      window.location.replace(target);
+      return;
+    }
+    setState("backup");
+  }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    if (isDoor) void check();
+    return () => { alive.current = false; };
+  }, [isDoor, check]);
+
+  if (!isDoor) return <AuthGate />;
+  if (state === "backup") return <><BackupBanner retrying={retrying} onRetry={() => void check(true)} /><AuthGate pathOverride="/" /></>;
+  return (
+    <div className="auth-shell" dir="rtl">
+      <div className="auth-card sk-wait-card">
+        <img className="auth-brand-logo" src="/skteam-ring.png" alt="SK Team" width={112} height={112} />
+        <h1>{state === "redirect" ? "در حال رفتن به نسخهٔ اصلی…" : "در حال بررسی اتصال…"}</h1>
+      </div>
+    </div>
+  );
+}
+
+function AuthGate({ pathOverride }: { pathOverride?: string } = {}) {
+  const pathname = pathOverride ?? (typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/");
   // A shared conversation is public and read-only: no sign-in, no panel.
   const shareToken = pathname.startsWith("/share/") ? pathname.slice("/share/".length) : "";
   const isPublicPage = PUBLIC_PATHS.includes(pathname);

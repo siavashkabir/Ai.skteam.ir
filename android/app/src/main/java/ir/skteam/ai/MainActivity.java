@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -22,10 +23,23 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
-/** Small WebView shell that opens the live SK Team panel at https://ai.skteam.ir. */
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Small WebView shell for the SK Team panel. It first checks the Cloudflare health URL with a
+ * short timeout and opens ai.skteam.ir when it answers; on a network error it opens the Render
+ * backup address read from the SK_BACKUP_URL build setting.
+ */
 public class MainActivity extends Activity {
-    private static final String HOME_URL = "https://ai.skteam.ir/";
+    private static final String LIVE_URL = BuildConfig.LIVE_URL;
+    private static final String HEALTH_URL = BuildConfig.HEALTH_URL;
+    private static final String BACKUP_URL = BuildConfig.BACKUP_URL;
     private static final String APP_HOST = "ai.skteam.ir";
+    private static final String BACKUP_HOST = hostOf(BACKUP_URL);
+    private static final int HEALTH_TIMEOUT_MS = 3000;
     private static final int FILE_CHOOSER_REQUEST = 4101;
     private static final int AUDIO_PERMISSION_REQUEST = 4102;
 
@@ -33,6 +47,57 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermissionRequest;
+
+    private static String hostOf(String rawUrl) {
+        try {
+            String host = new URL(rawUrl).getHost();
+            return host == null ? "" : host;
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
+    /** True only when Cloudflare answers the health path with 200 and a small ok JSON body. */
+    private static boolean isHealthOk(String address, int timeoutMs) {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(address);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(timeoutMs);
+            connection.setReadTimeout(timeoutMs);
+            connection.setRequestMethod("GET");
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept", "application/json");
+            int code = connection.getResponseCode();
+            if (code < 200 || code >= 300) return false;
+            try (InputStream stream = connection.getInputStream()) {
+                byte[] buffer = new byte[256];
+                int read = stream.read(buffer);
+                if (read <= 0) return false;
+                String body = new String(buffer, 0, read, StandardCharsets.UTF_8);
+                return body.contains("\"status\":\"ok\"");
+            }
+        } catch (Exception error) {
+            Log.w("SKTeam", "Health check failed; opening the backup address.", error);
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void loadStartPage() {
+        if (progressBar != null) progressBar.setVisibility(View.VISIBLE);
+        new Thread(() -> {
+            boolean healthy = isHealthOk(HEALTH_URL, HEALTH_TIMEOUT_MS);
+            String target = healthy || BACKUP_URL == null || BACKUP_URL.trim().isEmpty() ? LIVE_URL : BACKUP_URL;
+            if (!healthy && target.equals(BACKUP_URL)) {
+                Log.i("SKTeam", "Cloudflare is not reachable; using the Render backup.");
+            }
+            runOnUiThread(() -> {
+                if (webView != null) webView.loadUrl(target);
+            });
+        }, "sk-health-check").start();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,7 +127,7 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " SKTeamAndroid/1.2.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " SKTeamAndroid/1.3.0");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -74,7 +139,9 @@ public class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme();
                 String host = uri.getHost() == null ? "" : uri.getHost();
-                if (("https".equals(scheme) || "http".equals(scheme)) && APP_HOST.equalsIgnoreCase(host)) {
+                boolean internalHost = APP_HOST.equalsIgnoreCase(host)
+                    || (!BACKUP_HOST.isEmpty() && BACKUP_HOST.equalsIgnoreCase(host));
+                if (("https".equals(scheme) || "http".equals(scheme)) && internalHost) {
                     return false;
                 }
                 // External links open in the phone browser; the panel stays inside the app.
@@ -155,7 +222,7 @@ public class MainActivity extends Activity {
         });
 
         if (savedInstanceState == null) {
-            webView.loadUrl(HOME_URL);
+            loadStartPage();
         } else {
             webView.restoreState(savedInstanceState);
         }

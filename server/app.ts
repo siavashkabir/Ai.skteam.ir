@@ -68,8 +68,9 @@ app.use("*", async (c, next) => {
 });
 
 // The Android app calls this Worker from https://localhost, so those origins need CORS.
+// The Render backup door also reads /api/health from its own origin to decide whether Cloudflare is up.
 // No wildcard, no credentials (the token travels in the Authorization header).
-const CORS_ORIGINS = new Set(["https://ai.skteam.ir", "https://localhost", "capacitor://localhost"]);
+const CORS_ORIGINS = new Set(["https://ai.skteam.ir", "https://ai-skteam-backup.onrender.com", "https://localhost", "capacitor://localhost"]);
 app.use("*", async (c, next) => {
   const origin = c.req.header("origin");
   const path = new URL(c.req.url).pathname;

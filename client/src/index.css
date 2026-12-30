@@ -1243,6 +1243,10 @@ html:not(.theme-light) .skc-bubble, html:not(.theme-light) .skc-msg.assistant .s
 .sk-robot-avatar { display: inline-grid; place-items: center; flex: none; border-radius: 50%; overflow: hidden; line-height: 0; }
 .sk-robot-avatar svg { display: block; width: 100%; height: 100%; }
 .sk-wait-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.backup-banner { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 1500; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; max-width: calc(100vw - 24px); padding: 10px 14px; border: 1px solid rgba(251, 191, 36, .45); border-radius: 999px; background: rgba(15, 18, 26, .94); color: #fde68a; font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; font-size: 13px; line-height: 1.8; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+.backup-banner strong { color: #fff7d6; }
+.backup-banner button { min-height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #2563eb, #22d3ee); color: #fff; font: 700 12px/1 Vazirmatn, ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+.backup-banner button:disabled { opacity: .6; cursor: default; }
 .skc-loading { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Phone: a narrow drawer, a quiet top bar, and a coding page that never scrolls the page. */

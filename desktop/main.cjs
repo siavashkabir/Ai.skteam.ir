@@ -1,9 +1,14 @@
 const { app, BrowserWindow, Menu, dialog, session, shell } = require("electron");
 const path = require("node:path");
-const { LIVE_URL, isInternalUrl, externalLink, buildMenuTemplate } = require("./appConfig.cjs");
+const { LIVE_URL, isInternalUrl, externalLink, buildMenuTemplate, resolveBackupUrl, chooseStartUrl } = require("./appConfig.cjs");
 
 const APP_NAME = "SK Team Panel";
-const TRUSTED_ORIGIN = "https://ai.skteam.ir";
+// Read from SK_BACKUP_URL, the user data backup.json or the packaged desktop/backup.json.
+let backupUrl = "";
+
+function isAppUrl(rawUrl) {
+  return isInternalUrl(rawUrl, backupUrl);
+}
 const ALLOWED_PERMISSIONS = new Set([
   "media",
   "audioCapture",
@@ -31,7 +36,7 @@ function attachWebContentsSecurity(win) {
   webContents.on("will-attach-webview", event => event.preventDefault());
 
   webContents.setWindowOpenHandler(({ url }) => {
-    if (isInternalUrl(url)) {
+    if (isAppUrl(url)) {
       void win.loadURL(url);
     } else {
       openInSystemBrowser(url);
@@ -40,7 +45,7 @@ function attachWebContentsSecurity(win) {
   });
 
   webContents.on("will-navigate", (event, url) => {
-    if (isInternalUrl(url)) return;
+    if (isAppUrl(url)) return;
     event.preventDefault();
     openInSystemBrowser(url);
   });
@@ -48,9 +53,9 @@ function attachWebContentsSecurity(win) {
 
 function setupPermissions() {
   const isTrusted = (requestingUrl, webContents) => {
-    if (isInternalUrl(requestingUrl)) return true;
+    if (isAppUrl(requestingUrl)) return true;
     try {
-      return Boolean(webContents && isInternalUrl(webContents.getURL()));
+      return Boolean(webContents && isAppUrl(webContents.getURL()));
     } catch {
       return false;
     }
@@ -68,24 +73,38 @@ function setupPermissions() {
 
 let mainWindow = null;
 
+/**
+ * First check the Cloudflare health URL with a short timeout. When it answers, the app opens
+ * ai.skteam.ir; when it fails, the Render backup address opens instead.
+ */
+async function loadStart(win, { fresh = false } = {}) {
+  if (!win || win.isDestroyed()) return;
+  const target = await chooseStartUrl({ backupUrl });
+  if (win.isDestroyed()) return;
+  const options = fresh ? { extraHeaders: "Cache-Control: no-cache\nPragma: no-cache\n" } : undefined;
+  void win.loadURL(target, options).catch(error => {
+    console.error("[loadURL failed]", error && error.message ? error.message : error);
+    showLoadError(win, "اتصال به پنل برقرار نشد", [String(error && error.message ? error.message : error), `آدرس: ${target}`]);
+  });
+}
+
 function reloadFresh() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   void session.defaultSession.clearCache().finally(() => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      void mainWindow.loadURL(LIVE_URL, { extraHeaders: "Cache-Control: no-cache\nPragma: no-cache\n" });
-    }
+    if (mainWindow && !mainWindow.isDestroyed()) void loadStart(mainWindow, { fresh: true });
   });
 }
 
 function clearSiteData() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  void session.defaultSession.clearStorageData({ origin: TRUSTED_ORIGIN }).finally(() => {
-    void session.defaultSession.clearCache().finally(() => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        void mainWindow.loadURL(LIVE_URL, { extraHeaders: "Cache-Control: no-cache\nPragma: no-cache\n" });
-      }
+  const origins = [...new Set([new URL(LIVE_URL).origin, ...(backupUrl ? [new URL(backupUrl).origin] : [])])];
+  void origins
+    .reduce((chain, origin) => chain.then(() => session.defaultSession.clearStorageData({ origin })), Promise.resolve())
+    .finally(() => {
+      void session.defaultSession.clearCache().finally(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) void loadStart(mainWindow, { fresh: true });
+      });
     });
-  });
 }
 
 function showAbout() {
@@ -96,7 +115,7 @@ function showAbout() {
     detail: [
       `نسخهٔ ${app.getVersion()}`,
       "برنامهٔ دسکتاپ SK Team برای ویندوز و مک.",
-      "این برنامه سایت زندهٔ ai.skteam.ir را باز می‌کند و با هر به‌روزرسانی، نسخهٔ تازه را نشان می‌دهد.",
+      "این برنامه سایت زندهٔ ai.skteam.ir را باز می‌کند و اگر در دسترس نباشد، خودکار نسخهٔ پشتیبان Render را باز می‌کند.",
     ].join("\n"),
     buttons: ["باشه"],
     noLink: true,
@@ -122,6 +141,7 @@ function buildMenu() {
 /** A local, visible error page: the window never stays silently black. */
 function showLoadError(win, title, lines) {
   if (!win || win.isDestroyed()) return;
+  const retryUrl = LIVE_URL;
   const escape = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const detail = lines.filter(Boolean).map(line => `<p dir="ltr">${escape(line)}</p>`).join("");
   const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>${escape(APP_NAME)}</title><style>
@@ -129,7 +149,7 @@ function showLoadError(win, title, lines) {
     .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:28px;box-sizing:border-box;text-align:center}
     h1{font-size:18px;margin:0}p{margin:0;font-size:12px;line-height:1.9;color:#a9c8d8;word-break:break-word;max-width:720px}
     button{min-height:44px;padding:0 26px;border:0;border-radius:999px;background:linear-gradient(135deg,#2563eb,#22d3ee);color:#fff;font:700 14px Tahoma,sans-serif;cursor:pointer}
-  </style></head><body><div class="wrap"><img src="https://ai.skteam.ir/skteam-ring.png" width="84" height="84" alt="" onerror="this.style.display='none'"><h1>${escape(title)}</h1>${detail}<button onclick="window.location.href='${escape(LIVE_URL)}'">تلاش دوباره</button></div></body></html>`;
+  </style></head><body><div class="wrap"><img src="https://ai.skteam.ir/skteam-ring.png" width="84" height="84" alt="" onerror="this.style.display='none'"><h1>${escape(title)}</h1>${detail}<button onclick="window.location.href='${escape(retryUrl)}'">تلاش دوباره</button></div></body></html>`;
   void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => undefined);
   if (!win.isVisible()) win.show();
 }
@@ -192,6 +212,14 @@ function createWindow() {
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (isMainFrame === false || errorCode === -3) return; // -3 = navigated away / aborted
     console.error(`[load failed] ${errorCode} ${errorDescription} ${validatedURL}`);
+    // A load failure on the live site (even after a good health check) also tries the backup once.
+    if (backupUrl && !String(validatedURL || "").startsWith(backupUrl) && !String(validatedURL || "").startsWith("data:")) {
+      console.warn("[load failed] trying the backup address");
+      void win.loadURL(backupUrl).catch(error => {
+        console.error("[backup load failed]", error && error.message ? error.message : error);
+      });
+      return;
+    }
     showLoadError(win, "اتصال به پنل برقرار نشد", [
       `کد خطا: ${errorCode} (${errorDescription || "نامشخص"})`,
       `آدرس: ${validatedURL || LIVE_URL}`,
@@ -215,10 +243,7 @@ function createWindow() {
     if (mainWindow === win) mainWindow = null;
   });
 
-  void win.loadURL(LIVE_URL).catch(error => {
-    console.error("[loadURL failed]", error && error.message ? error.message : error);
-    showLoadError(win, "اتصال به پنل برقرار نشد", [String(error && error.message ? error.message : error), `آدرس: ${LIVE_URL}`]);
-  });
+  void loadStart(win);
   return win;
 }
 
@@ -234,6 +259,7 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    backupUrl = resolveBackupUrl({ userDataDir: app.getPath("userData") }) || "";
     setupPermissions();
     buildMenu();
     createWindow();
