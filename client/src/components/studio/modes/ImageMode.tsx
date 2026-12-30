@@ -10,9 +10,9 @@ export default function ImageMode({ language, isGuest = false }: StudioModeProps
       kind="image.generate"
       title={t("ساخت و ویرایش عکس", "Image generation", "Görüntü üretimi")}
       intro={t(
-        "برای ویرایش عکس، عکس مدل/آدم و عکس لباس/محصول را آپلود کنید و بنویسید چه تغییری می‌خواهید (مثلاً «لباس عکس دوم را تن آدم عکس اول کن»). برای ساخت عکس تازه فقط صحنه را توصیف کنید.",
-        "To edit a photo, upload the person/model photo and the clothing/product photo and say what to change (for example: put the clothing from the second photo on the person in the first). For a new image, just describe the scene.",
-        "Fotoğraf düzenlemek için kişi/model ve kıyafet/ürün fotoğrafını yükleyip neyin değişeceğini yazın. Yeni görsel için sahneyi anlatmanız yeterlidir."
+        "فقط خواسته‌ات را بنویس؛ پرامپت دقیق انگلیسی خودکار ساخته می‌شود و به مدل تصویر می‌رسد. مثلاً «یک عکس از یک زن جوان با مانتو و روسری آبی در خیابان بارانی». برای ویرایش عکس، عکس مدل/آدم و عکس لباس/محصول را آپلود کن و تغییر را بگو.",
+        "Just describe what you want; the precise English prompt is written for you and sent to the image model. For example: a young woman in a blue coat and headscarf on a rainy street. To edit a photo, upload the person/model photo and the clothing/product photo and say what to change.",
+        "Sadece isteğinizi yazın; ayrıntılı İngilizce istem sizin için yazılır ve görsel modeline gönderilir. Fotoğraf düzenlemek için kişi/model ve kıyafet/ürün fotoğrafını yükleyip neyin değişeceğini yazın."
       )}
       submitLabel={t("ساخت عکس", "Create image", "Görüntü oluştur")}
       disabledNote={t(
@@ -21,7 +21,7 @@ export default function ImageMode({ language, isGuest = false }: StudioModeProps
         "Görüntü sağlayıcısı henüz bağlı değil."
       )}
       fields={[
-        { name: "prompt", type: "textarea", label: t("توصیف یا دستور ویرایش", "Image prompt or edit instruction", "Görüntü istemi veya düzenleme talimatı"), placeholder: t("مثلاً: لباس عکس دوم را تن آدم عکس اول کن…", "e.g. put the clothing from the second photo on the person in the first…", "örn. ikinci fotoğraftaki kıyafeti ilk fotoğraftaki kişiye giydir…") },
+        { name: "prompt", type: "textarea", label: t("خواستهٔ تو", "What you want", "İsteğiniz"), placeholder: t("مثلاً: یک عکس از دو دوست جوان روی نیمکت پارک…", "e.g. a photo of two young friends on a park bench…", "örn. parkta bir bankta iki genç arkadaş…") },
         { name: "negativePrompt", type: "text", label: t("چیزهایی که نمی‌خواهید", "Negative prompt", "Negatif istem") },
         { name: "seed", type: "number", label: t("Seed (اختیاری)", "Seed (optional)", "Seed (isteğe bağlı)") },
       ]}

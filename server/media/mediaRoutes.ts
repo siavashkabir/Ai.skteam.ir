@@ -16,6 +16,8 @@ import {
 } from "./mediaOrders";
 import { consumeGuestCredit, guestIdentity } from "../guest";
 import { isImageEditRequest } from "../lib/imageEditIntent";
+import { planImagePrompt } from "./imagePrompt";
+import { IMAGE_FACE_FA } from "../tools/toolRouter";
 import { imageEditReadiness, limitImageEdit, loadReferenceImages, logImageEditUnavailable, sanitizeReferenceIds } from "./imageEdit";
 
 function text(value: unknown, max: number): string | null {
@@ -179,6 +181,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     allow(c, `guest-device:${guest.deviceId}`, { limit: 8, windowMs: 60_000 });
     const svc = serviceClient();
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+    const planned = await planImagePrompt({ svc, text: prompt });
+    if (!planned.ok) return c.json({ error: planned.code, detail: planned.messageFa }, planned.code === "FACE_NOT_ALLOWED" ? 400 : planned.code === "MODEL_UNAVAILABLE" ? 503 : 502);
     const credit = await consumeGuestCredit(svc, { deviceId: guest.deviceId, ip: guest.ip, kind: "image" });
     if (!credit.allowed) return c.json({ error: credit.error, detail: credit.detailFa, guestRemaining: 0 }, 402);
     const { data: connections } = await svc
@@ -197,7 +201,7 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     const chosen = pickMediaModels("image", (models ?? []) as MediaModelRow[]);
     const result = await generateMedia(svc, {
       kind: "image",
-      prompt,
+      prompt: planned.prompt,
       spec: body.spec && typeof body.spec === "object" ? body.spec : {},
       connections: rows,
       models: chosen,
@@ -281,6 +285,27 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     if (!idempotencyKey) return c.json({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
     if (!prompt) return c.json({ error: "PROMPT_REQUIRED" }, 400);
 
+    // Studio never sends the raw Persian sentence to the image model. The text model writes a
+    // precise English prompt and calls the generate_image tool; a real-face request is refused.
+    let generationPrompt = prompt;
+    let imagePlanParams: Record<string, unknown> = {};
+    if (kind === "image.generate") {
+      if (!service) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
+      const planned = await planImagePrompt({ svc: service, text: prompt });
+      if (!planned.ok) {
+        return c.json(
+          { error: planned.code, detail: planned.code === "FACE_NOT_ALLOWED" ? IMAGE_FACE_FA : planned.messageFa },
+          planned.code === "FACE_NOT_ALLOWED" ? 400 : planned.code === "MODEL_UNAVAILABLE" ? 503 : 502,
+        );
+      }
+      generationPrompt = planned.prompt;
+      imagePlanParams = {
+        originalPrompt: prompt,
+        plannedPrompt: planned.prompt,
+        imagePlan: { tool: planned.plan.tool, subjectCount: planned.plan.subjectCount, subjects: planned.plan.subjects, product: planned.plan.product, scene: planned.plan.scene, style: planned.plan.style, aspectRatio: planned.plan.aspectRatio },
+      };
+    }
+
     if (kind === "image.edit") {
       limitImageEdit(c, auth.user.id);
       if (referenceFileIds.length === 0) {
@@ -315,8 +340,8 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
         kind,
         status: "queued",
         idempotency_key: idempotencyKey,
-        prompt,
-        params: { variants: Math.max(1, Math.min(4, variants)), ...(spec ? { spec } : {}), ...referenceParams },
+        prompt: generationPrompt,
+        params: { variants: Math.max(1, Math.min(4, variants)), ...(spec ? { spec } : {}), ...referenceParams, ...imagePlanParams },
         estimated_credits: estimate,
       })
       .select("*")

@@ -6,9 +6,10 @@ import { decryptSecret } from "../providerSecrets";
 import {
   commitGithubFile, createGithubPull, deleteGithubFile, ensureGithubBranch, readGithubFile, readGithubTree, splitRepo,
 } from "../integrations/github";
-import { executeAgent, type AgentStep } from "./agent";
+import { agentReasonFa, executeAgent, type AgentStep } from "./agent";
 import { loadFiles, pickFiles } from "./filePick";
-import { approvalRequired, deleteFileGate, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun } from "./githubRunner";
+import { approvalRequired, deleteFileGate, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun, latestRun, repoInfo } from "./githubRunner";
+import { detectTestPlan, NO_TESTS_FA, TEST_TIMEOUT_FA } from "./testPlan";
 import { AGENT_MODEL, askModel } from "./model";
 
 const integrationAad = (id: string, ownerId: string, workspaceId: string, provider: string) =>
@@ -39,29 +40,47 @@ function askWithEnv(prompt: string) {
 }
 
 const RUN_STATES = new Set(["completed"]);
-async function runTestsInRepo(token: string, repo: string, branch: string): Promise<{ status: "green" | "red" | "unknown"; detail: string }> {
-  const workflow = await ensureRunWorkflow(fetch, token, repo);
+
+/** Reads the branch tree, finds the real test command and runs it through GitHub Actions. */
+async function runTestsInRepo(
+  token: string, repo: string, branch: string, defaultBranch: string,
+): Promise<{ status: "green" | "red" | "unknown" | "none"; detail: string }> {
+  const tree = await readGithubTree(fetch, token, repo, branch);
+  const treeResult = tree.ok ? tree : await readGithubTree(fetch, token, repo, defaultBranch);
+  if (!treeResult.ok) return { status: "unknown", detail: `خواندن فایل‌های مخزن انجام نشد: ${treeResult.message || "GITHUB_TREE"}` };
+  const paths = treeResult.entries.filter(entry => entry.type === "blob").map(entry => entry.path);
+  const plan = await detectTestPlan({
+    paths,
+    readFile: async path => {
+      const file = await readGithubFile(fetch, token, repo, path, branch);
+      return { ok: file.ok, text: file.text };
+    },
+  });
+  // No test script and no test file: this is "no tests", never a red test run.
+  if (!plan.command) return { status: "none", detail: plan.reasonFa || NO_TESTS_FA };
+
+  const workflow = await ensureRunWorkflow(fetch, token, repo, defaultBranch);
   if (!workflow.ok) return { status: "unknown", detail: workflow.message };
-  const dispatched = await dispatchRun(fetch, token, repo, "npm test --if-present", branch);
+  const dispatched = await dispatchRun(fetch, token, repo, plan.command, branch, defaultBranch);
   if (!dispatched.ok) return { status: "unknown", detail: dispatchFailure(dispatched, branch).detail };
   let runId: number | null = null;
   for (let attempt = 0; attempt < 4 && !runId; attempt += 1) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
-    const latest = await import("./githubRunner").then(module => module.latestRun(fetch, token, repo));
+    const latest = await latestRun(fetch, token, repo, branch);
     runId = latest.run?.id ?? null;
   }
-  if (!runId) return { status: "unknown", detail: "RUN_NOT_FOUND" };
+  if (!runId) return { status: "unknown", detail: "اجرای تست در گیت‌هاب پیدا نشد؛ دسترسی Actions توکن را بررسی کن." };
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 3000));
     const state = await getRun(fetch, token, repo, runId);
     if (!state.ok || !state.run) continue;
     if (RUN_STATES.has(state.run.status)) {
       return state.run.conclusion === "success"
-        ? { status: "green", detail: `run ${runId}` }
-        : { status: "red", detail: `run ${runId} · ${state.run.conclusion ?? "failed"}` };
+        ? { status: "green", detail: `تست سبز شد · ${plan.command}` }
+        : { status: "red", detail: `تست قرمز شد · ${plan.command} · run ${runId} (${state.run.conclusion ?? "failed"})` };
     }
   }
-  return { status: "unknown", detail: "RUN_TIMEOUT" };
+  return { status: "unknown", detail: TEST_TIMEOUT_FA };
 }
 
 export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
@@ -97,28 +116,51 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
       let prUrl = "";
       let edits: unknown[] = [];
       try {
-        // A fresh working branch may not exist yet; create it from main before reading files.
-        const ensured = await ensureGithubBranch(fetch, token, repo, branch, "main");
+        // Use the repository's real default branch, never a hard-coded main.
+        const info = await repoInfo(fetch, token, repo);
+        const baseBranch = info.ok ? info.defaultBranch : "main";
+        // A fresh working branch may not exist yet; create it from the default branch first.
+        const ensured = await ensureGithubBranch(fetch, token, repo, branch, baseBranch);
         if (!ensured.ok) {
-          await record({ key: "stop", title: "توقف", detail: `ساخت شاخهٔ ${branch} از main انجام نشد: ${ensured.message}`, status: "failed" });
+          await record({ key: "stop", title: "توقف", detail: `ساخت شاخهٔ ${branch} از ${baseBranch} انجام نشد: ${ensured.message}`, status: "failed" });
           throw new Error("BRANCH_CREATE_FAILED");
         }
         const tree = await readGithubTree(fetch, token, repo, branch);
         if (!tree.ok) {
-          // Fall back to main when the branch cannot be read; the branch itself was just checked above.
-          const fromMain = await readGithubTree(fetch, token, repo, "main");
-          if (!fromMain.ok) throw new Error(tree.message || "TREE_READ_FAILED");
-          tree.entries = fromMain.entries;
-          tree.truncated = fromMain.truncated;
+          const fallback = await readGithubTree(fetch, token, repo, baseBranch);
+          if (!fallback.ok) throw new Error(tree.message || "TREE_READ_FAILED");
+          tree.entries = fallback.entries;
+          tree.truncated = fallback.truncated;
         }
+        const readPlan = async () => {
+          const fresh = await readGithubTree(fetch, token, repo, branch);
+          const current = fresh.ok ? fresh : tree;
+          const paths = current.entries.filter(entry => entry.type === "blob").map(entry => entry.path);
+          return detectTestPlan({
+            paths,
+            readFile: async path => {
+              const file = await readGithubFile(fetch, token, repo, path, branch);
+              return { ok: file.ok, text: file.text };
+            },
+          });
+        };
         const result = await executeAgent({
           listFiles: async () => tree.entries,
           readFile: path => readGithubFile(fetch, token, repo, path, branch),
           askModel: askWithEnv,
-          writeFile: input => commitGithubFile(fetch, token, { fullName: repo, branch, path: input.path, content: input.content, message: input.message, testsPassed: true }),
-          runTests: () => runTestsInRepo(token, repo, branch),
+          // Existing files need their current sha to be updated on the branch.
+          writeFile: async input => {
+            const current = await readGithubFile(fetch, token, repo, input.path, branch);
+            const committed = await commitGithubFile(fetch, token, {
+              fullName: repo, branch, path: input.path, content: input.content, message: input.message,
+              sha: current.ok && current.sha ? current.sha : undefined, testsPassed: false,
+            });
+            return { ok: committed.ok, message: committed.message };
+          },
+          testPlan: readPlan,
+          runTests: () => runTestsInRepo(token, repo, branch, baseBranch),
           createPull: async input => {
-            const pull = await createGithubPull(fetch, token, { fullName: repo, head: input.branch, title: input.title, body: input.body });
+            const pull = await createGithubPull(fetch, token, { fullName: repo, head: input.branch, base: baseBranch, title: input.title, body: input.body });
             return { ok: pull.ok, url: pull.url };
           },
           needsApproval: path => approvalRequired({ action: "commit-main", path, branch }).required || /^\.env(\.|$)/i.test(path),
@@ -139,7 +181,7 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
       } catch (error) {
         reason = error instanceof Error && error.message === "BRANCH_CREATE_FAILED" ? "BRANCH_CREATE_FAILED" : "AGENT_ERROR";
         if (reason === "AGENT_ERROR") {
-          await record({ key: "stop", title: "توقف", detail: "خطای غیرمنتظره در عامل.", status: "failed" });
+          await record({ key: "stop", title: "توقف", detail: "خطای غیرمنتظره در عامل رخ داد؛ هیچ تغییری روی main انجام نشد.", status: "failed" });
         }
       }
       await session.client.from("coding_agent_runs").update({
@@ -155,7 +197,7 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
     return c.json({ run: { id: runId, status: "running", branch, repo } }, 202);
   });
 
-  // Steps survive a refresh: read them back from the table.
+  // Steps survive a refresh: read them back from the table with a clear Persian result sentence.
   app.get("/api/coding/agent/:id", async c => {
     const session = await requireMember(c);
     const id = c.req.param("id");
@@ -164,7 +206,13 @@ export function registerCodingAgentRoutes(app: Hono<AppEnv>): void {
       .select("id,status,reason,steps,edits,pr_url,request,branch,repo,created_at,updated_at")
       .eq("id", id).eq("owner_id", session.user.id).maybeSingle();
     if (!data) return c.json({ error: "RUN_NOT_FOUND" }, 404);
-    return c.json({ run: data });
+    const steps = (data.steps ?? []) as AgentStep[];
+    const stopStep = [...steps].reverse().find(step => step.key === "stop" || step.key === "approval");
+    const reason = data.reason ? String(data.reason) : "";
+    const detailFa = data.status === "green"
+      ? agentReasonFa("GREEN")
+      : stopStep?.detail || (reason ? agentReasonFa(reason) : null);
+    return c.json({ run: { ...data, detailFa } });
   });
 
   // Stop one run: the member sees "stopped" at once, and no new step is added to the row.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { agentDecision, buildAgentPrompt, diffLines, executeAgent, extractEdits, type AgentDeps, type AgentStep } from "./agent";
+import { agentDecision, agentReasonFa, buildAgentPrompt, dedupeEdits, diffLines, executeAgent, extractEdits, MAX_EDITS, type AgentDeps, type AgentStep } from "./agent";
 import { isCreateFileRequest, loadFiles, pickFiles, requestedPaths, MAX_BYTES, MAX_FILES } from "./filePick";
+import { NO_TESTS_AFTER_WRITE_FA, NO_TESTS_FA } from "./testPlan";
 
 const tree = (paths: string[], size = 2_000) => paths.map(path => ({ path, type: "blob" as const, size }));
 
@@ -17,11 +18,12 @@ describe("file picking", () => {
     expect(picked.files).not.toContain("logo.png");
   });
 
-  it("stops at 20 files", () => {
+  it("stops at 10 files", () => {
     const entries = tree(Array.from({ length: 60 }, (_, index) => `src/agent/file${index}.ts`));
     const picked = pickFiles(entries, "agent file fix");
+    expect(MAX_FILES).toBe(10);
     expect(picked.files.length).toBe(MAX_FILES);
-    expect(picked.files.length).toBeLessThanOrEqual(20);
+    expect(picked.files.length).toBeLessThanOrEqual(10);
     expect(picked.skipped).toBeGreaterThan(0);
   });
 
@@ -67,6 +69,14 @@ describe("model answer", () => {
     ]);
   });
 
+  it("keeps one edit per path and the last content wins", () => {
+    expect(dedupeEdits([
+      { path: "src/a.ts", content: "one" },
+      { path: "src/a.ts", content: "two" },
+      { path: "src/b.ts", content: "three" },
+    ])).toEqual([{ path: "src/a.ts", content: "two" }, { path: "src/b.ts", content: "three" }]);
+  });
+
   it("keeps the request and the file text in the prompt", () => {
     const prompt = buildAgentPrompt("add a test", [{ path: "src/a.ts", text: "export const a = 1;" }]);
     expect(prompt).toContain("add a test");
@@ -88,6 +98,14 @@ describe("decisions", () => {
     expect(agentDecision({ testStatus: "red", attempt: 0 })).toBe("retry");
     expect(agentDecision({ testStatus: "red", attempt: 1 })).toBe("stop");
     expect(agentDecision({ testStatus: "unknown", attempt: 0 })).toBe("stop");
+    expect(agentDecision({ testStatus: "none", attempt: 0 })).toBe("stop");
+  });
+
+  it("turns stop reasons into clear Persian sentences", () => {
+    expect(agentReasonFa("NO_TESTS")).toContain("تستی");
+    expect(agentReasonFa("TOO_MANY_FILES")).toContain("۱۰ فایل");
+    expect(agentReasonFa("TESTS_RED")).toContain("Pull Request");
+    expect(agentReasonFa("X", "متن دقیق خطا")).toBe("متن دقیق خطا");
   });
 });
 
@@ -131,15 +149,72 @@ describe("agent run", () => {
     expect(run.steps.map(step => step.key)).toContain("pr");
   });
 
-  it("retries once and stops when the tests stay red, with no commit and no PR", async () => {
+  it("writes on the branch first, retries once, and opens no PR when the tests stay red", async () => {
     const run = deps({ tests: ["red", "red"] });
     const result = await executeAgent(run.deps, { request: "bump a", branch: "feature/x", pick: pickAll });
     expect(result.status).toBe("failed");
     expect(result.reason).toBe("TESTS_RED");
-    expect(run.writes).toEqual([]);
+    expect(run.writes).toEqual(["src/a.ts", "src/a.ts"]);
     expect(run.pulls).toEqual([]);
+    expect(result.detailFa).toContain("Pull Request");
     expect(run.steps.some(step => step.key === "retry")).toBe(true);
     expect(run.steps.some(step => step.key === "stop")).toBe(true);
+  });
+
+  it("runs the tests only after the changes are written on the branch", async () => {
+    const run = deps({ tests: ["green"] });
+    const originalRunTests = run.deps.runTests;
+    const order: string[] = [];
+    const result = await executeAgent({
+      ...run.deps,
+      writeFile: async input => { order.push("write"); run.writes.push(input.path); return { ok: true, message: "COMMITTED" }; },
+      runTests: async () => { order.push("test"); expect(run.writes).toContain("src/a.ts"); return originalRunTests(); },
+    }, { request: "bump a", branch: "feature/x", pick: pickAll });
+    expect(result.status).toBe("green");
+    expect(order).toEqual(["write", "test"]);
+  });
+
+  it("says there are no tests before writing anything in a fresh repo", async () => {
+    const run = deps({ tests: ["green"], testPlan: async () => ({ command: null, reasonFa: NO_TESTS_FA }) });
+    const result = await executeAgent(run.deps, { request: "bump a", branch: "feature/x", pick: pickAll });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("NO_TESTS");
+    expect(result.detailFa).toBe(NO_TESTS_FA);
+    expect(run.writes).toEqual([]);
+    expect(run.pulls).toEqual([]);
+  });
+
+  it("writes a test file in a fresh repo, then explains if tests still do not exist", async () => {
+    const run = deps({
+      tests: ["green"],
+      testPlan: async () => ({ command: null, reasonFa: NO_TESTS_FA }),
+      askModel: async () => ({ ok: true, text: "===FILE: package.json===\n{\"scripts\":{\"test\":\"vitest run\"}}\n===END===" }),
+      runTests: async () => ({ status: "none", detail: NO_TESTS_FA }),
+    });
+    const result = await executeAgent(run.deps, { request: "add a test setup", branch: "feature/x", pick: pickAll });
+    expect(result.reason).toBe("NO_TESTS");
+    expect(result.detailFa).toBe(NO_TESTS_AFTER_WRITE_FA);
+    expect(run.writes).toEqual(["package.json"]);
+    expect(run.pulls).toEqual([]);
+  });
+
+  it("stops a change that needs more than 10 files without writing anything", async () => {
+    const blocks = Array.from({ length: MAX_EDITS + 1 }, (_, index) => `===FILE: src/f${index}.ts===\nexport const v${index} = ${index};\n===END===`).join("\n");
+    const run = deps({ tests: ["green"], askModel: async () => ({ ok: true, text: blocks }) });
+    const result = await executeAgent(run.deps, { request: "change many files", branch: "feature/x", pick: pickAll });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("TOO_MANY_FILES");
+    expect(result.detailFa).toContain("۱۰ فایل");
+    expect(run.writes).toEqual([]);
+    expect(run.pulls).toEqual([]);
+  });
+
+  it("does not retry an unknown test result and explains it", async () => {
+    const run = deps({ tests: ["unknown"] });
+    const result = await executeAgent(run.deps, { request: "bump a", branch: "feature/x", pick: pickAll });
+    expect(result.reason).toBe("TESTS_UNKNOWN");
+    expect(run.steps.some(step => step.key === "retry")).toBe(false);
+    expect(run.pulls).toEqual([]);
   });
 
   it("commits after the retry turns green", async () => {

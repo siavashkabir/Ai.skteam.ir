@@ -8,7 +8,7 @@ import {
 import { canClaimFixed, EMPTY_PREVIEW, previewMessage, type PreviewReport } from "@/lib/previewCheck";
 
 type StoredStep = { key: string; title: string; detail: string; status: "done" | "failed" | "waiting"; at: string };
-type Run = { id: string; status: string; reason: string | null; steps: StoredStep[]; edits: Array<{ path: string; diff: Array<{ sign: "-" | "+" | " "; text: string }> }>; pr_url: string | null };
+type Run = { id: string; status: string; reason: string | null; detailFa?: string | null; steps: StoredStep[]; edits: Array<{ path: string; diff: Array<{ sign: "-" | "+" | " "; text: string }> }>; pr_url: string | null };
 
 const TEXT: Record<Language, Record<string, string>> = {
   fa: {
@@ -111,7 +111,11 @@ export default function CodingChat({ workspaceId, branch, language = "fa", onNot
       if (!response.ok) return;
       const fresh = (await response.json() as { run: Run }).run;
       setRun(fresh);
-      if (fresh.status !== "running" && poll.current) { window.clearInterval(poll.current); poll.current = null; }
+      if (fresh.status !== "running" && poll.current) {
+        window.clearInterval(poll.current);
+        poll.current = null;
+        if (fresh.detailFa) onNotice?.(fresh.detailFa, fresh.status !== "green");
+      }
     }, 3000);
     return () => { if (poll.current) window.clearInterval(poll.current); };
   }, [run]);

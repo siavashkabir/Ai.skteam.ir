@@ -4,7 +4,8 @@ import { isUuid, readBody, requireMember } from "../lib/api";
 import { createServiceRoleClient } from "../supabase";
 import { estimateMediaCredits, type MediaKind } from "../media/cost";
 import { runMediaJob } from "../media/mediaRunner";
-import { classifyRequest, IMAGE_FACE_FA, IMAGE_UNAVAILABLE_FA, isEnglishImagePrompt, mentionsFaceOrPerson, neutralMediaName, toolErrorFa, type ToolKind } from "./toolRouter";
+import { classifyRequest, IMAGE_FACE_FA, IMAGE_PROMPT_FAILED_FA, IMAGE_UNAVAILABLE_FA, mentionsFaceOrPerson, neutralMediaName, toolErrorFa, type ToolKind } from "./toolRouter";
+import { IMAGE_PROMPT_SYSTEM, planImagePrompt, type ImagePlan } from "../media/imagePrompt";
 import { decryptSecret } from "../providerSecrets";
 import { runPromptForJob } from "../chat";
 import { filePathFromText, runChatCodeEdit } from "../coding/chatCodeEdit";
@@ -18,23 +19,7 @@ const TO_KIND: Record<"image" | "video" | "music", MediaKind> = {
   music: "music.generate",
 };
 
-/** Plain system prompt for turning a request into a clear English image prompt. */
-export const IMAGE_PROMPT_SYSTEM = [
-  "You rewrite the user's image request into one clear, concrete English image-generation prompt.",
-  "Keep the subject, setting, style and mood the user asked for. Do not add new subjects.",
-  "Reply with the English prompt only: one line, no quotes, no explanation, no markdown.",
-].join(" ");
-
-/** Turns the user's request into an English image prompt before anything is generated. */
-async function toEnglishImagePrompt(ownerId: string, text: string): Promise<string | null> {
-  try {
-    const result = await runPromptForJob({ ownerId, category: "chat", prompt: text, system: IMAGE_PROMPT_SYSTEM });
-    const prompt = result.text.trim().replace(/^["`]+|["`]+$/g, "").split("\n")[0]?.trim() ?? "";
-    return isEnglishImagePrompt(prompt) ? prompt : null;
-  } catch {
-    return null;
-  }
-}
+export { IMAGE_PROMPT_SYSTEM };
 
 /**
  * The chat asks this route before it calls the model. Media requests run the real media runner
@@ -183,33 +168,40 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: refusal, media: null, createdAt: saved.created_at }, ok: false });
     }
 
-    // The image tool gets a clean English prompt, never the raw Persian sentence.
+    // The text model writes the precise English prompt and calls the generate_image tool. The raw
+    // Persian sentence never reaches the image model.
     let generationPrompt = decision.prompt;
+    let imagePlan: ImagePlan | null = null;
     if (decision.tool === "image") {
-      const english = await toEnglishImagePrompt(session.user.id, decision.prompt);
-      if (!english) {
+      const planned = await planImagePrompt({ svc, text: decision.prompt });
+      if (!planned.ok) {
+        const failure = planned.code === "FACE_NOT_ALLOWED" ? IMAGE_FACE_FA : planned.code === "PROMPT_FAILED" ? IMAGE_PROMPT_FAILED_FA : IMAGE_UNAVAILABLE_FA;
         const { data: saved, error: saveError } = await svc.from("messages").insert({
           conversation_id: conversationId,
           actor: "assistant",
-          body: IMAGE_UNAVAILABLE_FA,
-          metadata: { tool: "image", unavailable: true },
+          body: failure,
+          metadata: { tool: "image", unavailable: true, code: planned.code },
         }).select("id,created_at").single();
         if (saveError || !saved) return c.json({ error: "MESSAGE_SAVE_FAILED" }, 502);
         await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
-        return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: IMAGE_UNAVAILABLE_FA, media: null, createdAt: saved.created_at }, ok: false });
+        return c.json({ handled: true, tool: "image", conversationId, message: { id: saved.id, role: "assistant", text: failure, media: null, createdAt: saved.created_at }, ok: false });
       }
-      generationPrompt = english;
+      imagePlan = planned.plan;
+      generationPrompt = planned.prompt;
     }
 
     const kind = TO_KIND[decision.tool];
     const estimate = estimateMediaCredits(kind);
+    const jobParams = imagePlan
+      ? { spec: {}, originalPrompt: imagePlan.original, plannedPrompt: imagePlan.prompt, imagePlan: { tool: imagePlan.tool, subjectCount: imagePlan.subjectCount, subjects: imagePlan.subjects, product: imagePlan.product, scene: imagePlan.scene, style: imagePlan.style, aspectRatio: imagePlan.aspectRatio } }
+      : { spec: {} };
     const { data: job, error: jobError } = await svc.from("media_jobs").insert({
       owner_id: session.user.id,
       kind,
       status: "queued",
       idempotency_key: `chat:${conversationId}:${crypto.randomUUID()}`,
       prompt: generationPrompt,
-      params: { spec: {} },
+      params: jobParams,
       estimated_credits: estimate,
     }).select("id,owner_id,kind,status,prompt,params").single();
     if (jobError || !job) return c.json({ error: "MEDIA_JOB_CREATE_FAILED" }, 502);
@@ -230,7 +222,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       kind: job.kind,
       status: "reserved",
       prompt: job.prompt,
-      params: { spec: {} },
+      params: jobParams,
       reservation_id: reservation?.id ?? null,
     }, { allowAllProviders });
 
@@ -259,7 +251,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       conversation_id: conversationId,
       actor: "assistant",
       body: body_text,
-      metadata: media ? { media } : { toolError: outcome.status === "failed" ? outcome.reason : null },
+      metadata: media ? { media, ...(imagePlan ? { imagePrompt: generationPrompt, imageTool: imagePlan.tool, subjectCount: imagePlan.subjectCount } : {}) } : { toolError: outcome.status === "failed" ? outcome.reason : null },
     }).select("id,created_at").single();
     if (saveError || !saved) return c.json({ error: "MESSAGE_SAVE_FAILED" }, 502);
     await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId);
@@ -270,6 +262,7 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
       conversationId,
       message: { id: saved.id, role: "assistant", text: body_text, media, createdAt: saved.created_at },
       ok: outcome.status === "succeeded",
+      ...(imagePlan ? { plannedPrompt: generationPrompt, imageTool: imagePlan.tool, subjectCount: imagePlan.subjectCount, subjects: imagePlan.subjects } : {}),
     });
   });
 }

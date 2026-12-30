@@ -1,7 +1,7 @@
 /** The agent never reads the whole repo: it scores paths against the request and stops at the caps. */
 import type { GithubTreeEntry } from "../integrations/github";
 
-export const MAX_FILES = 20;
+export const MAX_FILES = 10;
 export const MAX_BYTES = 200_000;
 
 const SKIP_DIRS = ["node_modules/", ".git/", "dist/", "build/", ".next/", "coverage/", "vendor/"];
@@ -10,7 +10,7 @@ const BINARY = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|mp4|mp3|woff2?|ttf|otf|so|d
 
 const FA_STOPWORDS = new Set([
   "یک", "به", "در", "از", "را", "و", "که", "این", "آن", "برای", "با", "تا", "روی", "هم", "می", "کن", "کنم",
-  "کنید", "بساز", "بسازید", "ایجاد", "اضافه", "لطفا", "لطفاً", "شود", "بشود", "دارد", "بده", "بدهد", "یک",
+  "کنید", "بساز", "بسازید", "ایجاد", "اضافه", "لطفا", "لطفاً", "شود", "بشود", "دارد", "بده", "بدهد",
   "آن", "چه", "چی", "کجا", "چطور", "لطف", "می‌خواهم", "میخواهم", "خواهم", "باید", "شامل", "داخل", "کنار",
 ]);
 

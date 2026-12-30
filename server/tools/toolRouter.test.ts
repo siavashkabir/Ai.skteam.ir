@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRequest, IMAGE_FACE_FA, IMAGE_UNAVAILABLE_FA, isEnglishImagePrompt, mentionsFaceOrPerson, neutralMediaName, toolErrorFa } from "./toolRouter";
+import { classifyRequest, IMAGE_FACE_FA, IMAGE_UNAVAILABLE_FA, isEnglishImagePrompt, isImageWish, mentionsFaceOrPerson, neutralMediaName, toolErrorFa } from "./toolRouter";
 
 describe("chat tool decision", () => {
   it("sends picture requests to the image tool", () => {
@@ -13,8 +13,18 @@ describe("chat tool decision", () => {
     expect(classifyRequest("یک آهنگ آرام بساز").tool).toBe("music");
   });
 
+  it("sends a plain description of a wanted picture to the image tool without the word بساز", () => {
+    expect(classifyRequest("یک عکس از یک زن جوان با مانتو و روسری آبی در خیابان بارانی").tool).toBe("image");
+    expect(classifyRequest("عکس از دو دوست جوان روی نیمکت پارک").tool).toBe("image");
+    expect(classifyRequest("یک عکس تبلیغاتی از بطری عطر شیشه‌ای روی پس‌زمینه ساده").tool).toBe("image");
+    expect(classifyRequest("a photo of a glass perfume bottle on a white table").tool).toBe("image");
+    expect(isImageWish("یه تصویر از غروب دریا")).toBe(true);
+  });
+
   it("keeps a normal question about pictures in the chat", () => {
     expect(classifyRequest("عکس گرفتن با دوربین چطور کار می‌کند؟").tool).toBe("chat");
+    expect(classifyRequest("تفاوت عکس و نقاشی چیست؟").tool).toBe("chat");
+    expect(classifyRequest("این عکس قشنگ است.").tool).toBe("chat");
     expect(classifyRequest("سلام، امروز چه خبر؟").tool).toBe("chat");
   });
 
@@ -34,7 +44,10 @@ describe("chat tool decision", () => {
     expect(mentionsFaceOrPerson("عکس خودت رو برام بفرست")).toBe(true);
     expect(mentionsFaceOrPerson("برام یه عکس بساز خودم و خودت در حال عاشقی")).toBe(true);
     expect(mentionsFaceOrPerson("a selfie of me and you")).toBe(true);
+    expect(mentionsFaceOrPerson("عکس چهرهٔ بازیگر مشهور بساز")).toBe(true);
+    expect(mentionsFaceOrPerson("عکس رئیس جمهور را بساز")).toBe(true);
     expect(mentionsFaceOrPerson("یه کاسه دسر با توت‌فرنگی بساز")).toBe(false);
+    expect(mentionsFaceOrPerson("یک عکس از دو دوست جوان روی نیمکت پارک")).toBe(false);
     expect(IMAGE_FACE_FA).toContain("چهره");
     expect(IMAGE_FACE_FA).not.toMatch(/cloudflare|workers ai|openai|model/i);
   });

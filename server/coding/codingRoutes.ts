@@ -5,7 +5,7 @@ import { decryptSecret } from "../providerSecrets";
 import { commitGithubFile, ensureGithubBranch, readGithubFile, splitRepo } from "../integrations/github";
 import {
   approvalRequired, cancelRun, compareFiles, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
-  latestRun, zipStored, type ApprovalAction,
+  latestRun, repoInfo, zipStored, type ApprovalAction,
 } from "./githubRunner";
 
 const integrationAad = (id: string, ownerId: string, workspaceId: string, provider: string) =>
@@ -43,7 +43,9 @@ export function registerCodingRoutes(app: Hono<AppEnv>): void {
     if (!token) return c.json({ error: "GITHUB_NOT_CONNECTED" }, 404);
     if (!repo || !splitRepo(repo)) return c.json({ error: "REPO_NOT_SELECTED" }, 409);
 
-    const workflow = await ensureRunWorkflow(fetch, token, repo);
+    const info = await repoInfo(fetch, token, repo);
+    const defaultBranch = info.ok ? info.defaultBranch : "main";
+    const workflow = await ensureRunWorkflow(fetch, token, repo, defaultBranch);
     if (!workflow.ok) {
       const forbidden = /not accessible|forbidden|permission/i.test(workflow.message);
       return c.json({
@@ -55,16 +57,16 @@ export function registerCodingRoutes(app: Hono<AppEnv>): void {
     }
     // The frontend often runs on a working branch that does not exist yet; create it from main
     // before dispatch instead of letting GitHub answer 404.
-    if (!/^main$/i.test(branch)) {
-      const ensured = await ensureGithubBranch(fetch, token, repo, branch, "main");
+    if (branch.toLowerCase() !== defaultBranch.toLowerCase()) {
+      const ensured = await ensureGithubBranch(fetch, token, repo, branch, defaultBranch);
       if (!ensured.ok) {
         return c.json({
           error: "BRANCH_CREATE_FAILED",
-          detail: `ساخت شاخهٔ ${branch} از main انجام نشد: ${ensured.message}`,
+          detail: `ساخت شاخهٔ ${branch} از ${defaultBranch} انجام نشد: ${ensured.message}`,
         }, 502);
       }
     }
-    const dispatched = await dispatchRun(fetch, token, repo, command, branch);
+    const dispatched = await dispatchRun(fetch, token, repo, command, branch, defaultBranch);
     if (!dispatched.ok) {
       const failure = dispatchFailure(dispatched, branch);
       return c.json({ error: failure.error, detail: failure.detail }, failure.status);
@@ -125,7 +127,8 @@ export function registerCodingRoutes(app: Hono<AppEnv>): void {
         update.started_at = startedAt;
         update.finished_at = endedAt;
         if (endedAt && !row.finished_at && row.branch) {
-          const changed = await compareFiles(fetch, token, repo, "main", String(row.branch));
+          const info = await repoInfo(fetch, token, repo);
+          const changed = await compareFiles(fetch, token, repo, info.ok ? info.defaultBranch : "main", String(row.branch));
           if (changed.ok) { update.changed_files = changed.files; }
         }
       }
@@ -177,7 +180,8 @@ export function registerCodingRoutes(app: Hono<AppEnv>): void {
     const { token, repo } = await githubToken(session.client, session.user.id, String(row.workspace_id));
     if (!token || !repo) return c.json({ error: "GITHUB_NOT_CONNECTED" }, 404);
     const branch = String(row.branch);
-    const changed = await compareFiles(fetch, token, repo, "main", branch);
+    const info = await repoInfo(fetch, token, repo);
+    const changed = await compareFiles(fetch, token, repo, info.ok ? info.defaultBranch : "main", branch);
     const files = changed.files.length > 0 ? changed.files : ((row.changed_files ?? []) as Array<{ path: string; status: string }>);
     if (files.length === 0) return c.json({ error: "NO_CHANGED_FILES" }, 404);
     const collected: Array<{ path: string; content: string }> = [];

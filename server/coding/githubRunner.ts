@@ -34,7 +34,10 @@ jobs:
           node-version: 22
       - name: Install
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          fi
+          if [ -f requirements.txt ]; then python3 -m pip install -q -r requirements.txt; fi
       - name: Command
         run: \${{ inputs.command }}
 `;
@@ -62,6 +65,18 @@ const repoPath = (fullName: string) => {
   return parts ? `/repos/${parts.owner}/${parts.repo}` : "";
 };
 
+/** The repository default branch, so main is never assumed to be the only base branch. */
+export async function repoInfo(fetcher: Fetcher, token: string, fullName: string): Promise<{ ok: boolean; defaultBranch: string; message: string }> {
+  const base = repoPath(fullName);
+  if (!base) return { ok: false, defaultBranch: "main", message: "INVALID_REPO" };
+  const result = await call<{ default_branch?: string }>(fetcher, token, base);
+  return {
+    ok: result.ok,
+    defaultBranch: result.ok && result.data?.default_branch ? result.data.default_branch : "main",
+    message: result.ok ? "REPO_INFO" : result.message || `GITHUB_${result.status}`,
+  };
+}
+
 /** Puts the workflow in the repo when it is missing. Returns whether a new file was written. */
 export async function ensureRunWorkflow(
   fetcher: Fetcher, token: string, fullName: string, baseBranch = "main",
@@ -84,15 +99,15 @@ export async function ensureRunWorkflow(
 }
 
 export async function dispatchRun(
-  fetcher: Fetcher, token: string, fullName: string, command: string, branch: string,
+  fetcher: Fetcher, token: string, fullName: string, command: string, branch: string, ref = "main",
 ): Promise<{ ok: boolean; message: string; status: number }> {
   const base = repoPath(fullName);
   if (!base) return { ok: false, message: "INVALID_REPO", status: 0 };
-  // The workflow file lives on the default branch. Dispatch from main and let the workflow check
+  // The workflow file lives on the default branch. Dispatch from it and let the workflow check
   // out `inputs.branch`, so a new working branch never causes a 404 from GitHub.
   const result = await call(fetcher, token, `${base}/actions/workflows/skteam-run.yml/dispatches`, {
     method: "POST",
-    body: JSON.stringify({ ref: "main", inputs: { command, branch } }),
+    body: JSON.stringify({ ref: ref || "main", inputs: { command, branch } }),
   });
   return { ok: result.ok || result.status === 204, message: result.ok ? "DISPATCHED" : result.message || `GITHUB_${result.status}`, status: result.status };
 }
@@ -112,7 +127,7 @@ export function dispatchFailure(result: { status: number; message: string }, bra
   if (result.status === 404 || /not found/i.test(raw)) {
     return {
       error: "DISPATCH_FAILED",
-      detail: `ورک‌فلو skteam-run روی شاخهٔ main پیدا نشد یا شاخهٔ ${branch} وجود ندارد. ورک‌فلو را در GitHub بررسی کن و دوباره تلاش کن.`,
+      detail: `ورک‌فلو skteam-run روی شاخهٔ اصلی پیدا نشد یا شاخهٔ ${branch} وجود ندارد. ورک‌فلو را در GitHub بررسی کن و دوباره تلاش کن.`,
       status: 404,
     };
   }
@@ -151,11 +166,13 @@ function toRun(row: RawRun | null): RunState | null {
 }
 
 /** The newest dispatch run, used once after a dispatch to learn its id. */
-export async function latestRun(fetcher: Fetcher, token: string, fullName: string): Promise<{ ok: boolean; run: RunState | null; message: string }> {
+export async function latestRun(fetcher: Fetcher, token: string, fullName: string, branch?: string): Promise<{ ok: boolean; run: RunState | null; message: string }> {
   const base = repoPath(fullName);
   if (!base) return { ok: false, run: null, message: "INVALID_REPO" };
-  const result = await call<{ workflow_runs?: RawRun[] }>(fetcher, token, `${base}/actions/runs?event=workflow_dispatch&per_page=5`);
-  const run = toRun(result.data?.workflow_runs?.[0] ?? null);
+  const result = await call<{ workflow_runs?: RawRun[] }>(fetcher, token, `${base}/actions/runs?event=workflow_dispatch&per_page=10`);
+  const rows = result.data?.workflow_runs ?? [];
+  const picked = branch ? rows.find(row => row.head_branch === branch) ?? rows[0] : rows[0];
+  const run = toRun(picked ?? null);
   return { ok: result.ok, run, message: result.ok ? "RUN_FOUND" : result.message || `GITHUB_${result.status}` };
 }
 

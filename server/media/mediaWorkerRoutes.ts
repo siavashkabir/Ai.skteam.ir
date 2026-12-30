@@ -6,6 +6,7 @@ import { safeEqual } from "../providerSecrets";
 import { createServiceRoleClient } from "../supabase";
 import { isPaidMediaKind } from "./mediaOrders";
 import { memberMediaEvent } from "./mediaReadiness";
+import { planImagePrompt } from "./imagePrompt";
 
 const FINAL = new Set(["succeeded", "failed", "cancelled"]);
 
@@ -59,6 +60,14 @@ export function registerMediaWorkerRoutes(app: Hono<AppEnv>): void {
     };
 
     const service = createServiceRoleClient();
+    let generationPrompt = prompt;
+    let imagePlanParams: Record<string, unknown> = {};
+    if (kind === "image.generate") {
+      const planned = await planImagePrompt({ svc: service, text: prompt });
+      if (!planned.ok) throw new ApiError(planned.code === "FACE_NOT_ALLOWED" ? 400 : 502, planned.code, {}, { detail: planned.messageFa });
+      generationPrompt = planned.prompt;
+      imagePlanParams = { originalPrompt: prompt, plannedPrompt: planned.prompt, imagePlan: { tool: planned.plan.tool, subjectCount: planned.plan.subjectCount, subjects: planned.plan.subjects, product: planned.plan.product } };
+    }
     const { data: job, error } = await service
       .from("media_jobs")
       .insert({
@@ -67,8 +76,8 @@ export function registerMediaWorkerRoutes(app: Hono<AppEnv>): void {
         kind,
         status: "queued",
         idempotency_key: text(body.idempotencyKey, 200) ?? crypto.randomUUID(),
-        prompt,
-        params,
+        prompt: generationPrompt,
+        params: { ...params, prompt: generationPrompt, ...imagePlanParams },
         estimated_credits:
           kind === "video.generate" ? 20_000 : kind === "music.generate" ? 8_000 : 1_000,
       })

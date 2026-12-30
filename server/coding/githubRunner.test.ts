@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   approvalRequired, cancelRun, compareFiles, deleteFileGate, dispatchFailure, dispatchRun, ensureRunWorkflow, getRun, getRunLines,
-  latestRun, zipStored,
+  latestRun, repoInfo, zipStored,
 } from "./githubRunner";
 
 type Call = { url: string; init?: RequestInit };
@@ -52,6 +52,30 @@ describe("workflow setup", () => {
 });
 
 describe("dispatch and status", () => {
+  it("reads the repository default branch", async () => {
+    const { fetcher, calls } = fakeFetch(() => ({ body: { default_branch: "develop" } }));
+    const info = await repoInfo(fetcher, "t", REPO);
+    expect(info.ok).toBe(true);
+    expect(info.defaultBranch).toBe("develop");
+    expect(calls[0].url).toContain("/repos/sia/demo");
+  });
+
+  it("dispatches from the default branch given by the caller", async () => {
+    const { fetcher, calls } = fakeFetch(() => ({ status: 204 }));
+    const result = await dispatchRun(fetcher, "t", REPO, "npm test", "feature/x", "develop");
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(String(calls[0].init?.body));
+    expect(body.ref).toBe("develop");
+    expect(body.inputs).toEqual({ command: "npm test", branch: "feature/x" });
+  });
+
+  it("installs only when package.json or requirements.txt exists in the workflow", async () => {
+    const { fetcher } = fakeFetch(({ init }) => (init?.method === "GET" ? { status: 404, body: {} } : { status: 201, body: {} }));
+    await ensureRunWorkflow(fetcher, "t", REPO, "main");
+    expect((await import("./githubRunner")).RUN_WORKFLOW).toContain("if [ -f package.json ]");
+    expect((await import("./githubRunner")).RUN_WORKFLOW).toContain("if [ -f requirements.txt ]");
+  });
+
   it("dispatches from main and passes the working branch as an input", async () => {
     const { fetcher, calls } = fakeFetch(() => ({ status: 204 }));
     const result = await dispatchRun(fetcher, "t", REPO, "npm test", "feature/x");

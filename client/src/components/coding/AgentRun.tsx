@@ -12,6 +12,7 @@ type Run = {
   steps: Step[];
   edits: Array<{ path: string; diff: DiffLine[] }>;
   pr_url: string | null;
+  detailFa?: string | null;
 };
 
 /** The agent shows its steps and its diff; it commits only after a green test run. */
@@ -46,7 +47,7 @@ export default function AgentRun({ workspaceId, branch }: { workspaceId: string;
       if (fresh.status !== "running" && poll.current) {
         window.clearInterval(poll.current);
         poll.current = null;
-        setMessage(fresh.status === "green" ? "تست سبز شد؛ کامیت و PR انجام شد." : fresh.reason === "TESTS_RED" ? "تست قرمز ماند؛ تغییرها کامیت نشدند." : "عامل متوقف شد.");
+        setMessage(fresh.detailFa ?? (fresh.status === "green" ? "تست سبز شد؛ کامیت و PR انجام شد." : "عامل متوقف شد."));
       }
     }, 3000);
     return () => { if (poll.current) window.clearInterval(poll.current); };
@@ -55,7 +56,7 @@ export default function AgentRun({ workspaceId, branch }: { workspaceId: string;
   return (
     <div className="agent-run">
       <h3><Bot size={16} /> عامل کدنویسی</h3>
-      <p className="muted">درخواست را بنویس. عامل حداکثر ۲۰ فایل و ۲۰۰ کیلوبایت می‌خواند، diff را نشان می‌دهد و تنها با تست سبز کامیت و PR می‌سازد. روی main کار نمی‌کند.</p>
+      <p className="muted">درخواست را بنویس. عامل حداکثر ۱۰ فایل و ۲۰۰ کیلوبایت می‌خواند و حداکثر ۱۰ فایل را تغییر می‌دهد، diff را نشان می‌دهد، تغییرها را روی شاخهٔ کاری می‌نویسد و فقط با تست سبز PR می‌سازد. اگر تستی در مخزن نباشد، پیام روشن فارسی می‌دهد. روی main کار نمی‌کند.</p>
       <div className="coding-row">
         <input className="terminal-input" value={request} placeholder="مثلاً: در صفحهٔ ورود پیام خطای فارسی را روشن‌تر کن" onChange={event => setRequest(event.target.value)} />
         <Button size="sm" disabled={!request.trim() || !workspaceId || run?.status === "running"} onClick={() => void start()}><Play size={14} /> شروع</Button>
