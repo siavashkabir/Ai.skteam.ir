@@ -27,7 +27,7 @@ export type AssistantCallError = { code: string; message: string; status: number
 export type AssistantTarget = { target: Target; model: string; capabilities: unknown };
 
 /** The first model of the chat routing chain. There is never a fallback to a lower model. */
-export async function resolveAssistantModel(svc: SupabaseClient): Promise<{ ok: true; value: AssistantTarget } | { ok: false; error: AssistantCallError }> {
+export async function resolveAssistantModel(svc: SupabaseClient, options: { requireTools?: boolean } = {}): Promise<{ ok: true; value: AssistantTarget } | { ok: false; error: AssistantCallError }> {
   let rows: ChainRow[] = [];
   try {
     const { data } = await svc.rpc("get_route_chain", { p_category: "chat" });
@@ -44,7 +44,7 @@ export async function resolveAssistantModel(svc: SupabaseClient): Promise<{ ok: 
       .select("capabilities").eq("catalog_key", first.model).eq("provider_connection_id", first.providerId).maybeSingle();
     capabilities = (data as { capabilities?: unknown } | null)?.capabilities ?? null;
   } catch { capabilities = null; }
-  if (!modelSupportsTools(capabilities)) {
+  if (options.requireTools !== false && !modelSupportsTools(capabilities)) {
     return { ok: false, error: { code: MODEL_TOOLS_UNSUPPORTED_CODE, message: MODEL_TOOLS_UNSUPPORTED_MESSAGE, status: 400 } };
   }
   return { ok: true, value: { target: first, model: first.model, capabilities } };
@@ -120,8 +120,7 @@ export async function callAssistantModel(input: {
         body: JSON.stringify({
           model: input.target.model,
           messages: input.messages,
-          tools: input.tools,
-          tool_choice: "auto",
+          ...(input.tools.length > 0 ? { tools: input.tools, tool_choice: "auto" } : {}),
           max_tokens: Math.min(Math.max(Number(input.maxTokens) || 1200, 128), 4096),
           stream: false,
         }),

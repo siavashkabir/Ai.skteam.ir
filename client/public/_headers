@@ -52,6 +52,8 @@
   X-Robots-Tag: noindex, nofollow
 /files
   X-Robots-Tag: noindex, nofollow
+/trade
+  X-Robots-Tag: noindex, nofollow
 
 # The coding agent (WebContainers) needs cross-origin isolation, only on its own routes.
 /agent

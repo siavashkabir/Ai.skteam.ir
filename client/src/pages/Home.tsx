@@ -64,6 +64,7 @@ import {
   Sparkles,
   TerminalSquare,
   Trash2,
+  TrendingUp,
   UploadCloud,
   UserRound,
   Users,
@@ -83,6 +84,7 @@ import { authenticatedFetch } from "@/lib/api";
 // Each panel section is its own chunk: chat, coding, media, studio, Instagram, admin and settings
 // load only after the member opens that section.
 const ChatWorkspace = lazy(() => import("@/components/chat/ChatWorkspace"));
+const TradeAssistant = lazy(() => import("@/components/trade/TradeAssistant"));
 const UnifiedStudio = lazy(() => import("@/components/studio/UnifiedStudio"));
 const CodingPage = lazy(() => import("@/components/coding/CodingPage"));
 const MemberImageStudio = lazy(() => import("@/components/media/MemberImageStudio"));
@@ -122,7 +124,7 @@ const ShortcutBar = lazy(() => import("@/components/shortcuts/ShortcutBar"));
 const ShortcutSettings = lazy(() => import("@/components/shortcuts/ShortcutBar").then(module => ({ default: module.ShortcutSettings })));
 const GlobalSearch = lazy(() => import("@/components/search/GlobalSearch"));
 
-type ViewKey = "studio" | "chat" | "coding" | "media" | "instagram" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings" | "events" | "localModels" | "download";
+type ViewKey = "studio" | "chat" | "coding" | "media" | "instagram" | "trade" | "workspaces" | "files" | "inbox" | "usage" | "invite" | "help" | "admin" | "settings" | "events" | "localModels" | "download";
 type Language = "fa" | "en" | "tr";
 type JobStatus = "queued" | "running" | "waiting" | "done";
 
@@ -165,6 +167,7 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
   { key: "coding", icon: Code2, fa: "کدنویسی", en: "Coding", tr: "Kodlama" },
   { key: "media", icon: ImageIcon, fa: "رسانه", en: "Media", tr: "Medya" },
   { key: "instagram", icon: InstagramIcon, fa: "مدیریت اینستاگرام", en: "Instagram", tr: "Instagram" },
+  { key: "trade", icon: TrendingUp, fa: "دستیار ترید", en: "Trade assistant", tr: "Alım satım asistanı" },
   { key: "invite", icon: Gift, fa: "دعوت دوستان", en: "Invite", tr: "Davet" },
   { key: "workspaces", icon: FolderKanban, fa: "فضای کار", en: "Workspaces", tr: "Çalışma alanları" },
   { key: "files", icon: Files, fa: "فایل‌ها", en: "Files", tr: "Dosyalar" },
@@ -174,7 +177,7 @@ const navItems: Array<{ key: ViewKey; icon: typeof MessageSquare; fa: string; en
 
 const languageLabels: Record<Language, string> = { fa: "فارسی", en: "English", tr: "Türkçe" };
 
-const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "instagram", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events", "localModels", "download"];
+const viewKeys: ViewKey[] = ["studio", "chat", "coding", "media", "instagram", "trade", "workspaces", "files", "inbox", "usage", "invite", "admin", "settings", "events", "localModels", "download"];
 
 // Persian is the default for this panel. Only a valid saved choice changes it.
 function initialLanguage(): Language {
@@ -1061,7 +1064,7 @@ export default function Home({ isAdmin: _adminAccess = false, onSignOut, isGuest
         </div>
       )}
       <Suspense fallback={null}><GlobalSearch /></Suspense>
-      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}><Suspense fallback={<div className="view-loading" role="status">در حال بارگذاری…</div>}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "instagram" && <InstagramPanel isGuest={isGuest} />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && isAdmin && <EventsView />}{activeView === "settings" && !isGuest && <SettingsView language={language} onLanguageChange={setLanguage} isOwner={isOwner} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</Suspense></div>
+      <div className="page-content" ref={pageContentRef} onScroll={() => rememberScroll(activeScrollKey)}><Suspense fallback={<div className="view-loading" role="status">در حال بارگذاری…</div>}>{activeView === "studio" && <UnifiedStudio language={language} isGuest={isGuest} />}{activeView === "coding" && (isGuest ? <ChatView language={language} isAdmin={false} isOwner={false} isGuest category="coding" onOpenSettings={() => navigate("admin")} /> : <CodingPage language={language} />)}{activeView === "media" && (isOwner && !isGuest ? <UnifiedStudio language={language} initialMode="image" isGuest={isGuest} /> : <MemberImageStudio isGuest={isGuest} />)}{activeView === "instagram" && <InstagramPanel isGuest={isGuest} />}{activeView === "trade" && <TradeAssistant isGuest={isGuest} />}{activeView === "chat" && <ChatView language={language} isAdmin={isAdmin} isOwner={isOwner} isGuest={isGuest} onOpenSettings={() => navigate("admin")} />}{activeView === "invite" && <InviteView />}{activeView === "workspaces" && <WorkspacesView />}{activeView === "files" && <FileVault language={language} />}{activeView === "inbox" && <InboxView />}{activeView === "usage" && <UsageView />}{activeView === "admin" && isAdmin && <AdminView role={viewer.role} onTabChange={(tab) => { rememberScroll(activeScrollKeyRef.current); setAdminTab(tab); }} />}{activeView === "events" && isAdmin && <EventsView />}{activeView === "settings" && !isGuest && <SettingsView language={language} onLanguageChange={setLanguage} isOwner={isOwner} />}{activeView === "help" && <HelpCenter language={language} />}{activeView === "localModels" && isOwner && !isGuest && <LocalModelsManager />}{activeView === "download" && <DownloadView language={language} />}</Suspense></div>
       <Suspense fallback={null}><ShortcutBar /></Suspense>
     </main>
   </div></LanguageContext.Provider>;

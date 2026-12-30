@@ -7,6 +7,7 @@ export const APP_PATHS = [
   "/coding",
   "/media",
   "/instagram",
+  "/trade",
   "/files",
   "/credits",
   "/admin",

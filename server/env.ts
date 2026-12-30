@@ -41,6 +41,13 @@ export interface Env {
   AI?: { run: (model: string, input: unknown) => Promise<unknown> };
   /** Base URL of the Render backup service. Empty disables the watchdog cron. */
   RENDER_BACKUP_URL?: string;
+  /** Optional trade-source keys. Without a key, the source reports "missing_key" and shows no number. */
+  BRSAPI_KEY?: string;
+  TINDEX_KEY?: string;
+  TINDEX_API_URL?: string;
+  WALLEX_KEY?: string;
+  COINGECKO_API_KEY?: string;
+  OKX_API_KEY?: string;
 }
 
 /** Filled once per isolate by the worker entry; values never change between requests. */

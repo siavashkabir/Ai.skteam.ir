@@ -7,6 +7,11 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { app } from "./app";
 import type { Env } from "./env";
+import { loadTradeKeyFiles } from "./trade/keyFiles";
+
+// Optional keys/brsapi.txt, keys/tindex.txt, keys/wallex.txt on this Node host.
+const loadedKeyFiles = loadTradeKeyFiles();
+if (loadedKeyFiles.length > 0) console.log(`[render] trade key files loaded: ${loadedKeyFiles.join(", ")}`);
 
 const PORT = Number(process.env.PORT) || 3000;
 const STATIC_ROOT = resolve(process.env.RENDER_STATIC_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "public"));

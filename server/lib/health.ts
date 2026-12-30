@@ -16,6 +16,7 @@ export type HealthCheck = {
 export const PUBLIC_API_ROUTES: ReadonlyArray<string> = [
   "/api/health", "/api/health/live", "/api/v1/meta", "/api/models", "/api/billing/packages",
   "/api/guest/status", "/api/media/order-quote", "/api/push/vapid", "/api/public/share/:token",
+  "/api/v1/trade/health", "/api/v1/trade/prices",
 ];
 
 /**

@@ -2,12 +2,15 @@
  * One small decision layer for the chat: does this message ask for a picture, a video, a song,
  * code, or a normal answer? Pure, so a test can check every sentence without a model call.
  */
-export type ToolKind = "image" | "video" | "music" | "code" | "chat";
+export type ToolKind = "image" | "video" | "music" | "code" | "trade" | "chat";
 
 const VIDEO = /(ویدیو|ویدئو|فیلم|کلیپ|انیمیشن|video|clip|movie)/i;
 const MUSIC = /(آهنگ|موسیقی|ترانه|ملودی|music|song|track|melody)/i;
 const IMAGE = /(عکس|تصویر|نقاشی|لوگو|پوستر|بنر|image|picture|photo|logo|poster|draw)/i;
 const CODE = /(کد|کدنویسی|برنامه‌نویسی|اسکریپت|فایل|مخزن|ریپو|باگ|code|coding|script|repo|repository|bug|function)/i;
+/** Market assets and a price question: "دلار چنده؟" goes to the trade assistant, not model memory. */
+const TRADE_ASSET = /(دلار|یورو|طلا|سکه|بیت[\s‌-]*کوین|اتریوم|دوج|ارز\s*دیجیتال|کریپتو|رمزارز|تتر|انس|گرم|مثقال|بورس|usd|btc|eth|doge|gold|coin)/i;
+const TRADE_ASK = /(قیمت|نرخ|چنده|چند|چقدر|الان|امروز|لحظه|بازار)/i;
 
 /** A generation verb: without it, a question about images is a normal chat answer. */
 const ACTION = /(بساز|بسازید|بکش|بکشید|تولید|درست کن|ویرایش|تغییر بده|بفرست|بفرستید|بده|بدهید|create|generate|make|draw|edit|render|build)/i;
@@ -55,11 +58,14 @@ export function classifyRequest(text: string, attachmentIds: string[] = []): Too
   if (CODE.test(value) && /(بنویس|اصلاح|رفع|اجرا|اجرای|تغییر|اضافه|بساز|fix|write|run|apply|change|add|refactor)/i.test(value)) {
     return { tool: "code", prompt: value, reason: "CODE_WORDS" };
   }
+  if (TRADE_ASSET.test(value) && TRADE_ASK.test(value)) {
+    return { tool: "trade", prompt: value, reason: "TRADE_WORDS" };
+  }
   return { tool: "chat", prompt: value, reason: "PLAIN_TEXT" };
 }
 
 /** A short Persian sentence for a failed tool, never a bare code. */
 export function toolErrorFa(tool: ToolKind, detail?: string | null): string {
-  const name = tool === "image" ? "ساخت عکس" : tool === "video" ? "ساخت ویدیو" : tool === "music" ? "ساخت آهنگ" : "اجرای ابزار";
+  const name = tool === "image" ? "ساخت عکس" : tool === "video" ? "ساخت ویدیو" : tool === "music" ? "ساخت آهنگ" : tool === "trade" ? "دستیار ترید" : "اجرای ابزار";
   return `${name} انجام نشد${detail ? `: ${detail}` : "."}`;
 }

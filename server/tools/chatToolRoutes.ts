@@ -9,6 +9,8 @@ import { decryptSecret } from "../providerSecrets";
 import { runPromptForJob } from "../chat";
 import { filePathFromText, runChatCodeEdit } from "../coding/chatCodeEdit";
 import { panelRole } from "../lib/panelRole";
+import { getTradeService } from "../trade/service";
+import { TradeAssistantError, runTradeAssistant } from "../trade/assistant";
 
 const TO_KIND: Record<"image" | "video" | "music", MediaKind> = {
   image: "image.generate",
@@ -117,6 +119,40 @@ export function registerChatToolRoutes(app: Hono<AppEnv>): void {
         metadata: { tool: "code", ok: result.ok },
       }).select("id,created_at").maybeSingle() : { data: null };
       return c.json({ handled: true, tool: "code", conversationId: codeConversation, ok: result.ok, detailFa: result.ok ? null : result.detailFa, message: saved ? { id: saved.id, text: reply, createdAt: saved.created_at } : { id: `code-${Date.now()}`, text: reply, createdAt: new Date().toISOString() } });
+    }
+
+    // Market price questions: the trade assistant asks the trade service through a tool call.
+    if (decision.tool === "trade") {
+      let tradeConversation = typeof body?.conversationId === "string" && isUuid(body.conversationId) ? body.conversationId : null;
+      if (tradeConversation) {
+        const { data } = await session.client.from("conversations").select("id").eq("id", tradeConversation).maybeSingle();
+        if (!data) tradeConversation = null;
+      }
+      if (!tradeConversation) {
+        const { data } = await session.client.from("conversations").insert({ owner_id: session.user.id, title: text.slice(0, 60) || "ترید" }).select("id").single();
+        tradeConversation = (data?.id as string | undefined) ?? null;
+      }
+      if (tradeConversation) await session.client.from("messages").insert({ conversation_id: tradeConversation, author_id: session.user.id, actor: "member", body: text });
+      let reply = "";
+      let ok = true;
+      try {
+        const result = await runTradeAssistant({ svc, question: text, service: getTradeService() });
+        reply = result.answer;
+      } catch (error) {
+        ok = false;
+        reply = error instanceof TradeAssistantError ? error.message : "پاسخ ترید آماده نشد؛ دوباره تلاش کن.";
+      }
+      const { data: saved } = tradeConversation
+        ? await svc.from("messages").insert({ conversation_id: tradeConversation, actor: "assistant", body: reply, metadata: { tool: "trade", ok } }).select("id,created_at").maybeSingle()
+        : { data: null };
+      if (tradeConversation) await session.client.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", tradeConversation);
+      return c.json({
+        handled: true,
+        tool: "trade",
+        conversationId: tradeConversation,
+        ok,
+        message: saved ? { id: saved.id, role: "assistant", text: reply, createdAt: saved.created_at } : { id: `trade-${Date.now()}`, role: "assistant", text: reply, createdAt: new Date().toISOString() },
+      });
     }
 
     // The conversation belongs to the member; a new one is made for the first tool turn.
