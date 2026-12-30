@@ -77,6 +77,12 @@ describe("image tool and plan validation", () => {
   it("accepts exactly two young friends and rejects a plate of food", () => {
     const ok = validateImagePlan({ prompt: twoPrompt, subject_count: 2, subjects: ["young man", "young woman"] }, "یک عکس از دو دوست جوان، یک پسر و یک دختر، روی نیمکت پارک");
     expect(ok.ok).toBe(true);
+    const maleFemale = validateImagePlan({
+      prompt: "Two young friends, a young male and a young female, sit together on a park bench in soft daylight",
+      subject_count: 2,
+      subjects: ["young male", "young female"],
+    }, "یک عکس از دو دوست جوان، یک پسر و یک دختر، روی نیمکت پارک");
+    expect(maleFemale.ok).toBe(true);
     const food = validateImagePlan({
       prompt: `${twoPrompt} with a plate of food in front of them`,
       subject_count: 2,
@@ -100,9 +106,12 @@ describe("image tool and plan validation", () => {
     expect(finalizeImagePrompt({
       prompt: twoPrompt, subjectCount: 2, subjects: ["young man", "young woman"], product: "", scene: "", style: "", aspectRatio: "4:3", negativePrompt: "",
     })).toMatch(/^A photograph of exactly two people/);
-    expect(finalizeImagePrompt({
-      prompt: productPrompt, subjectCount: 0, subjects: [], product: "a clear glass perfume bottle", scene: "white studio", style: "product photography", aspectRatio: "1:1", negativePrompt: "",
-    })).toMatch(/^Clean product photograph of a clear glass perfume bottle, with no people/);
+    const product = finalizeImagePrompt({
+      prompt: productPrompt, subjectCount: 0, subjects: [], product: "a clear glass perfume bottle", scene: "white studio", style: "product photography", aspectRatio: "1:1", negativePrompt: "no text, without extra objects",
+    });
+    expect(product).toMatch(/^Clean product photograph of a clear glass perfume bottle, with no people/);
+    expect(product).toContain("Avoid: text, extra objects.");
+    expect(product).not.toContain("Avoid: no");
   });
 });
 

@@ -129,7 +129,7 @@ export function detectImageRequestShape(text: string): ImageRequestShape {
 }
 
 function personMentions(prompt: string): number {
-  const matches = prompt.match(/\b(man|woman|men|women|boy|girl|person|people|guy|lady|child|kid|model|friends?)\b/gi) ?? [];
+  const matches = prompt.match(/\b(man|woman|men|women|boy|girl|person|people|guy|lady|male|female|child|kid|model|friends?)\b/gi) ?? [];
   return matches.length;
 }
 
@@ -185,7 +185,13 @@ export function finalizeImagePrompt(plan: Omit<ImagePlan, "original" | "tool">):
   if (plan.subjectCount === 1) prefix = "A solo photograph of exactly one person (single subject). ";
   else if (plan.subjectCount === 2) prefix = "A photograph of exactly two people (two distinct individuals). ";
   else if (plan.subjectCount === 0 && plan.product) prefix = `Clean product photograph of ${plan.product}, with no people. `;
-  const negative = plan.negativePrompt ? ` Avoid: ${plan.negativePrompt}.` : "";
+  const cleanNegative = plan.negativePrompt
+    .replace(/^avoid[:\s]+/i, "")
+    .split(",")
+    .map(part => part.trim().replace(/^(?:no|without)\s+/i, ""))
+    .filter(Boolean)
+    .join(", ");
+  const negative = cleanNegative ? ` Avoid: ${cleanNegative}.` : "";
   return `${prefix}${plan.prompt}${negative}`.replace(/\s+/g, " ").trim().slice(0, 1_200);
 }
 
