@@ -501,7 +501,7 @@ async function handleChat(c: Context<AppEnv>, force: boolean | null): Promise<Re
         totalTimeoutMs: OWNER_TOTAL_TIMEOUT_MS,
       }
     : runtime.tuning;
-  const router = createRouter(routerDeps(svc, routerTuning), runtime.chain, undefined, isOwnerPath ? { deadlineMs: OWNER_CHAT_DEADLINE_MS } : {
+  const router = createRouter(routerDeps(svc, routerTuning), runtime.chain, undefined, isOwnerPath ? { deadlineMs: OWNER_CHAT_DEADLINE_MS, failFast: true } : {
     acceptText: (text, messages, partial) => {
       if (wrongLanguage(text, messages)) return false;
       // The broken-text rule needs the whole answer; a first sentence cannot be judged by it.
@@ -642,7 +642,7 @@ export async function runPromptForJob(input: { ownerId: string; prompt: string; 
         totalTimeoutMs: OWNER_TOTAL_TIMEOUT_MS,
       }
     : runtime.tuning;
-  const router = createRouter(routerDeps(svc, jobTuning), runtime.chain, undefined, jobKind === "owner" ? { deadlineMs: OWNER_CHAT_DEADLINE_MS } : {
+  const router = createRouter(routerDeps(svc, jobTuning), runtime.chain, undefined, jobKind === "owner" ? { deadlineMs: OWNER_CHAT_DEADLINE_MS, failFast: true } : {
     acceptText: (text, rows, partial) => {
       const expected = expectedLanguage(runtime.languagePolicy, input.prompt);
       if (expected && !matchesLanguage(expected, detectLanguage(text))) return false;

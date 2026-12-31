@@ -84,6 +84,18 @@ describe("AI router", () => {
     expect(h.log).toEqual(["a:sk-a1", "a:sk-a2", "b:sk-b1"]);
   });
 
+  it("in fail-fast mode skips a rate-limited model and goes straight to the next model", async () => {
+    const h = harness({ a: ["a1", "a2", "a3"], b: ["b1"] }, t => t.providerId === "a" ? new ProviderHttpError(429, 300) : ok("fast answer"));
+    const started = Date.now();
+    const result = await createRouter(h.deps, [target("a"), target("b")], undefined, { failFast: true })(messages, signal());
+    expect(result.text).toBe("fast answer");
+    expect(result.target.providerId).toBe("b");
+    // One attempt on the failing model, not three keys and not a long wait.
+    expect(h.log).toEqual(["a:sk-a1", "b:sk-b1"]);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(h.reports[0]).toMatchObject({ keyId: "a1", status: 429, retryAfterSec: 300 });
+  });
+
   it("skips to the next model without punishing other keys when the request itself is rejected (400/404)", async () => {
     const h = harness({ a: ["a1", "a2"], b: ["b1"] }, t => t.providerId === "a" ? new ProviderHttpError(404, undefined, "model not found") : ok("b answer"));
     const result = await createRouter(h.deps, [target("a"), target("b")])(messages, signal());

@@ -28,8 +28,8 @@ export type RouterLimits = { maxAttempts: number; maxKeysPerTarget: number };
 export const DEFAULT_LIMITS: RouterLimits = { maxAttempts: 18, maxKeysPerTarget: 3 };
 /** How long one whole answer may take, across every model in the chain. */
 export const DEFAULT_DEADLINE_MS = 20_000;
-/** Owner unrestricted models may be slow reasoning models; the owner path gets a longer budget. */
-export const OWNER_CHAT_DEADLINE_MS = 300_000;
+/** Owner chat: the head model gets a short try, then the next model answers fast. */
+export const OWNER_CHAT_DEADLINE_MS = 60_000;
 /** The first sentence is checked before anything is shown; this is the hard cap for "one sentence". */
 const FIRST_CHECK_CHARS = 160;
 /** A sentence ends at one of these, so the language of the first line can be judged early. */
@@ -51,6 +51,8 @@ export type RouterOptions = {
   repairPrefix?: string;
   /** Overall time budget for the whole turn. */
   deadlineMs?: number;
+  /** On a rate-limited or dead key, skip the rest of this model and try the next model at once. */
+  failFast?: boolean;
 };
 
 type Outcome = "next-key" | "next-model";
@@ -213,7 +215,7 @@ export function createRouter(deps: RouterDeps, chain: Target[], limits?: RouterL
           if (verdict.report) await report(claim.id, { status: verdict.status, retryAfterSec: verdict.retryAfterSec, error: verdict.detail });
           note(target, verdict.status, error instanceof ChatError ? error.code : error instanceof Error ? error.message.slice(0, 60) : "PROVIDER_ERROR", startedAt);
           if (emitted) throw error; // text already reached the member: cannot switch models mid-answer
-          if (verdict.outcome === "next-model") break;
+          if (verdict.outcome === "next-model" || options.failFast) break;
         } finally {
           timer.clear();
         }

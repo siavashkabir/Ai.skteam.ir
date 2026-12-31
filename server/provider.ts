@@ -9,14 +9,13 @@ import { ProviderHttpError } from "./router";
 import type { Tuning } from "./chatCore";
 import { providerAuthHeaders } from "./lib/keyless";
 
-// The first-byte deadline must allow reasoning models (Cloudflare glm/gemma/qwen/mistral) to think
-// before they answer. 8 s was too short and aborted them while they were still working. The outer
-// router deadline still bounds member requests (20 s) and owner requests (120 s).
+// The first-byte deadline lets a model start answering, then the router can move to the next model.
+// A stalled or rate-limited head model must not burn a minute while the fallback answers in seconds.
 export const DEFAULT_FIRST_BYTE_TIMEOUT_MS = 45_000;
 export const TOTAL_TIMEOUT_MS = 300_000;
-/** Owner reasoning models may think for minutes on a long prompt before they write the answer. */
-export const OWNER_FIRST_BYTE_TIMEOUT_MS = 90_000;
-export const OWNER_TOTAL_TIMEOUT_MS = 300_000;
+/** Owner chat gets a short first-byte budget and a shorter total deadline for fast fallback. */
+export const OWNER_FIRST_BYTE_TIMEOUT_MS = 8_000;
+export const OWNER_TOTAL_TIMEOUT_MS = 60_000;
 
 export function resolveFirstByteTimeout(tuning?: Tuning): number {
   const value = Number(tuning?.firstByteTimeoutMs);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ChatError, type Completed, type Router } from "./chatCore";
 import { createRouter, DEFAULT_DEADLINE_MS, OWNER_CHAT_DEADLINE_MS, type RouterDeps } from "./router";
-import { DEFAULT_FIRST_BYTE_TIMEOUT_MS, resolveFirstByteTimeout, TOTAL_TIMEOUT_MS } from "./provider";
+import { DEFAULT_FIRST_BYTE_TIMEOUT_MS, OWNER_FIRST_BYTE_TIMEOUT_MS, OWNER_TOTAL_TIMEOUT_MS, resolveFirstByteTimeout, TOTAL_TIMEOUT_MS } from "./provider";
 import { fixedIneffectiveReason, isIneffectiveModelName } from "./lib/ineffectiveModels";
 import { ownerChatChain } from "./lib/ownerModel";
 
@@ -18,9 +18,12 @@ describe("first-byte timeout and owner deadline", () => {
     expect(resolveFirstByteTimeout({ temperature: 0.7, topP: 1, maxTokens: 512, firstByteTimeoutMs: 50 })).toBe(DEFAULT_FIRST_BYTE_TIMEOUT_MS);
   });
 
-  it("gives the owner path a longer deadline than the member path", () => {
+  it("keeps owner chat on a short deadline instead of the old multi-minute wait", () => {
     expect(DEFAULT_DEADLINE_MS).toBe(20_000);
-    expect(OWNER_CHAT_DEADLINE_MS).toBeGreaterThanOrEqual(90_000);
+    expect(OWNER_CHAT_DEADLINE_MS).toBeLessThanOrEqual(60_000);
+    expect(OWNER_CHAT_DEADLINE_MS).toBeGreaterThanOrEqual(30_000);
+    expect(OWNER_FIRST_BYTE_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
+    expect(OWNER_TOTAL_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
   });
 
   it("passes the router deadline signal into callOnce so a slow model is aborted at the deadline", async () => {
