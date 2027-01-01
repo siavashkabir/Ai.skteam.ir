@@ -11,6 +11,8 @@ type TreeEntry = { path: string; type: "blob" | "tree" };
 type Repo = { fullName: string; private: boolean; defaultBranch: string; pushedAt: string | null; language: string | null; canPush: boolean; htmlUrl: string };
 type GithubStatus = { connected: boolean; login: string | null; tokenEnd: string | null; repo: string | null; method: string | null; oauthAvailable: boolean };
 type Run = { id: string; status: string; conclusion: string | null; lines: string[]; command: string; startedAt: string | null; durationMs: number | null; changedFiles: Array<{ path: string; status: string }> };
+type WorkspaceFileMeta = { path: string; size: number; updated_at: string | null };
+type Version = { id: string; version: number; label: string; reason: string; created_at: string; fileCount: number };
 type Language = "fa" | "en" | "tr";
 type PaneKey = "files" | "editor" | "output" | "agent";
 type Layout = Record<PaneKey, boolean>;
@@ -234,6 +236,9 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
   const [command, setCommand] = useState("npm test");
   const [run, setRun] = useState<Run | null>(null);
   const [approval, setApproval] = useState<{ id: string; path: string; branch: string; reason: string } | null>(null);
+  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileMeta[]>([]);
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [newFile, setNewFile] = useState("");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -304,8 +309,21 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
   useEffect(() => {
     if (!workspaceId) return;
     setTree([]); setPath(""); setContent(""); setRun(null); setApproval(null);
+    setWorkspaceFiles([]); setVersions([]);
+    void loadWorkspace(workspaceId);
     void loadGithub(workspaceId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
+
+  /** The stored workspace of this member: its files and recent versions. */
+  const loadWorkspace = async (id: string) => {
+    if (!id) return;
+    const response = await authenticatedFetch(`/api/coding/workspace?workspaceId=${encodeURIComponent(id)}`);
+    if (!response.ok) return;
+    const payload = await response.json().catch(() => ({})) as { files?: WorkspaceFileMeta[]; versions?: Version[] };
+    setWorkspaceFiles(payload.files ?? []);
+    setVersions(payload.versions ?? []);
+  };
 
   const connect = async () => {
     setBusy("connect"); setError("");
@@ -393,17 +411,43 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
   const openFile = async (filePath: string) => {
     setPath(filePath);
     chooseTab("editor");
+    // The stored workspace comes first; a GitHub-only file still opens for the runner flow.
+    const stored = await authenticatedFetch(`/api/coding/workspace/file?workspaceId=${encodeURIComponent(workspaceId)}&path=${encodeURIComponent(filePath)}`);
+    if (stored.ok) {
+      const payload = await stored.json() as { file: { content: string } };
+      setContent(payload.file.content);
+      setMessage(`${filePath} باز شد.`);
+      return;
+    }
+    if (!connected) { setContent(""); setError("فایل در ورک‌اسپیس پیدا نشد."); return; }
     const response = await authenticatedFetch(`/api/v1/integrations/github/file?workspaceId=${encodeURIComponent(workspaceId)}&path=${encodeURIComponent(filePath)}&ref=${encodeURIComponent(branch)}`);
     if (response.ok) { setContent((await response.json() as { text: string }).text); setMessage(`${filePath} باز شد.`); }
     else setError("فایل باز نشد.");
   };
 
   const save = async () => {
-    const response = await authenticatedFetch("/api/coding/save", { method: "POST", body: JSON.stringify({ workspaceId, branch, path, content, message: `ویرایش ${path}` }) });
-    if (response.status === 428) { await askDeleteApproval(); return; }
-    const payload = await response.json().catch(() => ({})) as { saved?: boolean; detail?: string };
-    if (!response.ok) { setError(payload.detail ?? "ذخیره نشد."); return; }
-    setMessage(payload.saved ? "ذخیره شد و خواندن دوباره همان محتوا را داد." : "ذخیره شد ولی خواندن دوباره فرق داشت.");
+    if (!workspaceId || !path) return;
+    const response = await authenticatedFetch("/api/coding/workspace/file", {
+      method: "PUT",
+      body: JSON.stringify({ workspaceId, path, content, label: `ویرایش ${path}` }),
+    });
+    const payload = await response.json().catch(() => ({})) as { version?: { version?: number }; detailFa?: string; error?: string };
+    if (!response.ok) { setError(payload.detailFa ?? "ذخیره نشد."); return; }
+    setMessage(`فایل در ورک‌اسپیس ذخیره شد${payload.version?.version ? ` · نسخهٔ ${payload.version.version}` : ""}.`);
+    await loadWorkspace(workspaceId);
+  };
+
+  /** Restore one saved version of the workspace; the state before the restore is saved too. */
+  const restoreVersion = async (versionId: string) => {
+    const response = await authenticatedFetch("/api/coding/workspace/restore", {
+      method: "POST",
+      body: JSON.stringify({ workspaceId, versionId }),
+    });
+    const payload = await response.json().catch(() => ({})) as { restored?: boolean; detailFa?: string };
+    if (!response.ok) { setError(payload.detailFa ?? "برگشت به نسخه انجام نشد."); return; }
+    await loadWorkspace(workspaceId);
+    if (path) await openFile(path);
+    setMessage("ورک‌اسپیس به نسخهٔ قبلی برگشت؛ حالت قبل هم ذخیره شد.");
   };
 
   /** The delete button makes its own card, then the delete only runs after approval. */
@@ -581,6 +625,41 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
                 </div>
               </div>
             )}
+            <div className="workspace-files">
+              <div className="workspace-files-head">
+                <strong>فایل‌های ورک‌اسپیس</strong>
+                <button className="sk-glass-btn" onClick={() => void loadWorkspace(workspaceId)} disabled={!workspaceId}>تازه‌سازی</button>
+              </div>
+              {workspaceFiles.length === 0 && <p className="pane-hint">هنوز فایلی در ورک‌اسپیس نیست؛ عامل یا ادیتور فایل می‌سازد.</p>}
+              {workspaceFiles.map(file => (
+                <button key={file.path} className={path === file.path ? "selected" : ""} onClick={() => void openFile(file.path)}><File size={13} /> {file.path}</button>
+              ))}
+              <div className="workspace-new-file">
+                <input
+                  dir="ltr"
+                  value={newFile}
+                  placeholder="src/app.ts"
+                  aria-label="مسیر فایل جدید"
+                  onChange={event => setNewFile(event.target.value)}
+                />
+                <button
+                  className="sk-glass-btn"
+                  disabled={!newFile.trim()}
+                  onClick={() => { setPath(newFile.trim().replace(/^\.\//, "")); setContent(""); setNewFile(""); chooseTab("editor"); }}
+                >فایل جدید</button>
+              </div>
+              {versions.length > 0 && (
+                <div className="workspace-versions">
+                  <strong>نسخه‌ها</strong>
+                  {versions.map(version => (
+                    <div key={version.id} className="workspace-version">
+                      <span>نسخهٔ {version.version} · {version.label || "ذخیره"} · {version.fileCount} فایل</span>
+                      <button className="sk-glass-btn" onClick={() => void restoreVersion(version.id)}>برگشت به این نسخه</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             <div className="coding-tree">
               {tree.filter(entry => entry.type === "blob").slice(0, 300).map(entry => (
                 <button key={entry.path} className={path === entry.path ? "selected" : ""} onClick={() => void openFile(entry.path)}><File size={13} /> {entry.path}</button>
@@ -640,6 +719,7 @@ export default function CodingPage({ language = "fa" }: { language?: Language })
               branch={branch}
               language={language}
               onNotice={(text, failed) => { if (failed) setError(text); else setMessage(text); }}
+              onRunFinished={() => { void loadWorkspace(workspaceId); if (path) void openFile(path); }}
             />
             <BackgroundJobs workspaceId={workspaceId} branch={branch} />
           </div>

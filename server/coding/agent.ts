@@ -13,11 +13,14 @@ export const TOO_MANY_FILES_FA = `این درخواست به تغییر بیش �
 export const TESTS_RED_FA = "تست‌ها سبز نشدند؛ تغییرها فقط روی شاخهٔ کاری ذخیره شدند و Pull Request ساخته نشد. خروجی تست را ببین و دوباره تلاش کن.";
 
 export type AgentStep = {
-  key: "read" | "propose" | "diff" | "test" | "retry" | "commit" | "pr" | "stop" | "approval";
+  key: "read" | "propose" | "diff" | "test" | "retry" | "commit" | "pr" | "stop" | "approval"
+    | "command" | "edit" | "preview" | "done" | "think";
   title: string;
   detail: string;
   status: "done" | "failed" | "waiting";
   at: string;
+  /** The exact command line for a terminal step, so the chat can show it apart from the output. */
+  command?: string;
 };
 
 export type ProposedEdit = { path: string; content: string };
@@ -106,6 +109,11 @@ export function agentReasonFa(reason: string, detailFa?: string | null): string 
     case "MAIN_LOCKED": return "عامل روی main کار نمی‌کند؛ شاخهٔ کاری بده.";
     case "COMMIT_FAILED": return "ذخیرهٔ تغییر روی شاخه انجام نشد.";
     case "GREEN": return "تست سبز شد؛ کامیت و Pull Request انجام شد.";
+    case "DONE": return "کار تمام شد.";
+    case "CANCELLED": return "کار به درخواست تو متوقف شد.";
+    case "MAX_STEPS": return "عامل به سقف مراحل رسید و کار هنوز تمام نشده است. درخواست را کوچک‌تر کن یا دوباره تلاش کن.";
+    case "INVALID_MODEL_OUTPUT": return "پاسخ مدل کدنویسی قالب درست نداشت؛ کاری انجام نشد. کمی بعد دوباره تلاش کن.";
+    case "PREVIEW_ERRORS": return "پیش‌نمایش خطای کنسول دارد یا درست باز نشده است؛ تا درست شدن کامل نشد.";
     default: return reason ? `عامل متوقف شد (${reason}).` : "عامل متوقف شد.";
   }
 }

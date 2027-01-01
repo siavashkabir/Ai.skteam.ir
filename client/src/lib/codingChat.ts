@@ -27,6 +27,27 @@ export function canStop(running: boolean): boolean {
 }
 
 export type ToolKind = "read" | "command" | "edit" | "preview" | "think";
+
+/** The unsent message is kept per workspace, so switching sections or a refresh does not lose it. */
+export const DRAFT_PREFIX = "sk-coding-draft:";
+export function draftKey(workspaceId: string): string {
+  return `${DRAFT_PREFIX}${workspaceId}`;
+}
+export function readDraft(storage: Pick<Storage, "getItem"> | null | undefined, workspaceId: string): string {
+  if (!storage || !workspaceId) return "";
+  try { return String(storage.getItem(draftKey(workspaceId)) ?? "").slice(0, 4_000); } catch { return ""; }
+}
+export function writeDraft(storage: Pick<Storage, "setItem" | "removeItem"> | null | undefined, workspaceId: string, text: string): void {
+  if (!storage || !workspaceId) return;
+  try {
+    if (text) storage.setItem(draftKey(workspaceId), text.slice(0, 4_000));
+    else storage.removeItem(draftKey(workspaceId));
+  } catch { /* private mode or full storage */ }
+}
+export function clearDraft(storage: Pick<Storage, "removeItem"> | null | undefined, workspaceId: string): void {
+  if (!storage || !workspaceId) return;
+  try { storage.removeItem(draftKey(workspaceId)); } catch { /* private mode */ }
+}
 export type ToolStep = {
   id: string;
   kind: ToolKind;
@@ -88,21 +109,21 @@ export function groupTitle(kind: ToolKind, count: number, language: Language): s
 /** The step kind from the server step key. */
 export function kindOf(key: string): ToolKind {
   if (key === "read") return "read";
-  if (key === "test" || key === "retry") return "command";
-  if (key === "diff" || key === "commit" || key === "pr" || key === "approval") return "edit";
+  if (key === "command" || key === "test" || key === "retry") return "command";
+  if (key === "edit" || key === "diff" || key === "commit" || key === "pr" || key === "approval") return "edit";
   if (key === "preview") return "preview";
   return "think";
 }
 
 /** Turns the stored agent steps into chat steps. The order is the order they happened. */
-export function stepsFromRun(steps: Array<{ key: string; title: string; detail: string; status: "done" | "failed" | "waiting"; at: string }>): ToolStep[] {
+export function stepsFromRun(steps: Array<{ key: string; title: string; detail: string; status: "done" | "failed" | "waiting"; at: string; command?: string }>): ToolStep[] {
   return steps.map((step, index) => ({
     id: `${step.key}-${index}`,
     kind: kindOf(step.key),
     title: step.title,
     detail: step.detail,
     output: step.detail,
-    command: step.key === "test" || step.key === "retry" ? "npm test" : undefined,
+    command: step.command ?? (step.key === "test" || step.key === "retry" ? "npm test" : undefined),
     status: step.status === "waiting" ? "running" : step.status,
     at: step.at,
   }));
