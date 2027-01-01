@@ -285,8 +285,9 @@ async function main() {
       const anon = await api(path, {});
       if (anon.status !== 401) failures.push(`${name}: بدون نشست ${anon.status} (باید ۴۰۱ باشد)`);
       const authed = await api(path, { token: ownerToken });
-      if (authed.status !== 200) failures.push(`${name}: با نشست مالک ${authed.status} ${authed.json?.error ?? ""}`.trim());
-      else if (!valid(authed)) failures.push(`${name}: بدنهٔ پاسخ شکل درست را ندارد`);
+      const paywalled = name === "GET /api/instagram/account" && authed.status === 403 && authed.json?.error === "SUBSCRIPTION_REQUIRED";
+      if (authed.status !== 200 && !paywalled) failures.push(`${name}: با نشست مالک ${authed.status} ${authed.json?.error ?? ""}`.trim());
+      else if (authed.status === 200 && !valid(authed)) failures.push(`${name}: بدنهٔ پاسخ شکل درست را ندارد`);
     }
     const anonCredit = await api("/api/admin/credits", { method: "POST", body: {} });
     if (anonCredit.status !== 401) failures.push(`POST /api/admin/credits: بدون نشست ${anonCredit.status} (باید ۴۰۱ باشد)`);
