@@ -732,6 +732,45 @@ async function main() {
     return { ok: false, state: anyRejected ? "rejected" : "offline", reason: notes.join(" · ") };
   });
 
+  // ---- coding workspace ------------------------------------------------------------------------
+  await run("کدنویسی: فایل، نسخه، برگشت و پیش‌نمایش", async () => {
+    if (!memberToken) return { skipped: true, reason: "توکن عضو در دسترس نیست." };
+    const anon = await api("/api/coding/workspace?workspaceId=00000000-0000-4000-8000-000000000000");
+    if (anon.status !== 401) return { ok: false, reason: `درخواست بدون ورود باید ۴۰۱ بدهد؛ ${anon.status} آمد.` };
+    const list = await api("/api/workspaces", { token: memberToken });
+    let workspaceId = String((list.json?.workspaces ?? [])[0]?.id ?? "");
+    if (!workspaceId) {
+      const created = await api("/api/workspaces", { token: memberToken, method: "POST", body: { name: `اسموک کدنویسی ${Date.now()}` } });
+      workspaceId = String(created.json?.workspace?.id ?? "");
+    }
+    if (!workspaceId) return { ok: false, reason: "ورک‌اسپیس عضور برای تست پیدا یا ساخته نشد." };
+    const missing = await api("/api/coding/workspace?workspaceId=eeeeeeee-5555-4555-8555-555555555555", { token: memberToken });
+    if (missing.status !== 404) return { ok: false, reason: `ورک‌اسپیس ناموجود باید ۴۰۴ بدهد؛ ${missing.status} آمد.` };
+    const path = `smoke/${Date.now()}.html`;
+    const first = await api("/api/coding/workspace/file", { token: memberToken, method: "PUT", body: { workspaceId, path, content: "<h1>اسموک اول</h1>" } });
+    const second = await api("/api/coding/workspace/file", { token: memberToken, method: "PUT", body: { workspaceId, path, content: "<h1>اسموک دوم</h1>" } });
+    const versions = await api(`/api/coding/workspace/versions?workspaceId=${workspaceId}`, { token: memberToken });
+    const firstNumber = first.version?.version;
+    const firstVersion = (Array.isArray(versions.json?.versions) ? versions.json.versions : []).find(v => v.id && v.version === firstNumber);
+    if (first.status !== 200 || second.status !== 200 || !firstVersion) {
+      await api("/api/coding/workspace/file", { token: memberToken, method: "DELETE", body: { workspaceId, path } });
+      return { ok: false, reason: `ذخیرهٔ فایل یا خواندن نسخه‌ها کامل نشد (${first.status}/${second.status}/${versions.status}).` };
+    }
+    const restored = await api("/api/coding/workspace/restore", { token: memberToken, method: "POST", body: { workspaceId, versionId: firstVersion.id } });
+    const read = await api(`/api/coding/workspace/file?workspaceId=${workspaceId}&path=${encodeURIComponent(path)}`, { token: memberToken });
+    const preview = await api(`/api/coding/workspace/preview?workspaceId=${workspaceId}&path=${encodeURIComponent(path)}`, { token: memberToken });
+    const content = String(read.json?.file?.content ?? "");
+    const html = String(preview.json?.html ?? "");
+    await api("/api/coding/workspace/file", { token: memberToken, method: "DELETE", body: { workspaceId, path } });
+    const ok = restored.status === 200 && content.includes("اسموک اول") && preview.status === 200 && html.includes("اسموک اول") && html.includes("sk-preview-report");
+    return {
+      ok,
+      reason: ok
+        ? "ذخیره، نسخه، برگشت و پیش‌نمایش روی ورک‌اسپیس واقعی کار کرد و درخواست بدون ورود ۴۰۱ بود."
+        : `نتیجه: برگشت ${restored.status}، خواندن ${content ? "متن آمد" : "خالی"}، پیش‌نمایش ${preview.status}، متن پیش‌نمایش ${html ? "آمد" : "خالی"}.`,
+    };
+  });
+
   // ---- cleanup chat -----------------------------------------------------------------------------
   await run("حذف گفتگو", async () => {
     if (!conversationId || !memberToken) return { skipped: true, reason: "گفتگویی ساخته نشد." };

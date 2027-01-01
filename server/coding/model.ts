@@ -13,7 +13,48 @@ export type ModelConfig = {
   ai?: { run: (model: string, input: unknown) => Promise<unknown> };
 };
 
-export type ModelAnswer = { ok: boolean; text: string; via: "workers-ai" | "rest" | "none"; reason: string };
+export type ModelAnswer = {
+  ok: boolean; text: string; via: "workers-ai" | "rest" | "none" | "coding"; reason: string;
+  model?: string; detailFa?: string;
+};
+
+/** One clear Persian sentence for every way the coding model can fail. */
+export function modelFailureFa(reason: string, model?: string): string {
+  const name = model?.trim() ? ` «${model.trim()}»` : "";
+  const value = String(reason || "MODEL_UNAVAILABLE").toUpperCase();
+  if (value === "MODEL_NOT_CONFIGURED" || value === "AI_NOT_CONFIGURED") {
+    return "هیچ مدل کدنویسی در پنل آماده نیست. در پنل، برای دستهٔ کدنویسی یک مدل انتخاب کن و کلید ارائه‌دهنده را بررسی کن.";
+  }
+  if (value === "EMPTY_ANSWER") return `مدل کدنویسی${name} پاسخ خالی داد. کمی بعد دوباره تلاش کن یا مدل دستهٔ کدنویسی را عوض کن.`;
+  if (value === "TIMEOUT" || value === "AI_TIMEOUT") return `مدل کدنویسی${name} در زمان مجاز جواب نداد. دوباره تلاش کن یا مدل سبک‌تری برای کدنویسی انتخاب کن.`;
+  if (/^MODEL_(401|403)$/.test(value)) return `مدل کدنویسی${name} درخواست را رد کرد (${value}). کلید یا دسترسی این مدل را در پنل بررسی کن.`;
+  if (/^MODEL_\d+$/.test(value) || value === "MODEL_ERROR" || value === "AI_REQUEST_FAILED") {
+    return `مدل کدنویسی${name} پاسخ نداد (${value}). کمی بعد دوباره تلاش کن یا مدل دیگری برای دستهٔ کدنویسی انتخاب کن.`;
+  }
+  return `مدل کدنویسی${name} کار را متوقف کرد (${value}). کمی بعد دوباره تلاش کن.`;
+}
+
+export type CodingJobRunner = (input: { ownerId: string; prompt: string; category: "coding" }) => Promise<{ text: string; model: string; latencyMs: number }>;
+
+/**
+ * Asks the panel's OWN coding-category chain (the same chain the coding chat uses).
+ * Every provider, key and fallback of the panel works here; a failure is one clear Persian line.
+ */
+export async function askCodingModel(runner: CodingJobRunner, ownerId: string, prompt: string): Promise<ModelAnswer> {
+  try {
+    const out = await runner({ ownerId, prompt, category: "coding" });
+    const model = String(out?.model ?? "").trim() || undefined;
+    const text = String(out?.text ?? "").trim();
+    if (!text) {
+      return { ok: false, text: "", via: "coding", reason: "EMPTY_ANSWER", model, detailFa: modelFailureFa("EMPTY_ANSWER", model) };
+    }
+    return { ok: true, text, via: "coding", reason: "MODEL_OK", model };
+  } catch (error) {
+    const raw = (error as { code?: unknown; message?: unknown } | null);
+    const code = typeof raw?.code === "string" && raw.code.trim() ? raw.code.trim().toUpperCase() : "AI_REQUEST_FAILED";
+    return { ok: false, text: "", via: "coding", reason: code, detailFa: modelFailureFa(code) };
+  }
+}
 
 function pickText(value: unknown): string {
   if (typeof value === "string") return value;

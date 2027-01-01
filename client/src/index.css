@@ -2370,3 +2370,25 @@ html.theme-light .trade-answer { background: #f4f9fc; border-color: #c7dce9; }
   .trade-ask-form button { width: 100%; }
   .trade-value { font-size: 22px; }
 }
+
+/* Coding workspace: stored files, versions, live preview and the kept-alive coding section. */
+.coding-view[hidden] { display: none !important; }
+.workspace-files { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid rgba(127, 127, 127, .2); }
+.workspace-files-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.workspace-files > button { text-align: start; padding: 6px 8px; border-radius: 8px; background: transparent; color: inherit; font-size: 12px; }
+.workspace-files > button.selected { background: rgba(244, 124, 98, .18); }
+.workspace-versions { display: grid; gap: 6px; margin-top: 6px; }
+.workspace-version { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-radius: 9px; background: rgba(127, 127, 127, .08); font-size: 11.5px; }
+.workspace-version .sk-glass-btn { min-height: 36px; font-size: 11px; }
+.workspace-new-file { display: flex; gap: 6px; align-items: stretch; }
+.workspace-new-file input { flex: 1; min-width: 0; min-height: 36px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, .35); background: rgba(127, 127, 127, .1); color: inherit; padding: 0 8px; font-size: 12px; }
+.workspace-new-file .sk-glass-btn { min-height: 36px; white-space: nowrap; }
+.coding-preview-frame { width: 100%; min-height: 170px; max-height: 300px; border: 1px solid rgba(127, 127, 127, .35); border-radius: 10px; background: #fff; }
+.coding-run-end { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 12px; background: rgba(127, 127, 127, .1); }
+.coding-run-end.is-green { background: rgba(88, 184, 165, .16); }
+.coding-run-end.is-failed { background: rgba(244, 124, 98, .16); }
+@media (max-width: 720px) {
+  .coding-preview-frame { min-height: 200px; }
+  .workspace-version { flex-direction: column; align-items: stretch; }
+  .workspace-version .sk-glass-btn { width: 100%; min-height: 44px; }
+}
