@@ -301,6 +301,51 @@ async function main() {
     };
   });
 
+  // ---- persistent browser module ----------------------------------------------------------------
+  await run("ماژول مرورگر پایدار: دسترسی، وضعیت و مسیرهای واقعی", async () => {
+    if (!ownerToken) return { ok: false, reason: "نشست مالک نیست." };
+    const anon = await api("/api/browser/status", {});
+    if (anon.status !== 401) return { ok: false, reason: `وضعیت مرورگر بدون نشست باید ۴۰۱ باشد ولی ${anon.status} بود.` };
+    const anonCreate = await api("/api/browser/sessions", { method: "POST", body: { url: "https://example.com" } });
+    if (anonCreate.status !== 401) return { ok: false, reason: `ساخت نشست مرورگر بدون نشست باید ۴۰۱ باشد ولی ${anonCreate.status} بود.` };
+    const status = await api("/api/browser/status", { token: ownerToken });
+    if (status.status !== 200) return { ok: false, reason: `وضعیت مرورگر با نشست مالک ${status.status} ${errorReason(status.json, status.status)}`.trim() };
+    if (status.json?.enabled !== true) {
+      const reason = String(status.json?.reason ?? "");
+      const paywalled = reason === "SUBSCRIPTION_REQUIRED" || reason === "EXPIRED" || reason === "TOKEN_LIMIT_REACHED";
+      if (paywalled) return { state: "offline", reason: `ماژول مرورگر پایدار برای این حساب قفل است (${reason}: ${status.json?.message ?? ""}).` };
+      const missing = Array.isArray(status.json?.missing) ? status.json.missing.join("، ") : "";
+      if (!missing) return { ok: false, reason: `مرورگر پایدار غیرفعال است ولی دلیل یا تنظیم کم‌شده اعلام نشد: ${status.json?.message ?? ""}` };
+      // Action routes must refuse with the same clear message, never pretend to work.
+      const create = await api("/api/browser/sessions", { token: ownerToken, method: "POST", body: { url: "https://example.com" } });
+      if (create.status !== 503 || create.json?.error !== "BROWSER_NOT_CONFIGURED") {
+        return { ok: false, reason: `مرورگر غیرفعال است ولی ساخت نشست ${create.status} ${create.json?.error ?? ""} داد.` };
+      }
+      return { state: "offline", reason: `مرورگر پایدار غیرفعال است؛ این تنظیم‌ها روی سرور کم است: ${missing}` };
+    }
+    // Enabled: open a real page, read its text, take a screenshot, close it, and check isolation.
+    const created = await api("/api/browser/sessions", { token: ownerToken, method: "POST", body: { url: "https://example.com" }, timeoutMs: 90000 });
+    const sessionId = created.json?.session?.id;
+    if (![200, 201].includes(created.status) || !sessionId) {
+      return { ok: false, reason: `ساخت نشست مرورگر ${created.status} ${errorReason(created.json, created.status)}`.trim() };
+    }
+    const text = await api(`/api/browser/sessions/${sessionId}/text`, { token: ownerToken, method: "POST", body: {}, timeoutMs: 90000 });
+    const shot = await api(`/api/browser/sessions/${sessionId}/screenshot`, { token: ownerToken, method: "POST", body: {}, timeoutMs: 90000 });
+    const isolated = memberToken ? await api(`/api/browser/sessions/${sessionId}`, { token: memberToken }) : { status: 0 };
+    await api(`/api/browser/sessions/${sessionId}`, { token: ownerToken, method: "DELETE" });
+    const textOk = text.status === 200 && typeof text.json?.page?.text === "string" && text.json.page.text.trim().length > 0;
+    const shotOk = shot.status === 200 && typeof shot.json?.screenshot?.base64 === "string" && shot.json.screenshot.base64.length > 0;
+    const isolationOk = isolated.status === 404 || isolated.status === 403;
+    const ok = textOk && shotOk && isolationOk;
+    return {
+      ok,
+      persisted: ok,
+      reason: ok
+        ? "صفحهٔ واقعی باز شد، متن و اسکرین‌شات برگشت و نشست برای کاربر دیگر قابل دسترسی نبود."
+        : `متن صفحه ${textOk ? "برگشت" : `برنگشت (${errorReason(text.json, text.status)})`}؛ اسکرین‌شات ${shotOk ? "برگشت" : `برنگشت (${errorReason(shot.json, shot.status)})`}؛ جداسازی کاربر ${isolationOk ? "درست بود" : `نبود (${isolated.status})`}.`,
+    };
+  });
+
   // ---- routing model ----------------------------------------------------------------------------
   let previousPolicy = null;
   await run("ذخیره مدل مسیریابی", async () => {

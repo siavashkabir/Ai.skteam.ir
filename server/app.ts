@@ -49,6 +49,7 @@ import { registerShareRoutes } from "./shareRoutes";
 import { registerDownloadRoutes } from "./downloadRoutes";
 import { registerMemoryRoutes } from "./memoryRoutes";
 import { registerSocialRoutes } from "./social/routes";
+import { registerBrowserRoutes } from "./browser/routes";
 import { registerTradeRoutes } from "./trade/routes";
 import { registerEnvProviderRoutes } from "./lib/envProviders";
 import { cacheInvalidate, setTursoFactory, type SqlRunner } from "./turso";
@@ -163,6 +164,7 @@ registerShareRoutes(app);
 registerDownloadRoutes(app);
 registerMemoryRoutes(app);
 registerSocialRoutes(app);
+registerBrowserRoutes(app);
 registerTradeRoutes(app);
 registerEnvProviderRoutes(app);
 // Registered last so it can see every route above it.
