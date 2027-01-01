@@ -269,6 +269,37 @@ async function main() {
     return { ok: bad.length === 0, reason: bad.length === 0 ? "نمای کلی، اعضا، سفارش‌ها، صندوق، audit و صورت‌حساب با نقش درست باز شدند." : `این بخش‌ها خطا دادند: ${bad.map(([name, r]) => `${name} ${r.status} ${r.json?.error ?? ""}`).join(" · ")}` };
   });
 
+  // ---- priority endpoints: auth, response shape, credits -----------------------------------------
+  await run("بررسی مسیرهای اولویت‌دار پنل", async () => {
+    if (!ownerToken) return { ok: false, reason: "نشست مالک نیست." };
+    const checks = [
+      ["GET /api/runs", "/api/runs", r => Array.isArray(r.json?.runs)],
+      ["GET /api/admin/provider-status", "/api/admin/provider-status", r => typeof r.json?.configured === "boolean" && Array.isArray(r.json?.providers)],
+      ["GET /api/admin/usage/summary", "/api/admin/usage/summary", r => Array.isArray(r.json?.rows) && typeof r.json?.configured === "boolean"],
+      ["GET /api/health/media", "/api/health/media", r => typeof r.json?.state === "string" && Array.isArray(r.json?.kinds)],
+      ["GET /api/instagram/account", "/api/instagram/account", r => Object.prototype.hasOwnProperty.call(r.json ?? {}, "account")],
+      ["GET /api/admin/monitoring/summary", "/api/admin/monitoring/summary", r => r.json?.summary && typeof r.json.summary === "object"],
+    ];
+    const failures = [];
+    for (const [name, path, valid] of checks) {
+      const anon = await api(path, {});
+      if (anon.status !== 401) failures.push(`${name}: بدون نشست ${anon.status} (باید ۴۰۱ باشد)`);
+      const authed = await api(path, { token: ownerToken });
+      if (authed.status !== 200) failures.push(`${name}: با نشست مالک ${authed.status} ${authed.json?.error ?? ""}`.trim());
+      else if (!valid(authed)) failures.push(`${name}: بدنهٔ پاسخ شکل درست را ندارد`);
+    }
+    const anonCredit = await api("/api/admin/credits", { method: "POST", body: {} });
+    if (anonCredit.status !== 401) failures.push(`POST /api/admin/credits: بدون نشست ${anonCredit.status} (باید ۴۰۱ باشد)`);
+    const ownerCredit = await api("/api/admin/credits", { token: ownerToken, method: "POST", body: {} });
+    if (ownerCredit.status !== 400 || ownerCredit.json?.error !== "INVALID_CREDIT_ADJUSTMENT") failures.push(`POST /api/admin/credits: با نشست مالک ${ownerCredit.status} ${ownerCredit.json?.error ?? ""}`.trim());
+    return {
+      ok: failures.length === 0,
+      reason: failures.length === 0
+        ? "هر شش مسیر بدون نشست ۴۰۱ و با نشست مالک ۲۰۰ دادند؛ مسیر اعتبار بدون نشست ۴۰۱ و با ورودی خالی ۴۰۰ داد."
+        : failures.join(" · "),
+    };
+  });
+
   // ---- routing model ----------------------------------------------------------------------------
   let previousPolicy = null;
   await run("ذخیره مدل مسیریابی", async () => {

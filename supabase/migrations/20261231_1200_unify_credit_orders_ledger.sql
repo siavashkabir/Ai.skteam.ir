@@ -112,10 +112,10 @@ begin
         old.amount_minor,
         old.currency,
         'manual',
-        case
-          when old.status in ('paid', 'approved') then 'paid'
-          when old.status = 'rejected' then 'rejected'
-          when old.status = 'cancelled' then 'cancelled'
+        case old.status
+          when 'paid' then 'paid'
+          when 'rejected' then 'rejected'
+          when 'refunded' then 'refunded'
           else 'pending'
         end,
         gen_random_uuid()::text,
@@ -125,7 +125,7 @@ begin
           'approved_by', old.approved_by,
           'approved_at', old.approved_at
         )),
-        case when old.status in ('paid', 'approved') then coalesce(old.approved_at, old.created_at) else null end,
+        case when old.status = 'paid' then coalesce(old.approved_at, old.created_at) else null end,
         old.created_at,
         coalesce(old.approved_at, old.created_at)
       from public.orders old
@@ -139,7 +139,7 @@ begin
       select old.owner_id, 'purchase', old.credits, 'order:' || old.id::text, old.id,
              'Legacy card-transfer order'
       from public.orders old
-      where old.status in ('paid', 'approved')
+      where old.status = 'paid'
       on conflict (idempotency_key) do nothing
     $migration$;
   end if;
