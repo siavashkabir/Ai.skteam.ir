@@ -19,6 +19,9 @@ const REQUIRED: Array<[string, string]> = [
   ["GET", "/api/v1/chat/profile"],
   ["POST", "/api/v1/chat/stream"],
   ["GET", "/api/v1/trade/health"],
+  ["GET", "/api/runs"],
+  ["POST", "/api/runs"],
+  ["POST", "/api/admin/credits"],
   ["GET", "/api/v1/trade/prices"],
   ["POST", "/api/v1/trade/ask"],
   ["GET", "/api/v1/trade/portfolio"],
@@ -107,6 +110,25 @@ describe("every important route is registered", () => {
     expect(response.status).toBe(401);
     const profile = await app.request("https://ai.skteam.ir/api/v1/chat/profile");
     expect(profile.status).toBe(401);
+  });
+
+  it("keeps collection methods distinct for runs and credit adjustments", async () => {
+    const runRead = await app.request("https://ai.skteam.ir/api/runs");
+    expect(runRead.status).toBe(401);
+    const runCreate = await app.request("https://ai.skteam.ir/api/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ instruction: "test" }),
+    });
+    expect(runCreate.status).toBe(401);
+    const creditGet = await app.request("https://ai.skteam.ir/api/admin/credits");
+    expect(creditGet.status).toBe(404);
+    const creditPost = await app.request("https://ai.skteam.ir/api/admin/credits", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(creditPost.status).toBe(401);
   });
 
   it("refuses Instagram and its admin routes without a session", async () => {

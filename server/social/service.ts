@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { ApiError } from "../lib/api";
 import { decryptSecret, encryptSecret } from "../providerSecrets";
 import { logUsage } from "../turso";
 import { generateMedia, mediaErrorFa, type MediaConnection } from "../media/mediaProviders";
@@ -92,7 +93,7 @@ export async function getActiveAccount(svc: SupabaseClient, ownerId: string, pla
   const { data, error } = await svc.from("instagram_accounts")
     .select("id,owner_id,platform,external_id,username,display_name,avatar_url,status,active,consent_accepted_at,connected_at,last_checked_at,last_error,session_expires_at")
     .eq("owner_id", ownerId).eq("platform", platform).eq("active", true).maybeSingle();
-  if (error) return null;
+  if (error) throw new ApiError(502, "INSTAGRAM_ACCOUNT_READ_FAILED");
   return (data as AccountRow | null) ?? null;
 }
 

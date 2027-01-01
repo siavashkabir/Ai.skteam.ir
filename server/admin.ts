@@ -47,6 +47,23 @@ function configuredProvider() {
   };
 }
 
+export function hasConfiguredProvider(
+  providers: Array<{ id?: unknown; endpoint?: unknown; enabled?: unknown; provider_name?: unknown; display_name?: unknown; metadata?: Record<string, unknown> | null }>,
+  counts: KeyCounts,
+): boolean {
+  return providers.some(provider => {
+    const id = typeof provider.id === "string" ? provider.id : "";
+    const endpoint = typeof provider.endpoint === "string" ? provider.endpoint.trim() : "";
+    return provider.enabled === true && endpoint !== "" &&
+      ((counts.get(id)?.active ?? 0) > 0 || isKeylessProvider({
+        provider_name: typeof provider.provider_name === "string" ? provider.provider_name : null,
+        display_name: typeof provider.display_name === "string" ? provider.display_name : null,
+        endpoint,
+        metadata: provider.metadata,
+      }));
+  });
+}
+
 function text(value: unknown, fallback = "") { return typeof value === "string" ? value.trim() : fallback; }
 function safeLimit(value: unknown) { const number = Number(value); return Number.isSafeInteger(number) && number >= 0 ? number : null; }
 function publicProvider(row: Record<string, unknown>, counts?: KeyCounts, media?: { ineffective: boolean; ineffectiveReason: string | null }) {
@@ -176,9 +193,10 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
     const { data, error } = await auth.client.from("provider_connections").select("id,provider_name,display_name,endpoint,api_type,default_model,enabled,health_status,last_error,last_tested_at,usage_tokens,usage_amount_minor,usage_reset_at,last_usage_at,secret_ref,metadata").order("created_at", { ascending: true }).limit(100);
     if (error) return c.json({ error: "PROVIDERS_READ_FAILED" }, 502);
     const counts = await keyCounts(auth.client);
+    const providers = (data ?? []) as Array<Record<string, unknown>>;
     const { data: mediaModels } = await auth.client.from("ai_models").select("provider_connection_id,category").eq("enabled", true).limit(2_000);
     const readyModels = (mediaModels ?? []) as Array<{ provider_connection_id: string; category: string | null }>;
-    return c.json({ configured: Boolean(env.SK_AI_API_KEY?.trim() && env.SK_AI_BASE_URL?.trim() && env.SK_AI_MODEL?.trim()), ...configuredProvider(), providers: (data ?? []).map(row => publicProvider(row, counts, mediaStatusFor(row, readyModels))), supportedProviders: BUILTIN_PROVIDERS });
+    return c.json({ configured: hasConfiguredProvider(providers, counts) || Boolean(env.SK_AI_API_KEY?.trim() && env.SK_AI_BASE_URL?.trim() && env.SK_AI_MODEL?.trim()), ...configuredProvider(), providers: providers.map(row => publicProvider(row, counts, mediaStatusFor(row, readyModels))), supportedProviders: BUILTIN_PROVIDERS });
   });
 
   app.get("/api/admin/providers", async c => {
@@ -617,7 +635,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
       count(svc.from("profiles").select("id", { count: "exact", head: true })),
       count(svc.from("profiles").select("id", { count: "exact", head: true }).is("suspended_at", null)),
       count(svc.from("support_tickets").select("id", { count: "exact", head: true }).eq("status", "open")),
-      count(svc.from("orders").select("id", { count: "exact", head: true }).eq("status", "pending")),
+      count(svc.from("payment_orders").select("id", { count: "exact", head: true }).in("status", ["pending", "redirected"])),
       count(svc.from("user_quotas").select("owner_id", { count: "exact", head: true }).not("daily_token_limit", "is", null)),
       count(svc.from("user_quotas").select("owner_id", { count: "exact", head: true })),
       count(svc.from("credits_ledger").select("id", { count: "exact", head: true })),
@@ -754,17 +772,26 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
 
   app.get("/api/admin/orders", async c => {
     const auth = await requireAdmin(c);
-    const { data, error } = await auth.client.from("orders").select("id,owner_id,status,package_code,credits,amount_minor,currency,receipt_object_key,approved_by,approved_at,created_at").order("created_at", { ascending: false }).limit(200);
+    const { data, error } = await auth.client.from("payment_orders").select("id,owner_id,status,package_code,credits,amount_minor,currency,metadata,paid_at,created_at").order("created_at", { ascending: false }).limit(200);
     if (error) return c.json({ error: "ORDERS_READ_FAILED" }, 502);
-    return c.json({ orders: data ?? [] });
+    const orders = (data ?? []).map(order => {
+      const metadata = order.metadata && typeof order.metadata === "object" ? order.metadata as Record<string, unknown> : {};
+      return {
+        ...order,
+        receipt_object_key: typeof metadata.receipt_object_key === "string" ? metadata.receipt_object_key : null,
+        approved_at: typeof metadata.approved_at === "string" ? metadata.approved_at : order.paid_at,
+      };
+    });
+    return c.json({ orders });
   });
 
   app.post("/api/admin/orders/:id/approve", async c => {
     const auth = await requireAdmin(c);
     if (!isUuid(c.req.param("id"))) return c.json({ error: "INVALID_ORDER" }, 400);
-    const svc = createServiceRoleClient();
-    if (!svc) return c.json({ error: "SERVICE_ROLE_NOT_CONFIGURED" }, 503);
-    const { data: result, error } = await svc.rpc("approve_order", { p_order_id: c.req.param("id"), p_admin_id: auth.user.id });
+    const { data: result, error } = await auth.client.rpc("credit_payment_order", {
+      p_order_id: c.req.param("id"),
+      p_reference_id: `manual-${crypto.randomUUID()}`,
+    });
     if (error) return c.json({ error: "ORDER_APPROVAL_FAILED" }, error.message.includes("not found") ? 404 : 409);
     return c.json({ order: result });
   });
@@ -772,9 +799,21 @@ export function registerAdminRoutes(app: Hono<AppEnv>) {
   app.post("/api/admin/orders/:id/reject", async c => {
     const auth = await requireAdmin(c);
     if (!isUuid(c.req.param("id"))) return c.json({ error: "INVALID_ORDER" }, 400);
-    const svc = createServiceRoleClient();
-    if (!svc) return c.json({ error: "SERVICE_ROLE_NOT_CONFIGURED" }, 503);
-    const { data, error } = await svc.from("orders").update({ status: "rejected", approved_by: auth.user.id, approved_at: new Date().toISOString() }).eq("id", c.req.param("id")).eq("status", "pending").select("id,status,approved_at").limit(1).single();
+    const { data: current, error: readError } = await auth.client.from("payment_orders")
+      .select("metadata")
+      .eq("id", c.req.param("id"))
+      .eq("status", "pending")
+      .maybeSingle();
+    if (readError) return c.json({ error: "ORDER_READ_FAILED" }, 502);
+    if (!current) return c.json({ error: "ORDER_REJECT_FAILED" }, 409);
+    const metadata = current.metadata && typeof current.metadata === "object"
+      ? current.metadata as Record<string, unknown>
+      : {};
+    const { data, error } = await auth.client.from("payment_orders").update({
+      status: "rejected",
+      metadata: { ...metadata, reviewed_by: auth.user.id, reviewed_at: new Date().toISOString() },
+      updated_at: new Date().toISOString(),
+    }).eq("id", c.req.param("id")).eq("status", "pending").select("id,status,updated_at").limit(1).single();
     if (error || !data) return c.json({ error: "ORDER_REJECT_FAILED" }, 409);
     await auth.client.from("audit_logs").insert({ actor_id: auth.user.id, action: "admin.order.reject", metadata: { order_id: c.req.param("id") } });
     return c.json({ order: data });

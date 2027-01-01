@@ -6,7 +6,7 @@ import { allow, isUuid, readBody, requireUser } from "../lib/api";
 import { estimateMediaCredits, isMediaKind } from "./cost";
 import { generateMedia, mediaErrorFa, type MediaConnection, type MediaKind } from "./mediaProviders";
 import { pickMediaModels, type MediaModelRow } from "./mediaModels";
-import { MEMBER_MEDIA_FAILED_FA, mediaReadiness, memberMediaJob, memberOutputMetadata, memberReadiness, parseMediaReadyKind } from "./mediaReadiness";
+import { MEMBER_MEDIA_FAILED_FA, MediaReadinessQueryError, mediaReadiness, memberMediaJob, memberOutputMetadata, memberReadiness, parseMediaReadyKind } from "./mediaReadiness";
 import { runMediaJob } from "./mediaRunner";
 import { checkMediaHealth, readMediaHealthCache, summarizeMediaHealth, writeMediaHealthCache } from "./mediaHealth";
 import { requireAdmin } from "../lib/api";
@@ -58,7 +58,13 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
     }
     // "voice" is already the adapter chain name; the other kinds drop the ".generate" suffix.
     const shortKind = (kind === "voice" ? "voice" : kind.split(".")[0]) as MediaKind;
-    const readiness = await mediaReadiness(svc, shortKind, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
+    let readiness;
+    try {
+      readiness = await mediaReadiness(svc, shortKind, { allowAllProviders: privileged, memberVisibleOnly: !privileged });
+    } catch (error) {
+      if (error instanceof MediaReadinessQueryError) return c.json({ error: "MEDIA_READ_FAILED", query: error.query }, 502);
+      throw error;
+    }
     return c.json(privileged ? readiness : memberReadiness(readiness));
   });
   // Real media health: one small image and one small video request. Green only when a file returns.

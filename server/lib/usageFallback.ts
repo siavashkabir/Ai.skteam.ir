@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { UsageBreakdownRow } from "../turso";
+import type { UsageBreakdownRow, UsageSummaryRow } from "../turso";
 
 /**
  * Real usage numbers from Supabase when Turso is not connected.
@@ -41,22 +41,21 @@ export async function usageBreakdownFromSupabase(
     const { data: messages, error: messageError } = await messageQuery;
     if (messageError) return null;
 
+    let ledgerQuery = svc
+      .from("credits_ledger")
+      .select("amount,created_at")
+      .eq("kind", "usage")
+      .gte("created_at", sinceIso)
+      .limit(5000);
+    if (userId) ledgerQuery = ledgerQuery.eq("owner_id", userId);
+    const { data: ledger, error: ledgerError } = await ledgerQuery;
+    if (ledgerError) return null;
     const creditsByDay = new Map<string, number>();
-    if (userId) {
-      const { data: ledger, error: ledgerError } = await svc
-        .from("credits_ledger")
-        .select("amount,created_at")
-        .eq("owner_id", userId)
-        .eq("kind", "usage")
-        .gte("created_at", sinceIso)
-        .limit(5000);
-      if (ledgerError) return null;
-      for (const row of ledger ?? []) {
-        const entry = row as { amount?: number | string | null; created_at?: string | null };
-        const day = String(entry.created_at ?? "").slice(0, 10);
-        if (!day) continue;
-        creditsByDay.set(day, (creditsByDay.get(day) ?? 0) + Math.abs(Number(entry.amount) || 0));
-      }
+    for (const row of ledger ?? []) {
+      const entry = row as { amount?: number | string | null; created_at?: string | null };
+      const day = String(entry.created_at ?? "").slice(0, 10);
+      if (!day) continue;
+      creditsByDay.set(day, (creditsByDay.get(day) ?? 0) + Math.abs(Number(entry.amount) || 0));
     }
 
     const byDay = new Map<string, UsageBreakdownRow>();
@@ -69,6 +68,7 @@ export async function usageBreakdownFromSupabase(
       existing.tokens += Number.isFinite(tokens) && tokens > 0 ? tokens : 0;
       byDay.set(day, existing);
     }
+
     // A ledger charge can exist for a day whose messages are older than the message window.
     for (const [day, credits] of creditsByDay) {
       const existing = byDay.get(day) ?? { day, model: null, category: "chat", requests: 0, tokens: 0, credits: 0, failures: 0 };
@@ -80,4 +80,23 @@ export async function usageBreakdownFromSupabase(
   } catch {
     return null;
   }
+}
+
+/** Turso-shaped daily rows from Supabase; model-level detail is unavailable in this fallback. */
+export async function usageSummaryFromSupabase(
+  svc: SupabaseClient | null,
+  days: number,
+  now = Date.now(),
+): Promise<UsageSummaryRow[] | null> {
+  if (!svc) return null;
+  const breakdown = await usageBreakdownFromSupabase(svc, null, days, now);
+  if (breakdown === null) return null;
+  return breakdown.map(row => ({
+    day: row.day,
+    model: null,
+    requests: row.requests,
+    tokens: row.tokens,
+    credits: row.credits,
+    failures: row.failures,
+  }));
 }

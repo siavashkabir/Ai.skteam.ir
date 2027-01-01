@@ -1,11 +1,13 @@
 import type { Hono } from "hono";
-import type { AppEnv } from "./env";
+import { env, type AppEnv } from "./env";
 import { isUuid, readBody, requireAdmin } from "./lib/api";
 import { cacheInvalidate, usageSummary } from "./turso";
 import { ROUTING_CATEGORIES } from "./lib/categories";
 import { modelBilling } from "./lib/modelCost";
 import { isImageEditCapable } from "./media/mediaModels";
 import { modelSupportsTools, withToolSupport } from "./lib/toolSupport";
+import { usageSummaryFromSupabase } from "./lib/usageFallback";
+import { createServiceRoleClient } from "./supabase";
 
 /**
  * The six categories the owner can put a model in. A model may be in several at once.
@@ -323,7 +325,11 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
   app.get("/api/admin/catalog/usage", async c => {
     const auth = await requireAdmin(c);
     const days = Math.min(Math.max(Number(c.req.query("days")) || 7, 1), 90);
-    const rows = await usageSummary(days);
+    const tursoRows = await usageSummary(days);
+    const service = env.SUPABASE_URL?.trim() && env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+      ? createServiceRoleClient()
+      : null;
+    const rows = tursoRows ?? await usageSummaryFromSupabase(service, days);
     const { data: todayRows } = await auth.client
       .from("ai_model_daily_usage")
       .select("model_id,day,units,requests,credits,ai_models(catalog_key,provider_connections(display_name,provider_name))")
@@ -332,6 +338,7 @@ export function registerModelCatalogRoutes(app: Hono<AppEnv>) {
       .limit(200);
     return c.json({
       configured: rows !== null,
+      source: tursoRows !== null ? "turso" : rows !== null ? "supabase" : null,
       rows: rows ?? [],
       today: ((todayRows ?? []) as Array<Record<string, unknown>>).map(row => {
         const model = (row.ai_models ?? {}) as { catalog_key?: string; provider_connections?: { display_name?: string; provider_name?: string } | null };

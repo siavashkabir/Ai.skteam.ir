@@ -34,6 +34,12 @@ export type MediaReadiness = {
 
 export type MemberMediaReadiness = { ready: boolean; reason: string | null; hint: string | null };
 
+export class MediaReadinessQueryError extends Error {
+  constructor(readonly query: "providers" | "models" | "keys") {
+    super(`MEDIA_${query.toUpperCase()}_QUERY_FAILED`);
+  }
+}
+
 export const MEMBER_MEDIA_FAILED_FA = "ساخت رسانه انجام نشد. کمی بعد دوباره تلاش کن یا به مدیر پنل اطلاع بده.";
 export const MEMBER_MEDIA_SETUP_FA = "این امکان برای اعضا آماده نیست. به مدیر پنل اطلاع بده.";
 
@@ -80,11 +86,12 @@ export async function mediaReadiness(
   kind: MediaKind,
   options: { allowAllProviders?: boolean; memberVisibleOnly?: boolean } = {},
 ): Promise<MediaReadiness> {
-  const { data: connections } = await svc
+  const { data: connections, error: connectionError } = await svc
     .from("provider_connections")
     .select("id,provider_name,display_name,endpoint,default_model,enabled,member_visible,metadata")
     .eq("enabled", true)
     .limit(100);
+  if (connectionError || !connections) throw new MediaReadinessQueryError("providers");
   const rows = ((connections ?? []) as Array<MediaConnection & { member_visible?: boolean | null }>)
     .filter(row => options.allowAllProviders === true || options.memberVisibleOnly !== true || row.member_visible === true);
   const chain = mediaChain(rows, kind);
@@ -95,12 +102,13 @@ export async function mediaReadiness(
     };
   }
   const ids = chain.map(item => item.id);
-  const { data: models } = await svc
+  const { data: models, error: modelsError } = await svc
     .from("ai_models")
     .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
     .in("provider_connection_id", ids)
     .eq("enabled", true)
     .limit(2_000);
+  if (modelsError || !models) throw new MediaReadinessQueryError("models");
   const modelRows = (models ?? []) as MediaModelRow[];
   if (!hasReadyMediaModel(kind, modelRows)) {
     const label = kind === "image" ? "تصویر" : kind === "video" ? "ویدیو" : kind === "music" ? "موسیقی" : "صدا";
@@ -109,12 +117,13 @@ export async function mediaReadiness(
       hint: `مدل ${label} آماده‌ای روشن نیست. در فهرست مدل‌ها یکی از مدل‌های همین دسته را روشن کن.`,
     };
   }
-  const { data: keys } = await svc
+  const { data: keys, error: keysError } = await svc
     .from("ai_provider_keys")
     .select("provider_connection_id,status")
     .in("provider_connection_id", ids)
     .eq("status", "active")
     .limit(500);
+  if (keysError || !keys) throw new MediaReadinessQueryError("keys");
   if ((keys ?? []).length === 0) {
     return {
       ready: false, reason: "NO_MEDIA_KEY", provider: null, providerId: null, model: null, adapter: null,

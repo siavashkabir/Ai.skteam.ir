@@ -35,8 +35,7 @@ export function registerPaymentRoutes(app: Hono<AppEnv>): void {
     if (!gateway) throw new ApiError(400, "UNSUPPORTED_GATEWAY");
     if (!gateway.configured()) throw new ApiError(503, "GATEWAY_NOT_CONFIGURED");
 
-    const service = createServiceRoleClient();
-    const { data: order, error: orderError } = await service
+    const { data: order, error: orderError } = await auth.client
       .from("payment_orders")
       .select("*")
       .eq("id", orderId)
@@ -54,7 +53,7 @@ export function registerPaymentRoutes(app: Hono<AppEnv>): void {
       `${appOrigin(c.req.url)}/api/payments/callback/${gatewayName}` +
       `?token=${encodeURIComponent(order.callback_token)}`;
 
-    const { data: attempt, error: attemptError } = await service
+    const { data: attempt, error: attemptError } = await auth.client
       .from("payment_attempts")
       .insert({
         order_id: order.id,
@@ -80,7 +79,7 @@ export function registerPaymentRoutes(app: Hono<AppEnv>): void {
     });
 
     if (!result.ok || !result.authority || !result.redirectUrl) {
-      await service
+      const { error: attemptUpdateError } = await auth.client
         .from("payment_attempts")
         .update({
           status: "failed",
@@ -88,13 +87,15 @@ export function registerPaymentRoutes(app: Hono<AppEnv>): void {
           response_payload: result.raw ?? {},
           updated_at: new Date().toISOString(),
         })
-        .eq("id", attempt.id);
+        .eq("id", attempt.id)
+        .eq("owner_id", auth.user.id);
 
+      if (attemptUpdateError) throw new ApiError(502, "PAYMENT_ATTEMPT_UPDATE_FAILED");
       throw new ApiError(502, result.error ?? "PAYMENT_START_FAILED");
     }
 
-    await Promise.all([
-      service
+    const [attemptUpdate, orderUpdate] = await Promise.all([
+      auth.client
         .from("payment_attempts")
         .update({
           status: "redirected",
@@ -102,8 +103,9 @@ export function registerPaymentRoutes(app: Hono<AppEnv>): void {
           response_payload: result.raw ?? {},
           updated_at: new Date().toISOString(),
         })
-        .eq("id", attempt.id),
-      service
+        .eq("id", attempt.id)
+        .eq("owner_id", auth.user.id),
+      auth.client
         .from("payment_orders")
         .update({
           status: "redirected",
@@ -111,10 +113,14 @@ export function registerPaymentRoutes(app: Hono<AppEnv>): void {
           authority: result.authority,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", order.id),
+        .eq("id", order.id)
+        .eq("owner_id", auth.user.id),
     ]);
+    if (attemptUpdate.error || orderUpdate.error) {
+      throw new ApiError(502, "PAYMENT_STATE_SAVE_FAILED");
+    }
 
-    await writeAuditEvent(service, {
+    await writeAuditEvent(auth.client, {
       actorId: auth.user.id,
       ownerId: auth.user.id,
       eventType: "payment.redirect.created",

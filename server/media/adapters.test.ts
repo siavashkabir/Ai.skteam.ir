@@ -158,7 +158,7 @@ describe("honest media health", () => {
   const connections = [{ id: "p1", provider_name: "OpenAI", display_name: "OpenAI", endpoint: "https://api.openai.com/v1", default_model: "gpt-image-1", enabled: true, metadata: { media_kinds: ["image", "video"] } }];
 
   /** A tiny fake of the Supabase chains the check uses. */
-  function fakeSvc(opts: { keys?: Array<{ provider_connection_id: string }>; models?: MediaModelRow[] }) {
+  function fakeSvc(opts: { keys?: Array<{ provider_connection_id: string }>; models?: MediaModelRow[]; failedTable?: string }) {
     return {
       from: (table: string) => {
         const result = table === "ai_provider_keys" ? (opts.keys ?? []) : table === "ai_models" ? (opts.models ?? []) : table === "provider_connections" ? connections : [];
@@ -166,7 +166,7 @@ describe("honest media health", () => {
           select: () => chain,
           eq: () => chain,
           in: () => chain,
-          limit: async () => ({ data: result, error: null }),
+          limit: async () => ({ data: opts.failedTable === table ? null : result, error: opts.failedTable === table ? { message: "database down" } : null }),
         };
         return chain;
       },
@@ -184,6 +184,16 @@ describe("honest media health", () => {
   it("says no_provider when nothing is connected", async () => {
     const health = await checkMediaKind(fakeSvc({}), "image", { connections: [] });
     expect(health.state).toBe("no_provider");
+  });
+
+  it.each(["provider_connections", "ai_models", "ai_provider_keys"])("reports a database error for %s failures, not no_provider/no_model/no_key", async table => {
+    const health = await checkMediaKind(fakeSvc({
+      keys: [{ provider_connection_id: "p1" }],
+      models: [readyModel],
+      failedTable: table,
+    }), "image");
+    expect(health).toMatchObject({ state: "error", reason: "DATABASE_ERROR" });
+    expect(health.detailFa).toContain("دیتابیس");
   });
 
   it("does not treat analysis-only Everypixel as a working video provider", async () => {

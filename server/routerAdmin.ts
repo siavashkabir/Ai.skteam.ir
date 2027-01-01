@@ -1,11 +1,12 @@
 import type { Hono } from "hono";
-import type { AppEnv } from "./env";
+import { env, type AppEnv } from "./env";
 import { ApiError, isUuid, readBody, requireAdmin, requireMember } from "./lib/api";
 import { createServiceRoleClient } from "./supabase";
 import { addProviderKey, parseKeyList } from "./providerKeys";
 import { decryptSecret, providerKeyAad } from "./providerSecrets";
 import { cacheGet, cacheSet, usageSummary } from "./turso";
 import { providerAuthHeaders } from "./lib/keyless";
+import { usageSummaryFromSupabase } from "./lib/usageFallback";
 
 const KEY_COLUMNS = "id,provider_connection_id,label,key_hint,status,priority,daily_request_limit,usage_day,requests_today,tokens_today,requests_total,tokens_total,consecutive_failures,cooldown_until,last_used_at,last_status,last_error,created_at";
 const CATEGORIES = new Set(["content", "chat", "coding", "image", "media", "voice", "music", "other"]);
@@ -143,8 +144,13 @@ export function registerRouterAdminRoutes(app: Hono<AppEnv>) {
   // ---- Usage (Turso) ----------------------------------------------------------------------------------
   app.get("/api/admin/usage/summary", async c => {
     await requireAdmin(c);
-    const rows = await usageSummary(Number(c.req.query("days")) || 7);
-    return c.json({ configured: rows !== null, rows: rows ?? [] });
+    const days = Math.min(Math.max(Number(c.req.query("days")) || 7, 1), 90);
+    const tursoRows = await usageSummary(days);
+    const service = env.SUPABASE_URL?.trim() && env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+      ? createServiceRoleClient()
+      : null;
+    const rows = tursoRows ?? await usageSummaryFromSupabase(service, days);
+    return c.json({ configured: rows !== null, source: tursoRows !== null ? "turso" : rows !== null ? "supabase" : null, rows: rows ?? [] });
   });
 
   // ---- Models members may see (cached for 5 minutes in Turso) ---------------------------------------

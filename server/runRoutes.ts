@@ -86,6 +86,21 @@ async function appendEvent(
 }
 
 export function registerRunRoutes(app: Hono<AppEnv>): void {
+  app.get("/api/runs", async (c) => {
+    const auth = await requireUser(c);
+    const rawLimit = Number(c.req.query("limit") ?? 50);
+    const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 50;
+    const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
+    const workspaceId = c.req.query("workspaceId");
+    if (workspaceId && !isUuid(workspaceId)) return c.json({ error: "INVALID_WORKSPACE" }, 400);
+    let query = auth.client.from("agent_runs").select("*").eq("owner_id", auth.user.id)
+      .order("created_at", { ascending: false }).range(offset, offset + limit - 1);
+    if (workspaceId) query = query.eq("workspace_id", workspaceId);
+    const { data, error } = await query;
+    if (error) return c.json({ error: "RUNS_READ_FAILED" }, 502);
+    return c.json({ runs: (data ?? []).map(row => mapRun(row as Record<string, unknown>)), limit, offset });
+  });
+
   app.post("/api/runs", async (c) => {
     const auth = await requireUser(c);
     const body = await readBody(c);

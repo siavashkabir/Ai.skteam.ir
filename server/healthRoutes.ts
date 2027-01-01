@@ -249,7 +249,7 @@ export function registerAdminHealthRoutes(app: Hono<AppEnv>): void {
         withTimeout(Promise.resolve(svc.from("profiles").select("id", { head: true, count: "exact" })), null),
         withTimeout(Promise.resolve(svc.from("profiles").select("id", { head: true, count: "exact" }).is("suspended_at", null)), null),
         withTimeout(Promise.resolve(svc.from("support_tickets").select("id", { head: true, count: "exact" }).eq("status", "open")), null),
-        withTimeout(Promise.resolve(svc.from("orders").select("id", { head: true, count: "exact" }).eq("status", "pending")), null),
+        withTimeout(Promise.resolve(svc.from("payment_orders").select("id", { head: true, count: "exact" }).in("status", ["pending", "redirected"])), null),
         withTimeout(Promise.resolve(svc.from("ai_model_categories").select("category", { head: true, count: "exact" }).eq("category", "voice").eq("enabled", true)), null),
         withTimeout(Promise.resolve(svc.from("ai_model_categories").select("category", { head: true, count: "exact" }).eq("category", "chat").eq("enabled", true)), null),
       ]);

@@ -9,6 +9,7 @@ export type MediaHealthState = "ok" | "no_key" | "no_provider" | "no_model" | "e
 export type MediaHealth = {
   kind: MediaHealthKind;
   state: MediaHealthState;
+  reason?: "DATABASE_ERROR";
   detailFa: string;
   provider?: string | null;
   adapter?: string | null;
@@ -36,11 +37,14 @@ export async function checkMediaKind(
   const base = { kind, checkedAt: new Date().toISOString() };
   let connections = opts.connections;
   if (!connections) {
-    const { data } = await svc
+    const { data, error } = await svc
       .from("provider_connections")
       .select("id,provider_name,display_name,endpoint,default_model,enabled,metadata")
       .eq("enabled", true)
       .limit(100);
+    if (error || !data) {
+      return { ...base, state: "error", reason: "DATABASE_ERROR", detailFa: "خواندن اتصال‌های رسانه از دیتابیس انجام نشد.", latencyMs: Date.now() - started };
+    }
     connections = (data ?? []) as MediaConnection[];
   }
   // Analysis-only and disabled providers never enter a real chain; do not call that "no model".
@@ -49,24 +53,30 @@ export async function checkMediaKind(
     return { ...base, state: "no_provider", detailFa: "هیچ ارائه‌دهندهٔ واقعی برای ساخت این نوع رسانه وصل نیست. در تب رسانه یکی اضافه کن.", latencyMs: Date.now() - started };
   }
 
-  const { data: models } = await svc
+  const { data: models, error: modelsError } = await svc
     .from("ai_models")
     .select("provider_connection_id,catalog_key,category,enabled,availability_status,capabilities")
     .in("provider_connection_id", chain.map(row => row.id))
     .eq("enabled", true)
     .limit(2_000);
+  if (modelsError || !models) {
+    return { ...base, state: "error", reason: "DATABASE_ERROR", detailFa: "خواندن مدل‌های رسانه از دیتابیس انجام نشد.", latencyMs: Date.now() - started };
+  }
   const rows = (models ?? []) as MediaModelRow[];
   if (!hasReadyMediaModel(kind, rows)) {
     const label = kind === "image" ? "تصویر" : kind === "video" ? "ویدیو" : "موسیقی";
     return { ...base, state: "no_model", detailFa: `مدل ${label} آماده‌ای روشن نیست. در فهرست مدل‌ها یکی را روشن کن.`, latencyMs: Date.now() - started };
   }
 
-  const { data: keys } = await svc
+  const { data: keys, error: keysError } = await svc
     .from("ai_provider_keys")
     .select("provider_connection_id")
     .in("provider_connection_id", chain.map(row => row.id))
     .eq("status", "active")
     .limit(500);
+  if (keysError || !keys) {
+    return { ...base, state: "error", reason: "DATABASE_ERROR", detailFa: "خواندن کلیدهای رسانه از دیتابیس انجام نشد.", latencyMs: Date.now() - started };
+  }
   if ((keys ?? []).length === 0) {
     return { ...base, state: "no_key", detailFa: "کلید فعالی برای ارائه‌دهنده‌های رسانه ذخیره نشده است. یک کلید اضافه کن.", latencyMs: Date.now() - started };
   }

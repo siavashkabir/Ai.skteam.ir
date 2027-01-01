@@ -248,9 +248,17 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
 
   app.get("/api/orders", async c => {
     const session = await requireMember(c);
-    const { data, error } = await session.client.from("orders").select("id,status,package_code,credits,amount_minor,currency,receipt_object_key,approved_at,created_at").order("created_at", { ascending: false }).limit(100);
+    const { data, error } = await session.client.from("payment_orders").select("id,status,package_code,credits,amount_minor,currency,metadata,paid_at,created_at").order("created_at", { ascending: false }).limit(100);
     if (error) return c.json({ error: "ORDERS_READ_FAILED" }, 502);
-    return c.json({ orders: data ?? [] });
+    const orders = (data ?? []).map(order => {
+      const metadata = order.metadata && typeof order.metadata === "object" ? order.metadata as Record<string, unknown> : {};
+      return {
+        ...order,
+        receipt_object_key: typeof metadata.receipt_object_key === "string" ? metadata.receipt_object_key : null,
+        approved_at: typeof metadata.approved_at === "string" ? metadata.approved_at : order.paid_at,
+      };
+    });
+    return c.json({ orders });
   });
 
   app.get("/api/packages", async c => {
@@ -272,10 +280,23 @@ export function registerDataRoutes(app: Hono<AppEnv>) {
     if (!svc) return c.json({ error: "SERVER_NOT_CONFIGURED" }, 503);
     const { data: pack } = await svc.from("credit_packages").select("code,credits,amount_minor,currency").eq("code", packageCode).eq("active", true).maybeSingle();
     if (!pack) return c.json({ error: "PACKAGE_NOT_FOUND" }, 404);
-    const { count } = await svc.from("orders").select("id", { count: "exact", head: true }).eq("owner_id", session.user.id).eq("status", "pending");
+    const { count } = await session.client.from("payment_orders").select("id", { count: "exact", head: true }).eq("owner_id", session.user.id).in("status", ["pending", "redirected"]);
     if ((count ?? 0) >= 5) return c.json({ error: "TOO_MANY_PENDING_ORDERS" }, 409);
-    const { data, error } = await svc.from("orders").insert({ owner_id: session.user.id, status: "pending", package_code: pack.code, credits: pack.credits, amount_minor: pack.amount_minor, currency: pack.currency, receipt_object_key: receiptObjectKey }).select("id,status,package_code,credits,amount_minor,currency,receipt_object_key,created_at").single();
+    const { data, error } = await session.client.from("payment_orders").insert({
+      owner_id: session.user.id,
+      status: "pending",
+      package_code: pack.code,
+      credits: pack.credits,
+      amount_minor: pack.amount_minor,
+      currency: pack.currency,
+      gateway: "manual",
+      callback_token: crypto.randomUUID(),
+      idempotency_key: typeof reqBody?.idempotencyKey === "string" && reqBody.idempotencyKey.trim()
+        ? reqBody.idempotencyKey.trim().slice(0, 200)
+        : crypto.randomUUID(),
+      metadata: receiptObjectKey ? { receipt_object_key: receiptObjectKey } : {},
+    }).select("id,status,package_code,credits,amount_minor,currency,metadata,created_at").single();
     if (error || !data) return c.json({ error: "ORDER_CREATE_FAILED" }, 409);
-    return c.json({ order: data }, 201);
+    return c.json({ order: { ...data, receipt_object_key: receiptObjectKey } }, 201);
   });
 }

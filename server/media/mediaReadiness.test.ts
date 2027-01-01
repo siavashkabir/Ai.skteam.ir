@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { mediaReadiness, parseMediaReadyKind } from "./mediaReadiness";
+import { MediaReadinessQueryError, mediaReadiness, parseMediaReadyKind } from "./mediaReadiness";
 
-type Data = { connections?: Array<Record<string, unknown>>; models?: Array<Record<string, unknown>>; keys?: Array<Record<string, unknown>> };
+type Data = { connections?: Array<Record<string, unknown>>; models?: Array<Record<string, unknown>>; keys?: Array<Record<string, unknown>>; failedTable?: string };
 
 function fakeSvc(data: Data) {
   return {
@@ -11,7 +11,7 @@ function fakeSvc(data: Data) {
         select: () => chain,
         eq: () => chain,
         in: () => chain,
-        limit: async () => ({ data: rows, error: null }),
+        limit: async () => ({ data: data.failedTable === table ? null : rows, error: data.failedTable === table ? { message: "database down" } : null }),
       };
       return chain;
     },
@@ -91,5 +91,17 @@ describe("media readiness is the single truth for media settings and /api/media/
     expect(video.hint).toContain("ویدیو");
     expect(music).toMatchObject({ ready: false, reason: "NO_MEDIA_PROVIDER" });
     expect(music.hint).toContain("موسیقی");
+  });
+
+  it.each(["provider_connections", "ai_models", "ai_provider_keys"])("surfaces %s query errors instead of reporting unconfigured", async table => {
+    const svc = fakeSvc({
+      connections: [cloudflare],
+      models: [fluxModel],
+      keys: [key],
+      failedTable: table,
+    });
+    const query = table === "provider_connections" ? "providers" : table === "ai_models" ? "models" : "keys";
+    await expect(mediaReadiness(svc, "image", { allowAllProviders: true }))
+      .rejects.toMatchObject<Partial<MediaReadinessQueryError>>({ query });
   });
 });

@@ -3,7 +3,7 @@ import type { AppEnv } from "../env";
 import { isUuid, readBody, requireAdmin, requireUser } from "../lib/api";
 import { CREDIT_PACKAGES, getCreditPackage } from "./catalog";
 import { writeAuditEvent } from "../audit/audit";
-import { createServiceRoleClient } from "../supabase";
+import { getPaymentGateway } from "../payments/gateways";
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -20,16 +20,15 @@ export function registerBillingRoutes(app: Hono<AppEnv>): void {
   // sidebar, the usage card and the ledger can never show three different numbers.
   app.get("/api/billing/account", async (c) => {
     const auth = await requireUser(c);
-    const svc = createServiceRoleClient();
     const [{ data: balance }, { data: ledger }, { data: reserved }] = await Promise.all([
-      svc ? svc.rpc("credit_balance", { p_owner: auth.user.id }) : Promise.resolve({ data: null }),
+      auth.client.rpc("credit_balance", { p_owner: auth.user.id }),
       auth.client
         .from("credits_ledger")
         .select("id,kind,amount,note,created_at")
         .eq("owner_id", auth.user.id)
         .order("created_at", { ascending: false })
         .limit(50),
-      auth.client.from("credit_reservations").select("amount").eq("owner_id", auth.user.id).eq("status", "active"),
+      auth.client.from("credit_reservations").select("amount").eq("owner_id", auth.user.id).eq("status", "active").gt("expires_at", new Date().toISOString()),
     ]);
     const total = balance === null || balance === undefined ? 0 : Number(balance);
     const held = (reserved ?? []).reduce((sum, row) => sum + Number((row as { amount: number }).amount ?? 0), 0);
@@ -51,8 +50,8 @@ export function registerBillingRoutes(app: Hono<AppEnv>): void {
   app.get("/api/billing/orders", async (c) => {
     const auth = await requireUser(c);
     const { data, error } = await auth.client
-      .from("orders")
-      .select("id,status,package_code,credits,amount_minor,currency,created_at")
+      .from("payment_orders")
+      .select("id,status,package_code,credits,amount_minor,currency,gateway,created_at")
       .eq("owner_id", auth.user.id)
       .order("created_at", { ascending: false })
       .limit(50);
@@ -79,35 +78,53 @@ export function registerBillingRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "PACKAGE_NOT_FOUND" }, 404);
     }
 
-    // One pending order per package is enough: a double tap must not create two orders.
-    const { data: existing } = await auth.client
-      .from("orders")
-      .select("id,status,package_code,credits,amount_minor,currency,created_at")
+    const gateway = getPaymentGateway("zarinpal");
+    const gatewayName = gateway?.configured() ? "zarinpal" : "manual";
+    const { data: existing, error: existingError } = await auth.client
+      .from("payment_orders")
+      .select("id,status,package_code,credits,amount_minor,currency,gateway,created_at")
       .eq("owner_id", auth.user.id)
-      .eq("package_code", selected.code)
-      .eq("status", "pending")
-      .order("created_at", { ascending: false })
-      .limit(1)
+      .eq("idempotency_key", idempotencyKey)
       .maybeSingle();
+    if (existingError) return c.json({ error: "ORDER_READ_FAILED" }, 502);
+    if (existing && existing.package_code !== selected.code) {
+      return c.json({ error: "IDEMPOTENCY_KEY_REUSED" }, 409);
+    }
 
     let finalOrder = existing;
     if (!finalOrder) {
       const { data: order, error } = await auth.client
-        .from("orders")
+        .from("payment_orders")
         .insert({
           owner_id: auth.user.id,
           package_code: selected.code,
           credits: selected.credits,
           amount_minor: selected.amountMinor,
           currency: selected.currency,
+          gateway: gatewayName,
           status: "pending",
+          callback_token: crypto.randomUUID(),
+          idempotency_key: idempotencyKey,
         })
-        .select("id,status,package_code,credits,amount_minor,currency,created_at")
+        .select("id,status,package_code,credits,amount_minor,currency,gateway,created_at")
         .maybeSingle();
       if (error) {
-        return c.json({ error: "ORDER_CREATE_FAILED" }, 502);
+        if (error.code === "23505") {
+          const { data: raced, error: raceError } = await auth.client
+            .from("payment_orders")
+            .select("id,status,package_code,credits,amount_minor,currency,gateway,created_at")
+            .eq("owner_id", auth.user.id)
+            .eq("idempotency_key", idempotencyKey)
+            .maybeSingle();
+          if (!raceError && raced?.package_code === selected.code) finalOrder = raced;
+          else if (raced) return c.json({ error: "IDEMPOTENCY_KEY_REUSED" }, 409);
+          else return c.json({ error: "ORDER_CREATE_FAILED" }, 502);
+        } else {
+          return c.json({ error: "ORDER_CREATE_FAILED" }, 502);
+        }
+      } else {
+        finalOrder = order;
       }
-      finalOrder = order;
     }
 
     if (!finalOrder) {
@@ -124,12 +141,19 @@ export function registerBillingRoutes(app: Hono<AppEnv>): void {
         packageCode: selected.code,
         credits: selected.credits,
         amountMinor: selected.amountMinor,
-        gateway: "manual",
+        gateway: finalOrder.gateway ?? gatewayName,
       },
     });
 
     return c.json(
-      { order: finalOrder, payment: { configured: false, redirectUrl: null } },
+      {
+        order: finalOrder,
+        payment: {
+          configured: finalOrder.gateway === "zarinpal" && gateway?.configured() === true,
+          gateway: finalOrder.gateway,
+          redirectUrl: null,
+        },
+      },
       201,
     );
   });

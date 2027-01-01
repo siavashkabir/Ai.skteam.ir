@@ -80,7 +80,8 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
         body: JSON.stringify({ packageCode: item.code, idempotencyKey: crypto.randomUUID() }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
-        payment?: { configured: boolean; redirectUrl: string | null };
+        order?: { id: string };
+        payment?: { configured: boolean; gateway?: string; redirectUrl: string | null };
         error?: string;
       };
 
@@ -89,8 +90,20 @@ export default function PaymentShell({ language = "fa" }: { language?: "fa" | "e
         return;
       }
 
-      if (payload.payment?.configured && payload.payment.redirectUrl) {
-        window.location.assign(payload.payment.redirectUrl);
+      if (payload.payment?.configured && payload.order?.id) {
+        const startResponse = await authenticatedFetch(`/api/payments/orders/${payload.order.id}/start`, {
+          method: "POST",
+          body: JSON.stringify({ gateway: payload.payment.gateway ?? "zarinpal" }),
+        });
+        const startPayload = (await startResponse.json().catch(() => ({}))) as {
+          payment?: { redirectUrl?: string };
+          error?: string;
+        };
+        if (startResponse.ok && startPayload.payment?.redirectUrl) {
+          window.location.assign(startPayload.payment.redirectUrl);
+          return;
+        }
+        setNotice(startPayload.error ?? "PAYMENT_START_FAILED");
         return;
       }
 
